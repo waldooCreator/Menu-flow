@@ -14,6 +14,7 @@ from .operaciones import (
     abrir_turno,
     ajustar_saldo,
     anular_cuenta,
+    caja_efectivo,
     calcular_totales,
     cerrar_cuenta,
     cerrar_turno,
@@ -572,10 +573,22 @@ class AnularCuentaView(_AccionCuenta):
 # Turno, movimientos y cuadre (SPEC-014)
 # ==========================================================================
 
+def _nombre_de(usuario):
+    """Nombre para mostrar: el completo si lo tiene, si no el usuario."""
+    return usuario.get_full_name().strip() or usuario.username
+
+
+def _rol_para_turno(usuario):
+    grupos = set(usuario.groups.values_list("name", flat=True))
+    return "cajero" if "cajero" in grupos else "mesero"
+
+
 def serializar_turno(turno, con_cuadre=False):
     datos = {
         "id": turno.id,
         "responsable": turno.responsable.username,
+        "responsable_id": turno.responsable_id,
+        "responsable_nombre": _nombre_de(turno.responsable),
         "estado": turno.estado,
         "abierto_en": turno.abierto_en,
         "cerrado_en": turno.cerrado_en,
@@ -612,13 +625,42 @@ class TurnoActualView(APIView):
     def get(self, request):
         turno = turno_abierto_de(request.user)
 
+        efectivo = caja_efectivo()
+        # `tipo` y `es_efectivo` (rediseño de apertura y cierre, 2026-11-30):
+        # la apertura solo pide fondo para el efectivo y el cierre solo
+        # ofrece consignar en cajas de banco. Sin el tipo, la pantalla no
+        # podía distinguirlas.
         cajas = [
-            {"id": c.id, "nombre": c.nombre, "saldo": c.saldo()}
+            {
+                "id": c.id, "nombre": c.nombre, "saldo": c.saldo(), "tipo": c.tipo,
+                "es_efectivo": bool(efectivo and c.id == efectivo.id),
+            }
             for c in Caja.objects.filter(activo=True)
         ]
+        con_turno = set(turnos_abiertos().values_list("responsable_id", flat=True))
         usuarios = [
-            {"id": u.id, "username": u.username} for u in usuarios_para_turno()
+            {
+                "id": u.id, "username": u.username, "nombre": _nombre_de(u),
+                "rol": _rol_para_turno(u), "con_turno": u.id in con_turno,
+                "es_yo": u.id == request.user.id,
+            }
+            for u in usuarios_para_turno().prefetch_related("groups")
         ]
+        # Lo que hay en el cajón y de dónde salió: la apertura lo muestra para
+        # que solo se anote lo que se AGREGA (SPEC-020: la base ya está en el
+        # libro; volver a escribirla la sumaría dos veces).
+        ultimo = (
+            Turno.objects.filter(estado=Turno.CERRADO, base_dejada__isnull=False)
+            .select_related("cerrado_por", "responsable").order_by("-cerrado_en").first()
+        )
+        cajon = {
+            "saldo": efectivo.saldo() if efectivo else 0,
+            "ultima_base": {
+                "monto": ultimo.base_dejada,
+                "por": _nombre_de(ultimo.cerrado_por or ultimo.responsable),
+                "cerrado_en": ultimo.cerrado_en,
+            } if ultimo else None,
+        }
         # Avisa de turnos que quedaron abiertos de dias anteriores. Avisa, no
         # bloquea (SPEC-012, regla de oro).
         viejos = [
@@ -639,6 +681,8 @@ class TurnoActualView(APIView):
             "cajas": cajas,
             "usuarios": usuarios,
             "turnos_viejos": viejos,
+            "cajon": cajon,
+            "yo_id": request.user.id,
         })
 
 

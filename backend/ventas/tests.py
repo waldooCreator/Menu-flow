@@ -406,6 +406,33 @@ class TurnoDeCaja(TransactionTestCase):
         self.assertEqual(r.json()["responsable"], self.otro.username)
         self.assertTrue(Turno.objects.filter(responsable=self.otro, estado=Turno.ABIERTO).exists())
 
+    def test_turno_actual_trae_lo_que_necesita_el_asistente(self):
+        """Rediseño 2026-11-30: tipo de caja, quién tiene turno y el cajón."""
+        from ventas.operaciones import abrir_turno, cerrar_turno
+
+        t = abrir_turno(self.otro, fondos={self.efectivo.id: 30000})
+        cerrar_turno(t, efectivo_contado=30000, base_dejada=20000)
+        abrir_turno(self.otro)
+
+        c = APIClient(); c.force_authenticate(self.cajero)
+        r = c.get("/api/turnos/actual/").json()
+
+        efectivo = next(x for x in r["cajas"] if x["id"] == self.efectivo.id)
+        self.assertTrue(efectivo["es_efectivo"])
+        self.assertIn("tipo", efectivo)
+        nequi = next(x for x in r["cajas"] if x["id"] == self.nequi.id)
+        self.assertFalse(nequi["es_efectivo"])
+
+        por_id = {u["id"]: u for u in r["usuarios"]}
+        self.assertTrue(por_id[self.otro.id]["con_turno"])
+        self.assertFalse(por_id[self.cajero.id]["con_turno"])
+        self.assertTrue(por_id[self.cajero.id]["es_yo"])
+        self.assertEqual(por_id[self.cajero.id]["rol"], "cajero")
+
+        self.assertEqual(r["cajon"]["saldo"], 20000)
+        self.assertEqual(r["cajon"]["ultima_base"]["monto"], 20000)
+        self.assertEqual(r["otros_turnos_abiertos"][0]["responsable_id"], self.otro.id)
+
     def test_no_se_puede_abrir_turno_a_nombre_de_cualquiera(self):
         """No a cocina, no a un usuario inactivo: solo mesero/cajero activos."""
         from django.contrib.auth.models import User

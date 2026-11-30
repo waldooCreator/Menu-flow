@@ -302,6 +302,34 @@ su cuadre y su diferencia, y un filtro para ver **solo los que no cuadraron**.
 > `nucleo` (perfil del personal); la caja con movimientos esta protegida en la base con
 > `PROTECT`. El de 375 px sale de [[SPEC-022 - Auditoria Responsive]].
 
+## Revisión 2026-11-30: abrir y cerrar por pasos
+
+Aprobada por el autor con boceto clicable antes de construir.
+
+**Abrir turno** es un asistente de tres pasos: persona, efectivo y revisar.
+
+- Nadie viene elegido de entrada. Quien ya tiene turno aparece al final, deshabilitado.
+- El fondo inicial se pide **solo para efectivo**. Nequi, Daviplata, bancos y datáfono no se
+  cuentan ni se reinician ([[SPEC-020 - Activos Liquidos]]), así que no llevan fondo. Esto
+  reemplaza el "fondo por caja" de la versión anterior.
+- Se pregunta lo que se **agrega** al cajón, no el total: la pantalla muestra lo que ya hay
+  (incluida la base del último cierre) y solo lo nuevo se anota como fondo. Escribir la base
+  otra vez la sumaría dos veces.
+- Antes de abrir se muestra un resumen con "Cambiar" en cada dato; al abrir, un aviso de éxito.
+
+**Cerrar turno** es un asistente de cuatro pasos: turno, cajón, contar y revisar.
+
+- El cierre del cajón del día solo se ofrece con el último turno abierto.
+- Sin cerrar el cajón se cuenta lo que entrega la persona; cerrándolo, todo el cajón. Cada caso
+  se compara contra su número (`esperado_efectivo` o `esperado_en_cajon`).
+- El conteo es a ciegas: lo que debería haber se muestra después de contar.
+- El motivo se pide solo si hay diferencia o si el turno es de otra persona.
+- Ayuda opcional para contar por billetes, que solo calcula el total.
+
+`/api/turnos/actual/` agrega `tipo` y `es_efectivo` en cada caja, nombre, rol, `con_turno` y
+`es_yo` en cada persona, `cajon` (saldo y última base) y `yo_id`. El contrato de abrir y cerrar
+no cambió.
+
 ## Dependencias
 
 - [[SPEC-013 - La Cuenta]] — lo que se cobra
