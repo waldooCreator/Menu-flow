@@ -1,6 +1,6 @@
 ---
 tipo: moc
-actualizado: 2026-09-16
+actualizado: 2026-10-28
 tags: [inicio, moc]
 ---
 
@@ -22,13 +22,13 @@ tags: [inicio, moc]
 | Fase | **Fase 1 cerrada, con el diseño de Fase 0 portado.** El flujo completo del restaurante funciona **en local**; todavia no esta en produccion |
 | Stack tecnologico | **Django (solo API, DRF) + Vue + Tailwind v4 + PostgreSQL** — ver [[ADR-006 - Stack Django, Vue y PostgreSQL]] |
 | Codigo escrito | Backend Django en `/backend` (apps `nucleo`, `configuracion`, `menu`, `pedidos`, `estaciones`, `ventas`, `clientes`), frontend Vue en `/frontend` (cliente, carrito, mesero, caja, estacion, admin). `/prototipo` queda como referencia historica |
-| Pruebas | **217 del servidor** (2026-09-16). `pedidos/tests.py` cubre SPEC-005, 011, 012 y 013; `menu/tests.py`, SPEC-017 y SPEC-023; `ventas/tests.py`, además, SPEC-024. `configuracion` no tiene pruebas; el frontend no tiene suite |
+| Pruebas | **217 del servidor** (2026-09-16). `pedidos/tests.py` cubre SPEC-005, 011, 012 y 013; `menu/tests.py`, SPEC-017 y SPEC-023; `ventas/tests.py`, además, SPEC-024; `configuracion/tests.py`, el interruptor y los textos de la realidad aumentada de SPEC-026. El frontend no tiene suite |
 | Frente a Springfield | **31 de 48** secciones hechas, 5 parciales, 2 faltan, 4 por decidir, 6 fuera de alcance — ver [[Comparativa Sidebar - Springfield vs Sistema Nuevo]] |
 | Defectos abiertos | Ninguno conocido. Los dos que salieron en la revision (aviso de domicilio listo y comanda tomada dos veces) se corrigieron el 2026-09-14 |
-| Pendiente de producto | Costo de envio de domicilios, resumen operativo, razon social y representante, configuraciones como interruptores, "recoger" en el salon, vista de todas las comandas, restablecer desde el panel. Tiempo real (hoy polling). Recetas e inventario **descartados**: Springfield no los usa |
-| Pendiente para produccion | Servidor, HTTPS, ajustes de seguridad (`DEBUG` en `True` por defecto, sin `SECURE_*`), respaldos, **traer los datos de Springfield** desde su base PHP y una base limpia sin datos de demostracion. Nada de esto tiene spec |
+| Pendiente de producto | Resumen operativo, razon social y representante, "recoger" en el salon, vista de todas las comandas, restablecer desde el panel. Tiempo real (hoy polling). Recetas e inventario **descartados**: Springfield no los usa |
+| Pendiente para produccion | Servidor, HTTPS, ajustes de seguridad (`DEBUG` en `True` por defecto, sin `SECURE_*`), respaldos, **traer los datos de Springfield** desde su base PHP y una base limpia sin datos de demostracion. Nada de esto tiene spec. **La realidad aumentada ([[SPEC-026 - Realidad Aumentada del Plato]]) tambien lo necesita:** WebXR exige HTTPS, y el servidor tendra Node y un procesador de modelos por instancia |
 | Ultimo cierre | **Revision del autor (2026-09-16):** promos sin franja, quien cobra en Configuracion → Cobro, tablero unificado de cocina y **[[SPEC-024 - Busqueda en Libro e Historial de Turnos]]**. Antes, **[[SPEC-023 - Promociones]]** implementada el 2026-09-14: combos con vigencia, primeros en el menu, desglose en cocina, reporte por producto e interruptor para unificar estaciones. Ese mismo dia: revision de la documentacion y dos defectos de cocina corregidos |
-| Proxima etapa | **Costo de envio de domicilios** (lo ultimo que falta del bloque Contable) o **la spec del paso a produccion**. Decide el autor |
+| Proxima etapa | **[[SPEC-026 - Realidad Aumentada del Plato]] aprobada** (2026-10-28): 25 preguntas resueltas (Django 5.2 va despues y la etapa 10 de produccion sale de esta tanda). En construccion desde la etapa 0 de su plan (HTTPS con `tailscale serve` y prueba tecnica con modelos de muestra). Sigue pendiente la spec del paso a produccion |
 
 ## La idea en una frase
 
@@ -72,7 +72,8 @@ dentro de la app**, usando **codigos QR** como puente entre cliente y mesero, y 
 | 022 | [[SPEC-022 - Auditoria Responsive]] | **Implementada** — falta revisar el carrito del cliente en un telefono real |
 | 023 | [[SPEC-023 - Promociones]] | **Implementada** — revisada 2026-09-16: sin franja y tablero unificado |
 | 024 | [[SPEC-024 - Busqueda en Libro e Historial de Turnos]] | **Implementada** (2026-09-16) |
-| 025 | [[SPEC-025 - Vueltos]] | Borrador — anotada 2026-09-16, sin definir |
+| 025 | [[SPEC-025 - Vueltos]] | **Implementada** (2026-09-16) — el comportamiento vive en SPEC-013 |
+| 026 | [[SPEC-026 - Realidad Aumentada del Plato]] | **Aprobada** (2026-10-28) — en construccion; plan en [[SPEC-026 - Plan de implementacion]] |
 
 ## Decisiones tomadas
 
@@ -85,6 +86,8 @@ dentro de la app**, usando **codigos QR** como puente entre cliente y mesero, y 
 - [[ADR-007 - Una novedad es un evento, no una modificacion]]
 - [[ADR-008 - Bloquear la fila antes de decidir sobre dinero]]
 - [[ADR-009 - La promocion es un tipo de plato]]
+- [[ADR-010 - Realidad aumentada en el navegador con model-viewer]] — propuesta
+- [[ADR-011 - Los modelos 3D se optimizan en el servidor con gltf-transform]] — propuesta
 
 ## Diseno
 
@@ -96,6 +99,7 @@ dentro de la app**, usando **codigos QR** como puente entre cliente y mesero, y 
 ## Investigacion
 
 - [[Viabilidad Tecnica del QR]] — se puede hacer, con precedentes
+- [[Realidad Aumentada de Platos]] — se puede en el navegador; el reto es escanear bien la comida
 - [[Analisis de Competencia]] — que hacen me&u, Mr Yum y otros
 - [[Novedades sobre Pedidos en Curso]] — editar pedidos enviados, y las 18 novedades que faltan
 - [[Que le Falta para ser un POS Vendible]] — ventas, caja, meseros y multi-restaurante
@@ -137,10 +141,13 @@ dentro de la app**, usando **codigos QR** como puente entre cliente y mesero, y 
 - [[2026-09-07 - SPEC-020 Activos liquidos]]
 - [[2026-09-08 - SPEC-020 y SPEC-021]]
 - [[2026-09-08 - SPEC-022 Correccion responsive]]
+- [[2026-09-14 - Correccion de dos defectos de cocina]]
 - [[2026-09-14 - Documentacion puesta al dia]]
 - [[2026-09-14 - SPEC-023 Promociones]]
+- [[2026-09-16 - Costo de envio y vueltos]]
+- [[2026-09-16 - Prueba de estres 50 clientes]]
 - [[2026-09-16 - Revision del autor - promos, cobro, cocina, libro y turnos]]
-- [[2026-09-14 - Correccion de dos defectos de cocina]]
+- [[2026-10-28 - Realidad aumentada - estudio, spec y plan]]
 
 ## Preguntas abiertas
 

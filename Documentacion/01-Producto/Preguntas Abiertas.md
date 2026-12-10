@@ -1,6 +1,6 @@
 ---
 tipo: producto
-actualizado: 2026-09-14
+actualizado: 2026-10-28
 tags: [pendientes, decisiones]
 ---
 
@@ -27,7 +27,15 @@ modificacion de spec.
 
 - [ ] **Donde y como corre en produccion** — servidor, dominio, HTTPS, respaldos y quien
       los vigila. Hoy todo corre en local. Afecta [[SPEC-009 - Portabilidad Multi-restaurante]].
-      *(Anotada 2026-09-14.)*
+      *(Anotada 2026-09-14.)* Afecta tambien [[SPEC-026 - Realidad Aumentada del Plato]]: la AR
+      de Android exige HTTPS, y el servidor necesita Node y un procesador de modelos por
+      instancia. Lo que la AR le pide a esa spec esta en [[SPEC-026 - Plan de implementacion]],
+      "Plan de produccion". *(Ampliada 2026-10-28.)*
+
+- [ ] **Django sin soporte** — el backend usa Django 5.0.14, sin parches de seguridad desde
+      abril de 2025. Pasar a 5.2 LTS antes de produccion. El autor decidio hacerlo despues
+      de [[SPEC-026 - Realidad Aumentada del Plato]], como cambio aparte (su pregunta 16).
+      *(Anotada y decidida 2026-10-28.)*
 
 ## Menores
 
@@ -35,6 +43,15 @@ modificacion de spec.
       dentro del sistema o solo lo lee? Ver [[SPEC-010 - PQRSF]].
 
 - [ ] **Idiomas y moneda** — el sistema debe soportar mas de un idioma?
+
+- [ ] **Fase 2 de la realidad aumentada** — capturar el plato con la camara dentro de
+      Administracion y reconstruir fotos → 3D: API de KIRI (USD 500 de recarga minima, USD 1
+      por escaneo, "en pruebas") o un servidor propio. Se decide con datos de uso de la
+      Fase 1. Ver [[SPEC-026 - Plan de implementacion]] ("Fase 2") y
+      [[Realidad Aumentada de Platos]]. *(Anotada 2026-10-28.)*
+
+- [ ] **Metricas de uso de la AR** — cuantos clientes abren el 3D o la camara, y en que
+      equipos. El autor decidio dejarlas para despues (2026-10-28).
 
 ## Resueltas
 

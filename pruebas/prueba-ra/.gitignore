@@ -1,0 +1,6 @@
+node_modules/
+.env.local
+# Modelos de muestra descargados (Poly Haven, CC0) y sus fuentes: se regeneran
+# con descargar-muestras.sh, no van al repositorio.
+modelos/
+fuentes/

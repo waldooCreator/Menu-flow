@@ -1,0 +1,22 @@
+{
+  "name": "menuflow-modelos3d",
+  "private": true,
+  "version": "1.0.0",
+  "description": "SPEC-026 / ADR-011: optimiza y reescala los modelos 3D de los platos. No atiende peticiones: lo llama el procesador de Django.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.9"
+  },
+  "scripts": {
+    "test": "node --test \"pruebas/**/*.test.mjs\""
+  },
+  "dependencies": {
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
+    "draco3dgltf": "1.5.7",
+    "gltf-validator": "2.0.0-dev.3.10",
+    "meshoptimizer": "1.2.0",
+    "sharp": "0.35.5"
+  }
+}

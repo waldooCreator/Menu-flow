@@ -3,17 +3,23 @@
  * Panel Vue de configuración — reemplaza al Django admin para esta gestión
  * (ADR-006). Edita `Parametro` vía la API.
  *
- * Pendiente: subida de imágenes y CRUD de menú.
+ * SPEC-026: los sí/no son interruptores que se guardan al tocarlos, sin
+ * botón «Guardar» (decisión D16, criterios K1 y K2).
  */
 import { ref, onMounted, computed } from "vue";
 import { listarParametros, actualizarParametro, subirImagenParametro } from "../../api/configuracion";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import AdminPestanas from "../../components/AdminPestanas.vue";
+import Interruptor from "../../components/Interruptor.vue";
 
 const parametros = ref([]);
 const cargando = ref(true);
 const guardandoId = ref(null);
+// Los interruptores que esperan respuesta del servidor. Un conjunto, no un
+// solo id: se pueden tocar dos seguidos sin esperar al primero.
+const interruptoresOcupados = ref(new Set());
 const mensaje = ref(null);
+let temporizadorMensaje = null;
 
 const ETIQUETAS_GRUPO = {
   identidad: "Identidad visual",
@@ -24,7 +30,12 @@ const ETIQUETAS_GRUPO = {
   decoracion: "Decoración de fondo",
   operacion: "Operación",
   cobro: "Cobro",
+  "realidad-aumentada": "Realidad aumentada",
 };
+
+/** Lo mismo que lee el servidor como «sí» (`Parametro.valor_resuelto`). */
+const VALORES_SI = ["1", "true", "si", "sí"];
+const esSi = (valor) => VALORES_SI.includes(String(valor ?? "").trim().toLowerCase());
 
 const porGrupo = computed(() => {
   const mapa = new Map();
@@ -41,17 +52,48 @@ async function cargar() {
   cargando.value = false;
 }
 
+/**
+ * Un solo aviso a la vez: el temporizador del anterior se cancela, para que
+ * no borre antes de tiempo el aviso nuevo.
+ */
+function avisar(texto, error = false, duracion = 2500) {
+  clearTimeout(temporizadorMensaje);
+  mensaje.value = { texto, error };
+  temporizadorMensaje = setTimeout(() => (mensaje.value = null), duracion);
+}
+
 async function guardar(param) {
   guardandoId.value = param.id;
   mensaje.value = null;
   try {
     await actualizarParametro(param.id, { valor: param.valor });
-    mensaje.value = { texto: `Guardado: ${param.etiqueta}`, error: false };
+    avisar(`Guardado: ${param.etiqueta}`);
   } catch {
-    mensaje.value = { texto: `Error guardando ${param.etiqueta}`, error: true };
+    avisar(`Error guardando ${param.etiqueta}`, true);
   } finally {
     guardandoId.value = null;
-    setTimeout(() => (mensaje.value = null), 2500);
+  }
+}
+
+/**
+ * SPEC-026: el interruptor se guarda al tocarlo. Cambia en el acto y, si el
+ * servidor no lo guarda (sin red, sesión vencida), vuelve a como estaba y lo
+ * avisa, como «Disponible / Agotado» en el menú.
+ */
+async function alternarBooleano(param, encendido) {
+  if (interruptoresOcupados.value.has(param.id)) return;
+  const anterior = param.valor;
+  param.valor = encendido ? "si" : "no";
+  interruptoresOcupados.value.add(param.id);
+  try {
+    const actualizado = await actualizarParametro(param.id, { valor: param.valor });
+    Object.assign(param, actualizado);
+    avisar(`Guardado: ${param.etiqueta} — ${encendido ? "Sí" : "No"}`);
+  } catch {
+    param.valor = anterior;
+    avisar(`No se pudo guardar «${param.etiqueta}». Quedó como estaba: revisa la conexión y vuelve a intentarlo.`, true, 5000);
+  } finally {
+    interruptoresOcupados.value.delete(param.id);
   }
 }
 
@@ -68,12 +110,11 @@ async function subirImagen(param, evento) {
   try {
     const actualizado = await subirImagenParametro(param.id, archivo);
     param.valor_resuelto = actualizado.valor_resuelto;
-    mensaje.value = { texto: `Imagen de «${param.etiqueta}» subida — visible en el sitio en ~1 min`, error: false };
+    avisar(`Imagen de «${param.etiqueta}» subida — visible en el sitio en ~1 min`, false, 3500);
   } catch {
-    mensaje.value = { texto: `Error subiendo la imagen de ${param.etiqueta}`, error: true };
+    avisar(`Error subiendo la imagen de ${param.etiqueta}`, true, 3500);
   } finally {
     guardandoId.value = null;
-    setTimeout(() => (mensaje.value = null), 3500);
   }
 }
 
@@ -86,16 +127,27 @@ onMounted(cargar);
 
     <p v-if="cargando" class="py-8 text-panel-tinta/50">Cargando…</p>
 
-    <Transition
-      enter-from-class="opacity-0 -translate-y-1" leave-to-class="opacity-0"
-      enter-active-class="transition duration-200" leave-active-class="transition duration-200"
+    <!-- SPEC-026: el aviso flota al pie de la pantalla. Arriba de la página
+         no se veía al tocar un interruptor del final (Realidad aumentada), y
+         un interruptor que no se guardó volvería atrás sin que nadie lo
+         notara. La región viva existe siempre, aunque esté vacía: así el
+         lector de pantalla anuncia cada aviso. -->
+    <div
+      role="status"
+      class="pointer-events-none fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 mx-auto max-w-md"
     >
-      <p
-        v-if="mensaje"
-        class="mb-4 rounded-lg px-3.5 py-2.5 text-sm font-semibold"
-        :class="mensaje.error ? 'bg-alerta/8 text-alerta' : 'bg-panel-marca/8 text-panel-marca'"
-      >{{ mensaje.texto }}</p>
-    </Transition>
+      <Transition
+        enter-from-class="opacity-0 translate-y-1" leave-to-class="opacity-0"
+        enter-active-class="transition duration-200 motion-reduce:transition-none"
+        leave-active-class="transition duration-200 motion-reduce:transition-none"
+      >
+        <p
+          v-if="mensaje"
+          class="rounded-lg bg-white px-3.5 py-2.5 text-sm font-semibold shadow-lg ring-1"
+          :class="mensaje.error ? 'text-alerta ring-alerta/30' : 'text-panel-marca ring-panel-marca/25'"
+        >{{ mensaje.texto }}</p>
+      </Transition>
+    </div>
 
     <section
       v-for="[grupo, items] in porGrupo" :key="grupo"
@@ -106,16 +158,29 @@ onMounted(cargar);
       </h2>
 
       <div class="divide-y divide-panel-borde">
+        <!-- Un sí/no va en una sola fila también en el celular: el nombre a
+             la izquierda y el interruptor a la derecha. -->
         <div
           v-for="p in items" :key="p.id"
-          class="flex flex-col gap-2.5 px-4 py-3.5 sm:flex-row sm:items-center sm:gap-3"
+          class="flex gap-2.5 px-4 py-3.5 sm:flex-row sm:items-center sm:gap-3"
+          :class="p.tipo === 'booleano' ? 'flex-row items-center' : 'flex-col'"
         >
-          <label :for="`p-${p.id}`" class="text-[13px] text-panel-tinta/70 sm:w-52 sm:shrink-0">
+          <!-- En un sí/no, el nombre no está atado al interruptor: tocar el
+               texto mientras se lee la ayuda no debe cambiar nada. El
+               interruptor lleva su propio nombre y la ayuda como descripción. -->
+          <label
+            :for="p.tipo === 'booleano' ? undefined : `p-${p.id}`"
+            class="text-[13px] text-panel-tinta/70 sm:w-52 sm:shrink-0"
+            :class="{ 'min-w-0 flex-1 sm:flex-none': p.tipo === 'booleano' }"
+          >
             {{ p.etiqueta }}
             <!-- La ayuda dice qué pasa con cada valor: sin ella, "Los meseros
                  también pueden cobrar" no aclaraba que caja cobra siempre
                  (SPEC-014, revisado 2026-09-16). -->
-            <span v-if="p.ayuda" class="mt-0.5 block text-[11.5px] leading-snug text-panel-tinta/45">{{ p.ayuda }}</span>
+            <span
+              v-if="p.ayuda" :id="`ayuda-${p.id}`"
+              class="mt-0.5 block text-[11.5px] leading-snug text-panel-tinta/45"
+            >{{ p.ayuda }}</span>
           </label>
 
           <div v-if="p.tipo === 'imagen'" class="flex flex-1 items-center gap-3">
@@ -131,6 +196,18 @@ onMounted(cargar);
             />
           </div>
 
+          <!-- SPEC-026: un sí/no se toca y queda guardado, sin «Guardar». -->
+          <div v-else-if="p.tipo === 'booleano'" class="shrink-0 sm:flex-1">
+            <Interruptor
+              :id="`p-${p.id}`"
+              :model-value="esSi(p.valor)"
+              :etiqueta="p.etiqueta"
+              :ocupado="interruptoresOcupados.has(p.id)"
+              :aria-describedby="p.ayuda ? `ayuda-${p.id}` : undefined"
+              @update:model-value="alternarBooleano(p, $event)"
+            />
+          </div>
+
           <template v-else>
             <div class="flex flex-1 items-center gap-2.5">
               <input
@@ -141,15 +218,6 @@ onMounted(cargar);
                 v-if="p.tipo === 'color'" v-model="p.valor" type="text" spellcheck="false"
                 class="w-28 rounded-lg border border-panel-borde px-2.5 py-2 font-mono text-[13px] uppercase outline-none focus:border-panel-marca"
               />
-              <!-- Un parámetro sí/no se elige, no se escribe: con texto libre
-                   un "Si" o un "sí " valía distinto que un "si". -->
-              <select
-                v-else-if="p.tipo === 'booleano'" :id="`p-${p.id}`" v-model="p.valor"
-                class="flex-1 rounded-lg border border-panel-borde bg-white px-3 py-2 text-sm outline-none focus:border-panel-marca"
-              >
-                <option value="si">Sí</option>
-                <option value="no">No</option>
-              </select>
               <select
                 v-else-if="p.clave === 'formato-tiquete'" :id="`p-${p.id}`" v-model="p.valor"
                 class="flex-1 rounded-lg border border-panel-borde bg-white px-3 py-2 text-sm outline-none focus:border-panel-marca"

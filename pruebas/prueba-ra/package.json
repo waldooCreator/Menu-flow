@@ -1,0 +1,22 @@
+{
+  "name": "prueba-ra",
+  "private": true,
+  "version": "0.0.0",
+  "description": "SPEC-026, etapa 0.B: prueba técnica de AR fuera del producto",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "optimizar": "node optimizar.mjs"
+  },
+  "dependencies": {
+    "@google/model-viewer": "4.4.0",
+    "mv431": "npm:@google/model-viewer@4.3.1",
+    "three": "0.183.2"
+  },
+  "devDependencies": {
+    "@gltf-transform/cli": "4.5.1",
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
+    "vite": "8.2.2"
+  }
+}

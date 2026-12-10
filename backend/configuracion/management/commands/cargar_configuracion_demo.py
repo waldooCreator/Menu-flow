@@ -108,6 +108,75 @@ TEXTOS = [
     ("texto-ver-promo", "Enlace al detalle de una promo", Parametro.GRUPO_IDENTIDAD,
      Parametro.TEXTO, "Ver qué incluye", "Abre la lista de lo que incluye la promoción"),
 
+    # Hoja de detalle de los platos y las promos (SPEC-026, etapa 5): los mismos textos que
+    # crea la migración 0010.
+    ("texto-cerrar", "Botón para cerrar una hoja", Parametro.GRUPO_IDENTIDAD, Parametro.TEXTO,
+     "Cerrar", "Nombre que oye el lector de pantalla en la ✕ de la hoja de un plato"),
+    ("texto-agregar-al-pedido", "Botón para agregar al pedido", Parametro.GRUPO_IDENTIDAD,
+     Parametro.TEXTO, "Agregar al pedido",
+     "En la hoja de un plato, y nombre del botón «+» para el lector de pantalla"),
+    ("texto-en-el-pedido", "Cuántos van en el pedido", Parametro.GRUPO_IDENTIDAD, Parametro.TEXTO,
+     "en el pedido", "Sigue al número: «· 2 en el pedido»"),
+    ("texto-reintentar", "Botón para volver a intentar una carga", Parametro.GRUPO_IDENTIDAD,
+     Parametro.TEXTO, "Reintentar", "Sale cuando algo no carga"),
+    ("texto-plato-no-disponible", "Aviso de plato que ya no está", Parametro.GRUPO_IDENTIDAD,
+     Parametro.TEXTO, "Ese plato ya no está en el menú.",
+     "Sale al abrir el enlace de un plato que se quitó del menú"),
+
+    # Realidad aumentada (SPEC-026): los mismos textos que crea la migración
+    # 0009. El interruptor general NO va aquí, sino en INTERRUPTORES.
+    ("texto-insignia-3d", "Insignia de los platos en 3D", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "3D", "Sale sobre la foto de los platos que se pueden ver en 3D"),
+    ("texto-ver-en-3d", "Nombre del ícono de 3D", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Ver en 3D",
+     "Lo oye el lector de pantalla y aparece al pasar el ratón sobre el ícono"),
+    ("texto-ver-en-tu-mesa", "Botón para verlo en la mesa", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Ver en tu mesa", "Abre la cámara del celular con el plato a tamaño real"),
+    ("texto-ar-preparando", "Mientras el iPhone prepara el plato", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Preparando el plato para tu mesa…",
+     "Sale en el botón mientras el teléfono convierte el modelo"),
+    ("texto-ar-ayuda-mesa", "Nota junto al botón de la mesa", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Se ve a tamaño real: para verlo de cerca, acerca el celular.",
+     "Explica que en la mesa el plato no se agranda"),
+    ("texto-ar-aviso-presentacion", "Nota sobre la presentación", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "La presentación puede variar ligeramente.",
+     "Sale bajo el botón de la mesa. Si se deja vacío, no se muestra"),
+    ("texto-ar-instrucciones-3d", "Ayuda bajo el visor 3D", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Gíralo con un dedo y acércalo con dos.", "Sale bajo el plato en 3D"),
+    ("texto-ar-cargando", "Mientras carga el modelo", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Cargando el plato en 3D…", "También lo anuncia el lector de pantalla"),
+    ("texto-ar-error", "Si el modelo no carga", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "No se pudo cargar el plato en 3D.", "Va con el botón «Reintentar»"),
+    ("texto-ar-no-compatible", "Equipo sin realidad aumentada", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Este equipo no puede mostrar el plato en tu mesa.",
+     "Sale en un PC o en un teléfono sin realidad aumentada, sobre el código QR"),
+    ("texto-ar-fallo-camara", "Si la cámara no se abre", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO,
+     "No se pudo abrir la cámara. Revisa el permiso de cámara del navegador y vuelve a intentarlo.",
+     "Sale cuando el teléfono tiene realidad aumentada pero la cámara no se abrió"),
+    ("texto-ar-volver-a-intentar", "Botón para reintentar la cámara", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Volver a intentar", "Recarga la página en el mismo plato"),
+    ("texto-ar-aviso-recarga", "Aviso antes de recargar", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO,
+     "Para volver a intentarlo hay que recargar la página, y se perderá el pedido que no has "
+     "enviado. ¿Seguir?",
+     "Solo sale si hay algo en el pedido"),
+    ("texto-ar-qr", "Texto bajo el código QR", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Escanea este código con tu celular para verlo en tu mesa.",
+     "También es el texto alternativo del código"),
+    ("texto-ar-copiar-enlace", "Botón para copiar el enlace del plato", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Copiar enlace", "Solo en teléfonos sin realidad aumentada"),
+    ("texto-ar-enlace-copiado", "Confirmación al copiar el enlace", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Enlace copiado", "Reemplaza un momento al botón"),
+    ("texto-ar-abrir-en-navegador", "Nota para abrirlo en otro navegador",
+     Parametro.GRUPO_REALIDAD_AUMENTADA, Parametro.TEXTO,
+     "Ábrelo en Chrome (Android) o Safari (iPhone) para verlo en tu mesa.",
+     "Solo en teléfonos sin realidad aumentada"),
+    ("texto-ar-salir", "Botón para salir de la cámara", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Salir", "En Android, dentro de la cámara"),
+    ("texto-ar-alt", "Texto alternativo del visor", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     Parametro.TEXTO, "Modelo 3D de", "Va seguido del nombre del plato; lo oye el lector de pantalla"),
+
     # Textos de la pagina publica: el componente solo conoce estructura, no
     # vocabulario particular de un restaurante.
     ("etiqueta-encuentranos", "Titulo de ubicacion", Parametro.GRUPO_IDENTIDAD, Parametro.TEXTO,
@@ -152,6 +221,18 @@ TEXTOS = [
      "La terraza", ""),
 ]
 
+# SPEC-026 (K4): los sí/no que el restaurante enciende a propósito no van en
+# TEXTOS, que se recargan con `update_or_create` y volverían a su valor de
+# fábrica. Aquí `valor` solo cuenta al crearlos: si ya existen, se corrigen
+# su etiqueta, grupo, tipo, ayuda y orden, pero nunca su valor. Así volver a
+# cargar el tema no apaga la realidad aumentada de un menú que la tiene.
+# clave, etiqueta, grupo, valor al crearlo, ayuda
+INTERRUPTORES = [
+    ("realidad-aumentada-activa", "Realidad aumentada en el menú", Parametro.GRUPO_REALIDAD_AUMENTADA,
+     "no", "Sí: los platos con modelo publicado muestran la insignia 3D y el visor. "
+           "No: ningún cliente los ve, aunque estén publicados"),
+]
+
 # clave, etiqueta, grupo, archivo en prototipo/assets/
 IMAGENES = [
     ("hero-imagen-fondo", "Imagen de portada (parallax)", Parametro.GRUPO_HERO, "hero.jpg"),
@@ -184,6 +265,22 @@ class Command(BaseCommand):
                 defaults=dict(etiqueta=etiqueta, grupo=grupo, tipo=tipo,
                               valor=valor, ayuda=ayuda, orden=orden),
             )
+            creados += fue_creado
+            actualizados += not fue_creado
+
+        # Orden desde 0: así cada interruptor queda de primero en su grupo,
+        # antes de los textos que lo acompañan.
+        for orden, (clave, etiqueta, grupo, valor, ayuda) in enumerate(INTERRUPTORES):
+            param, fue_creado = Parametro.objects.get_or_create(
+                clave=clave,
+                defaults=dict(etiqueta=etiqueta, grupo=grupo, tipo=Parametro.BOOLEANO,
+                              valor=valor, ayuda=ayuda, orden=orden),
+            )
+            if not fue_creado:
+                param.etiqueta, param.grupo, param.tipo, param.ayuda, param.orden = (
+                    etiqueta, grupo, Parametro.BOOLEANO, ayuda, orden,
+                )
+                param.save(update_fields=["etiqueta", "grupo", "tipo", "ayuda", "orden"])
             creados += fue_creado
             actualizados += not fue_creado
 

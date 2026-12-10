@@ -8,8 +8,8 @@
  * con scroll-spy, menú en rejilla (lista en móvil), y "Encuéntranos" al final.
  */
 
-import { ref, onMounted, onUnmounted, computed, nextTick, useTemplateRef } from "vue";
-import { useRoute } from "vue-router";
+import { ref, onMounted, onUnmounted, computed, nextTick, useTemplateRef, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { obtenerConfiguracionPublica } from "../api/configuracion";
 import { listarCategorias, listarPlatos, listarObservacionesRapidas } from "../api/menu";
 import { validarMesa } from "../api/pedidos";
@@ -20,10 +20,12 @@ import { prepararEntradaLateral } from "../lib/useEntradaLateral";
 import CarritoPanel from "../components/CarritoPanel.vue";
 import DecoracionesFondo from "../components/DecoracionesFondo.vue";
 import MapaUbicacion from "../components/MapaUbicacion.vue";
-import PromocionDetalle from "../components/PromocionDetalle.vue";
+import PlatoDetalle from "../components/PlatoDetalle.vue";
 import { esPromocion, resumenComponentes, textoVigencia } from "../lib/promociones";
+import { consultaSinHoja } from "../lib/enlacePlato";
 
 const route = useRoute();
+const router = useRouter();
 const carrito = useCarritoStore();
 
 const config = ref({});
@@ -36,7 +38,10 @@ const carritoAbierto = ref(false);
 // Clave de la sección visible: "promociones" o el id de la categoría como
 // texto — así las dos caben en el mismo scroll-spy.
 const categoriaActiva = ref(null);
-const promoAbierta = ref(null);
+// La hoja de detalle (SPEC-026, etapa 5). Guarda EL OBJETO del menú y no una copia: el
+// refresco de 60 s le cambia `disponible` con la hoja abierta (H13).
+const platoAbierto = ref(null);
+const avisoHoja = ref("");
 
 const rejilla = useTemplateRef("rejilla");
 const barraFiltros = useTemplateRef("barraFiltros");
@@ -50,6 +55,10 @@ function aplicarDisponibilidad(nuevos) {
     if (actualizado) {
       plato.disponible = actualizado.disponible;
       plato.estado_promocion = actualizado.estado_promocion;
+      // SPEC-026 (D24, A14): publicar, despublicar, reescalar, reemplazar, quitar y el
+      // interruptor general llegan así a los menús abiertos, también con la hoja en 3D.
+      plato.modelo_3d = actualizado.modelo_3d;
+      plato.modelo_3d_usdz = actualizado.modelo_3d_usdz;
     } else if (esPromocion(plato)) {
       // La promo dejó de estar vigente (SPEC-023). Se marca no disponible
       // ANTES de sacarla del menú: si ya estaba en el carrito, es el mismo
@@ -75,6 +84,12 @@ async function refrescarDisponibilidad() {
   }
 }
 
+/** «Reintentar» del visor 3D (SPEC-026, A10): vuelve a pedir el menú y avisa al terminar. */
+async function refrescarDesdeLaHoja(listo) {
+  await refrescarDisponibilidad();
+  listo?.();
+}
+
 function alVolverAlMenu() {
   if (document.visibilityState === "visible") refrescarDisponibilidad();
 }
@@ -86,9 +101,127 @@ const promociones = computed(() => platos.value.filter(esPromocion));
 const tituloPromociones = computed(() => config.value["titulo-promociones"] || "Promociones");
 const prefijoVigencia = computed(() => config.value["texto-promo-hasta"] || "Válida hasta");
 
-function agregarPromo(promo) {
-  carrito.agregar(promo);
-  promoAbierta.value = null;
+// ===== Hoja de detalle (SPEC-026, etapa 5) =====
+// La hoja vive en la dirección (`?plato=<id>`, D11). Abrirla agrega una entrada al
+// historial, así el botón atrás la cierra sin salir del sitio, y un enlace la abre al
+// cargar la página.
+
+// Cada «+» conserva el nombre de su plato para el lector de pantalla.
+const textoAgregar = computed(() => config.value["texto-agregar-al-pedido"] || "Agregar al pedido");
+
+let cerrandoHoja = false;
+// La hoja se abrió al cargar la página, desde un enlace o el QR de un plato: al cerrarla,
+// la página tiene que quedar en la tarjeta del plato (H6).
+let hojaPorEnlace = false;
+// El plato de la hoja que está saliendo, para devolverle el foco al terminar (H4), y si
+// además hay que llevar la página hasta su tarjeta (H6).
+let ultimaHoja = null;
+let tarjetaPendiente = null;
+let temporizadorAviso = null;
+
+function abrirPlato(p) {
+  router.push({ query: { ...consultaSinHoja(route.query), plato: p.id } });
+}
+
+/** La entrada anterior del historial es este mismo menú sin la hoja: atrás la cierra. */
+function atrasCierraLaHoja() {
+  const sinHoja = router.resolve({
+    name: route.name, params: route.params, query: consultaSinHoja(route.query),
+  });
+  return router.options.history.state?.back === sinHoja.fullPath;
+}
+
+function cerrarHoja() {
+  // Sin `plato` en la dirección, ya la cerró el historial: un `close` que llega tarde no
+  // debe retroceder dos veces ni sacar al visitante del sitio.
+  if (route.query.plato == null || cerrandoHoja) return;
+  cerrandoHoja = true;
+  if (atrasCierraLaHoja()) {
+    router.back();
+  } else {
+    hojaPorEnlace = true;
+    router.replace({ query: consultaSinHoja(route.query) });
+  }
+}
+
+// Agregar desde la hoja suma una unidad y la cierra (spec §1.5).
+function agregarDesdeHoja(p) {
+  carrito.agregar(p);
+  cerrarHoja();
+}
+
+function avisar(texto) {
+  clearTimeout(temporizadorAviso);
+  avisoHoja.value = texto;
+  temporizadorAviso = setTimeout(() => { avisoHoja.value = ""; }, 6000);
+}
+
+/** La página queda en la tarjeta del plato; sin animación con prefers-reduced-motion. */
+function mostrarTarjeta(id) {
+  const sinMovimiento = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.getElementById(`plato-${id}`)?.scrollIntoView({ behavior: sinMovimiento ? "instant" : "smooth" });
+}
+
+/**
+ * Cuando la hoja termina de salir: si se abrió desde un enlace, la página va a la tarjeta
+ * del plato (H6), y el foco vuelve a su nombre (H4). Va aquí y no al cambiar la dirección:
+ * al volver atrás, el navegador restaura el desplazamiento que tenía el menú y cancelaría
+ * el movimiento hacia la tarjeta.
+ */
+function alSalirLaHoja() {
+  if (platoAbierto.value || ultimaHoja == null) return;
+  if (tarjetaPendiente === ultimaHoja) mostrarTarjeta(ultimaHoja);
+  tarjetaPendiente = null;
+  document.querySelector(`#plato-${ultimaHoja} [aria-haspopup="dialog"]`)?.focus({ preventScroll: true });
+}
+
+/**
+ * Abre o cierra la hoja según la dirección. El plato se busca en el menú ya cargado y nunca
+ * se pide por id: `GET /platos/<id>/` no filtra las promos programadas (SPEC-023).
+ */
+function sincronizar() {
+  if (cargando.value || error.value) return;
+  cerrandoHoja = false;
+  const id = route.query.plato;
+  const anterior = platoAbierto.value;
+
+  if (id == null) {
+    platoAbierto.value = null;
+    if (anterior) {
+      ultimaHoja = anterior.id;
+      tarjetaPendiente = hojaPorEnlace ? anterior.id : null;
+    }
+    hojaPorEnlace = false;
+    return;
+  }
+
+  const plato = platos.value.find((p) => String(p.id) === String(id));
+  if (plato) {
+    platoAbierto.value = plato;
+    return;
+  }
+  // Se borró, o es una promo que dejó de valer: el menú, un aviso breve y sin hoja (H7).
+  platoAbierto.value = null;
+  avisar(config.value["texto-plato-no-disponible"] || "Ese plato ya no está en el menú.");
+  router.replace({ query: consultaSinHoja(route.query) });
+}
+
+watch(() => route.query.plato, sincronizar);
+
+/**
+ * Entrada por enlace o por el QR de un plato (H6, H14). Si la entrada anterior del
+ * historial no es este menú, se reescribe: debajo, el menú sin la hoja, y encima, la
+ * hoja. Así un solo toque de atrás la cierra y deja al visitante en el menú también en el
+ * iPhone y en el PC, donde el botón atrás no cierra el diálogo por su cuenta como en
+ * Android. Si el plato ya no está, no se toca el historial: sale el aviso.
+ */
+async function prepararEntradaPorEnlace() {
+  const id = route.query.plato;
+  if (id == null || atrasCierraLaHoja()) return;
+  if (!platos.value.some((p) => String(p.id) === String(id))) return;
+  const conHoja = route.query;
+  await router.replace({ query: consultaSinHoja(conHoja) });
+  await router.push({ query: conHoja });
 }
 
 const platosPorCategoria = computed(() => {
@@ -151,7 +284,12 @@ onMounted(async () => {
       if (mesa.encontrada) carrito.fijarMesa(mesa.codigo, mesa.nombre);
     }
 
+    // Mientras `cargando`, los cambios de dirección no abren ni cierran nada.
+    await prepararEntradaPorEnlace();
     cargando.value = false;
+    // Entrada por enlace (`?plato=<id>`): la hoja se abre con el menú ya cargado.
+    sincronizar();
+    hojaPorEnlace = platoAbierto.value != null;
     await nextTick();
 
     if (rejilla.value) {
@@ -172,6 +310,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   clearInterval(temporizadorDisponibilidad);
+  clearTimeout(temporizadorAviso);
   document.removeEventListener("visibilitychange", alVolverAlMenu);
 });
 </script>
@@ -303,16 +442,19 @@ onUnmounted(() => {
 
               <article
                 v-for="p in promociones" :key="p.id"
-                class="grid grid-cols-[1fr_112px] gap-4 border-b border-marca/15 py-5 md:flex md:flex-col md:border-b-0 md:py-0"
+                :id="`plato-${p.id}`"
+                class="grid scroll-mt-[162px] grid-cols-[1fr_112px] gap-4 border-b border-marca/15 py-5 md:flex md:flex-col md:border-b-0 md:py-0"
                 :class="{ 'opacity-70': !p.disponible }"
               >
                 <figure
                   class="relative order-2 aspect-square w-28 rounded-[14px] bg-lienzo-alt md:order-none md:mb-6 md:w-full md:rounded-foto"
                   :class="{ 'promo-halo': p.disponible }"
                 >
+                  <!-- SPEC-026 (D13): la foto abre la hoja con el dedo o el ratón; para el
+                       lector y el teclado, los controles son el nombre y «Ver qué incluye». -->
                   <button
-                    @click="promoAbierta = p"
-                    :aria-label="`Ver qué incluye ${p.nombre}`"
+                    type="button" tabindex="-1" aria-hidden="true"
+                    @click="abrirPlato(p)"
                     class="block h-full w-full cursor-pointer overflow-hidden rounded-[inherit]"
                   >
                     <img
@@ -337,8 +479,9 @@ onUnmounted(() => {
 
                   <button
                     v-if="p.disponible"
+                    type="button"
                     @click="carrito.agregar(p)"
-                    :aria-label="`Agregar ${p.nombre} al pedido`"
+                    :aria-label="`${p.nombre}: ${textoAgregar}`"
                     class="absolute right-1.5 bottom-1.5 grid size-11 cursor-pointer place-items-center rounded-full text-[15px] font-bold transition-transform active:scale-95 md:right-2.5 md:bottom-2.5 md:hover:scale-110"
                     :class="carrito.cantidadDe(p.id) ? 'bg-marca text-lienzo' : 'bg-acento text-tinta'"
                   >{{ carrito.cantidadDe(p.id) || "+" }}</button>
@@ -346,8 +489,14 @@ onUnmounted(() => {
 
                 <div class="order-1 min-w-0 md:order-none">
                   <div class="flex items-start justify-between gap-3.5">
-                    <h3 class="text-base leading-tight font-medium tracking-[0.03em] uppercase md:text-[22px]">
-                      {{ p.nombre }}
+                    <!-- El nombre abre la hoja (decisión 5). Sigue siendo el encabezado de la
+                         tarjeta; el botón mide 44 px por relleno y margen negativo. -->
+                    <h3 class="min-w-0 text-base leading-tight font-medium tracking-[0.03em] uppercase md:text-[22px]">
+                      <button
+                        type="button" aria-haspopup="dialog"
+                        @click="abrirPlato(p)"
+                        class="-mx-1 -my-3 block min-w-11 cursor-pointer px-1 py-3 text-left uppercase transition-colors hover:text-marca"
+                      >{{ p.nombre }}</button>
                     </h3>
                     <span class="shrink-0 pt-0.5 text-[15px] font-medium whitespace-nowrap text-marca md:text-lg">
                       {{ moneda.format(p.precio) }}
@@ -363,7 +512,8 @@ onUnmounted(() => {
                   </p>
 
                   <button
-                    @click="promoAbierta = p"
+                    type="button" aria-haspopup="dialog"
+                    @click="abrirPlato(p)"
                     class="-ml-1 mt-1 inline-flex min-h-11 cursor-pointer items-center px-1 text-[12px] font-semibold tracking-[0.08em] text-marca uppercase underline decoration-acento decoration-2 underline-offset-4"
                   >{{ config["texto-ver-promo"] || "Ver qué incluye" }}</button>
                 </div>
@@ -380,30 +530,40 @@ onUnmounted(() => {
               <article
                 v-for="p in platosPorCategoria.get(cat.id)"
                 :key="p.id"
-                class="grid grid-cols-[1fr_112px] gap-4 border-b border-marca/15 py-5 md:flex md:flex-col md:border-b-0 md:py-0"
+                :id="`plato-${p.id}`"
+                class="grid scroll-mt-[162px] grid-cols-[1fr_112px] gap-4 border-b border-marca/15 py-5 md:flex md:flex-col md:border-b-0 md:py-0"
                 :class="{ 'opacity-70': !p.disponible }"
               >
                 <!-- Foto: cuadrada, radio 20px, sin sombra (Sistema de Diseño) -->
                 <figure
                   class="relative order-2 aspect-square w-28 overflow-hidden rounded-[14px] bg-lienzo-alt md:order-none md:mb-6 md:w-full md:rounded-foto"
                 >
-                  <img
-                    v-if="p.foto" :src="p.foto" :alt="p.nombre" loading="lazy"
-                    class="h-full w-full object-cover transition-transform duration-700 md:group-hover:scale-105"
-                    :class="{ 'grayscale-[0.75] opacity-75': !p.disponible }"
-                  />
-                  <div v-else class="grid h-full w-full place-items-center bg-marca-suave font-display text-5xl font-light text-marca">
-                    {{ p.nombre.charAt(0) }}
-                  </div>
+                  <!-- SPEC-026 (D13): la foto abre la hoja con el dedo o el ratón; para el
+                       lector y el teclado, el control es el nombre, así que va fuera del
+                       orden de tabulación. -->
+                  <button
+                    type="button" tabindex="-1" aria-hidden="true"
+                    @click="abrirPlato(p)"
+                    class="block h-full w-full cursor-pointer"
+                  >
+                    <img
+                      v-if="p.foto" :src="p.foto" :alt="p.nombre" loading="lazy"
+                      class="h-full w-full object-cover transition-transform duration-700 md:group-hover:scale-105"
+                      :class="{ 'grayscale-[0.75] opacity-75': !p.disponible }"
+                    />
+                    <span v-else class="grid h-full w-full place-items-center bg-marca-suave font-display text-5xl font-light text-marca">
+                      {{ p.nombre.charAt(0) }}
+                    </span>
+                  </button>
 
-                  <div v-if="p.etiquetas?.length" class="absolute top-1.5 left-1.5 flex gap-1.5 md:top-3.5 md:left-3.5">
+                  <div v-if="p.etiquetas?.length" class="pointer-events-none absolute top-1.5 left-1.5 flex gap-1.5 md:top-3.5 md:left-3.5">
                     <span
                       v-for="et in p.etiquetas" :key="et"
                        class="rounded-full bg-lienzo px-2 py-1 text-[9px] font-semibold tracking-[0.10em] text-marca uppercase md:px-3 md:py-1.5 md:text-[10px]"
                     >{{ et }}</span>
                   </div>
 
-                  <div v-if="!p.disponible" class="absolute inset-0 grid place-items-center bg-lienzo/75">
+                  <div v-if="!p.disponible" class="pointer-events-none absolute inset-0 grid place-items-center bg-lienzo/75">
                     <span class="rounded-full bg-marca px-3 py-1.5 text-[9px] font-semibold tracking-[0.14em] text-lienzo uppercase md:px-5 md:py-2.5 md:text-[11px]">
                        {{ config["texto-plato-agotado"] || "Agotado hoy" }}
                     </span>
@@ -411,8 +571,9 @@ onUnmounted(() => {
 
                   <button
                     v-if="p.disponible"
+                    type="button"
                     @click="carrito.agregar(p)"
-                    :aria-label="`Agregar ${p.nombre} al pedido`"
+                    :aria-label="`${p.nombre}: ${textoAgregar}`"
                     class="absolute right-1.5 bottom-1.5 grid size-11 cursor-pointer place-items-center rounded-full text-[15px] font-bold transition-transform active:scale-95 md:right-2.5 md:bottom-2.5 md:hover:scale-110"
                     :class="carrito.cantidadDe(p.id)
                       ? 'bg-marca text-lienzo'
@@ -422,8 +583,15 @@ onUnmounted(() => {
 
                 <div class="order-1 min-w-0 md:order-none">
                   <div class="flex items-start justify-between gap-3.5">
-                    <h3 class="text-base leading-tight font-medium tracking-[0.03em] uppercase md:text-[22px]">
-                      {{ p.nombre }}
+                    <!-- El nombre abre la hoja (decisión 5) y es el control accesible (D13).
+                         Sigue siendo el encabezado de la tarjeta; el botón mide 44 px por
+                         relleno y margen negativo (SPEC-022, regla 4). -->
+                    <h3 class="min-w-0 text-base leading-tight font-medium tracking-[0.03em] uppercase md:text-[22px]">
+                      <button
+                        type="button" aria-haspopup="dialog"
+                        @click="abrirPlato(p)"
+                        class="-mx-1 -my-3 block min-w-11 cursor-pointer px-1 py-3 text-left uppercase transition-colors hover:text-marca"
+                      >{{ p.nombre }}</button>
                     </h3>
                     <span class="shrink-0 pt-0.5 text-[15px] font-medium whitespace-nowrap text-marca md:text-lg">
                       {{ moneda.format(p.precio) }}
@@ -565,14 +733,38 @@ onUnmounted(() => {
       </button>
     </Transition>
 
-    <PromocionDetalle
-      v-if="promoAbierta"
-      :promo="promoAbierta"
-      :config="config"
-      :cantidad="carrito.cantidadDe(promoAbierta.id)"
-      @agregar="agregarPromo"
-      @cerrar="promoAbierta = null"
-    />
+    <!-- Aviso breve de la hoja (SPEC-026, H7). La región está siempre en la página para que
+         el lector de pantalla anuncie el texto cuando aparece. -->
+    <div
+      role="status"
+      class="pointer-events-none fixed inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-6"
+    >
+      <Transition
+        enter-from-class="translate-y-3 opacity-0" leave-to-class="translate-y-3 opacity-0"
+        enter-active-class="transition duration-300" leave-active-class="transition duration-300"
+      >
+        <p
+          v-if="avisoHoja"
+          class="max-w-md rounded-2xl bg-marca px-5 py-3 text-center text-sm leading-snug text-lienzo shadow-lg"
+        >{{ avisoHoja }}</p>
+      </Transition>
+    </div>
+
+    <!-- La hoja de detalle de un plato o una promo (SPEC-026, etapa 5). Las clases de la
+         transición «hoja» viven en HojaDetalle.vue. -->
+    <Transition name="hoja" @after-leave="alSalirLaHoja">
+      <PlatoDetalle
+        v-if="platoAbierto"
+        :key="platoAbierto.id"
+        :plato="platoAbierto"
+        :config="config"
+        :cantidad="carrito.cantidadDe(platoAbierto.id)"
+        :vista-inicial="String(route.query.vista ?? '')"
+        @agregar="agregarDesdeHoja"
+        @cerrar="cerrarHoja"
+        @refrescar="refrescarDesdeLaHoja"
+      />
+    </Transition>
 
     <CarritoPanel
       v-if="carritoAbierto"

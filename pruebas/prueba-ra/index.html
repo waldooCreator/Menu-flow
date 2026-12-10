@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Prueba AR — SPEC-026</title>
+    <style>
+      :root {
+        --lienzo: #f7f3ec;
+        --tinta: #1f1b16;
+        --marca: #7a3e1d;
+        --suave: #e9e1d4;
+        --aviso: #a3360f;
+        --bien: #2f6b3a;
+        color-scheme: light;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--lienzo); color: var(--tinta); }
+      main { max-width: 40rem; margin: 0 auto; padding: 1rem 1rem 3rem; display: grid; gap: 1rem; }
+      h1 { font-size: 1.25rem; margin: 0.5rem 0 0; color: var(--marca); }
+      p { margin: 0; line-height: 1.45; }
+      .nota { font-size: 0.85rem; opacity: 0.75; }
+      .platos { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.5rem; }
+      .platos button, .accion, label.archivo {
+        font: inherit; border: 1px solid var(--marca); background: transparent; color: var(--marca);
+        border-radius: 999px; padding: 0.6rem 0.9rem; cursor: pointer; text-align: center;
+      }
+      .platos button[aria-pressed="true"] { background: var(--marca); color: var(--lienzo); }
+      model-viewer {
+        /* model-viewer trae height: 150px en :host; sin height: auto no rige aspect-ratio */
+        width: 100%; height: auto; aspect-ratio: 1; border-radius: 1.25rem; background: var(--suave);
+        --poster-color: transparent;
+      }
+      .ver-en-mesa {
+        font: inherit; font-weight: 600; font-size: 1.05rem; width: 100%; border: 0;
+        border-radius: 999px; padding: 0.95rem; background: var(--marca); color: var(--lienzo); cursor: pointer;
+      }
+      .ver-en-mesa:disabled { opacity: 0.45; cursor: not-allowed; }
+      .fila { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+      .fila input[type="number"] {
+        font: inherit; width: 7rem; padding: 0.55rem 0.7rem; border-radius: 0.75rem; border: 1px solid var(--marca);
+        background: white; color: var(--tinta);
+      }
+      label.archivo input { display: none; }
+      dl { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 0.9rem; margin: 0; font-size: 0.9rem; }
+      dt { font-weight: 600; }
+      dd { margin: 0; word-break: break-word; }
+      .ok { color: var(--bien); font-weight: 600; }
+      .mal { color: var(--aviso); font-weight: 600; }
+      #registro { font-family: ui-monospace, monospace; font-size: 0.78rem; white-space: pre-wrap; margin: 0;
+        background: white; border-radius: 0.75rem; padding: 0.7rem; max-height: 12rem; overflow: auto; }
+      details summary { cursor: pointer; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Prueba de realidad aumentada</h1>
+      <p class="nota">SPEC-026 · etapa 0 · fuera del producto. Elige un plato, gíralo en 3D y toca
+        «Ver en tu mesa» para ponerlo sobre la mesa a tamaño real.</p>
+
+      <div class="platos" id="platos" role="group" aria-label="Platos de muestra"></div>
+
+      <model-viewer
+        id="visor"
+        alt="Plato en 3D"
+        ar
+        ar-modes="webxr quick-look"
+        ar-scale="fixed"
+        ar-placement="floor"
+        camera-controls
+        touch-action="pan-y"
+        max-camera-orbit="auto 88deg auto"
+        shadow-intensity="1"
+        environment-image="neutral"
+        interaction-prompt="auto"
+      >
+        <!-- El botón propio reemplaza al de model-viewer: se ocupa de él principal.js -->
+        <span slot="ar-button" hidden></span>
+      </model-viewer>
+
+      <button class="ver-en-mesa" id="verEnMesa" disabled>Ver en tu mesa</button>
+      <section class="fila" aria-label="Modo de AR">
+        <label for="modoAr"><b>Modo AR</b></label>
+        <select id="modoAr" class="accion">
+          <option value="webxr quick-look">WebXR (Chrome) · iPhone: Quick Look</option>
+          <option value="scene-viewer quick-look">Scene Viewer (app de Google) · iPhone: Quick Look</option>
+        </select>
+      </section>
+      <p class="nota" id="estadoAr">Comprobando si este equipo puede abrir la cámara AR…</p>
+
+      <section class="fila" aria-label="Tu propio modelo">
+        <label class="archivo">Abrir mi GLB<input type="file" id="miGlb" /></label>
+        <span class="nota">Un escaneo tuyo (KIRI, Polycam, RealityScan…). No se sube a ningún lado.</span>
+      </section>
+
+      <section class="fila" aria-label="Medida real">
+        <label for="anchoReal"><b>Ancho real (cm)</b></label>
+        <input type="number" id="anchoReal" min="1" max="200" step="0.1" inputmode="decimal" />
+        <button class="accion" id="aplicarAncho">Ajustar</button>
+        <button class="accion" id="quitarAjuste">Quitar ajuste</button>
+      </section>
+
+      <dl>
+        <dt>Medida</dt><dd id="medida">—</dd>
+        <dt>Escala</dt><dd id="escala">1 (la del archivo)</dd>
+        <dt>Archivo</dt><dd id="archivo">—</dd>
+      </dl>
+
+      <details>
+        <summary>Diagnóstico</summary>
+        <dl id="diagnostico"></dl>
+        <pre id="registro"></pre>
+      </details>
+    </main>
+    <script type="module" src="/principal.js"></script>
+  </body>
+</html>

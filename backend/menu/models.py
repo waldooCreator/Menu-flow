@@ -1,5 +1,10 @@
+import os
+from uuid import uuid4
+
 from django.conf import settings
+from django.core.files.storage import FileSystemStorage
 from django.db import models
+from django.utils.deconstruct import deconstructible
 from django.utils.text import slugify
 
 
@@ -46,6 +51,28 @@ class Etiqueta(models.Model):
 def todos_los_dias():
     """Lunes (0) a domingo (6). Función y no lista literal: un `default` mutable se compartiría."""
     return list(range(7))
+
+
+# SPEC-026: el nombre de un archivo de modelo lo genera el sistema. El que trae el archivo
+# subido nunca se usa como ruta (S6): solo se muestra, en `Modelo3D.nombre_original`.
+# Funciones de módulo y no lambdas, para que la migración las pueda nombrar.
+
+
+def ruta_glb(instancia, nombre):
+    return f"platos/modelos/{uuid4().hex}.glb"
+
+
+def ruta_usdz(instancia, nombre):
+    return f"platos/modelos/{uuid4().hex}.usdz"
+
+
+def ruta_pendiente(instancia, nombre):
+    return f"{uuid4().hex}.glb"
+
+
+def almacen_privado():
+    """El almacén de los archivos subidos que esperan proceso, fuera de MEDIA_ROOT (SPEC-026)."""
+    return AlmacenPendientes()
 
 
 class Plato(models.Model):
@@ -165,6 +192,148 @@ class ComponentePromocion(models.Model):
 
     def __str__(self):
         return f"{self.cantidad}× {self.nombre}"
+
+
+@deconstructible(path="menu.models.AlmacenPendientes")
+class AlmacenPendientes(FileSystemStorage):
+    """
+    SPEC-026: los GLB subidos esperan aquí a que el procesador los optimice, y se borran al
+    terminar, con éxito o con error. Viven en `MODELO_3D_PENDIENTES_ROOT`, fuera de MEDIA_ROOT:
+    nada crudo se sirve nunca (regla 5).
+
+    La carpeta se lee de los ajustes en cada acceso (`property`, no `cached_property`). Django
+    crea el almacén una sola vez, al cargar los modelos, y `FileSystemStorage(location=…)`
+    fijaría la ruta para siempre: `override_settings` no tendría efecto y las pruebas
+    escribirían en la carpeta real.
+    """
+
+    @property
+    def base_location(self):
+        return os.fspath(settings.MODELO_3D_PENDIENTES_ROOT)
+
+    @property
+    def location(self):
+        return os.path.abspath(self.base_location)
+
+    def url(self, name):
+        raise ValueError("Un modelo que espera proceso no tiene dirección pública (SPEC-026).")
+
+
+class Modelo3D(models.Model):
+    """
+    El modelo 3D de un plato para verlo en realidad aumentada (SPEC-026, ADR-011).
+
+    Tabla aparte, uno a uno con `Plato`, para que el procesador nunca toque la fila del plato
+    que bloquean ventas y cocina. `archivo` es el GLB vigente, el que ve el cliente cuando está
+    publicado; `estado` describe el **último trabajo**, no el archivo: un reemplazo o un
+    reescalado no toca al vigente hasta terminar bien (D23).
+    """
+
+    PENDIENTE = "pendiente"
+    PROCESANDO = "procesando"
+    LISTO = "listo"
+    ERROR = "error"
+    ESTADOS = [(PENDIENTE, "En cola"), (PROCESANDO, "Optimizando"), (LISTO, "Listo"), (ERROR, "Error")]
+    EN_CURSO = (PENDIENTE, PROCESANDO)
+
+    OPTIMIZAR = "optimizar"
+    ESCALAR = "escalar"
+    TAREAS = [(OPTIMIZAR, "Optimizar un archivo nuevo"), (ESCALAR, "Reescalar a la medida real")]
+
+    # Ejes del glTF: X = ancho, Z = fondo, Y = alto.
+    ANCHO = "ancho"
+    FONDO = "fondo"
+    ALTO = "alto"
+    EJES = [(ANCHO, "Ancho"), (FONDO, "Fondo"), (ALTO, "Alto")]
+
+    plato = models.OneToOneField(
+        Plato, on_delete=models.CASCADE, primary_key=True, related_name="modelo_3d",
+    )
+    archivo = models.FileField(upload_to=ruta_glb, blank=True, help_text="GLB vigente, ya optimizado")
+    usdz = models.FileField(upload_to=ruta_usdz, blank=True, help_text="USDZ propio (plan B del iPhone)")
+    pendiente = models.FileField(
+        storage=almacen_privado, upload_to=ruta_pendiente, blank=True,
+        help_text="Archivo subido, hasta procesarlo. Fuera de MEDIA_ROOT",
+    )
+    # [{"ruta": "platos/modelos/<uuid>.glb", "hasta": "<fecha ISO>"}]: archivos reemplazados
+    # que se siguen sirviendo durante la gracia (regla 16). Solo rutas que generó el sistema.
+    retirados = models.JSONField(default=list, blank=True)
+    nombre_original = models.CharField(
+        max_length=120, blank=True, help_text="Solo para mostrarlo; nunca se usa como ruta",
+    )
+
+    estado = models.CharField(max_length=12, choices=ESTADOS, default=PENDIENTE)
+    tarea = models.CharField(max_length=10, choices=TAREAS, default=OPTIMIZAR, blank=True)
+    # Se renueva con cada trabajo: un resultado con otro número es viejo y se descarta (S14).
+    trabajo = models.UUIDField(default=uuid4)
+    intentos = models.PositiveSmallIntegerField(default=0)
+    procesando_desde = models.DateTimeField(null=True, blank=True)
+    error = models.TextField(blank=True, help_text="El motivo, en palabras, para el administrador")
+    avisos = models.JSONField(default=list, blank=True)
+
+    publicado = models.BooleanField(default=False, help_text="«Publicar en AR»")
+
+    # Lo que mide el archivo vigente, en cm con un decimal.
+    ancho_cm = models.DecimalField(max_digits=6, decimal_places=1, null=True, blank=True)
+    fondo_cm = models.DecimalField(max_digits=6, decimal_places=1, null=True, blank=True)
+    alto_cm = models.DecimalField(max_digits=6, decimal_places=1, null=True, blank=True)
+    # La última medida real que escribió el administrador.
+    medida_eje = models.CharField(max_length=5, choices=EJES, blank=True)
+    medida_cm = models.DecimalField(max_digits=6, decimal_places=1, null=True, blank=True)
+
+    triangulos = models.PositiveIntegerField(null=True, blank=True)
+    peso = models.PositiveIntegerField(null=True, blank=True, help_text="Bytes del GLB vigente")
+    textura_px = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="Lado mayor de la textura más grande",
+    )
+
+    cambiado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+        related_name="modelos_3d", null=True, blank=True,
+    )
+    cambiado_en = models.DateTimeField(null=True, blank=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Modelo 3D"
+        verbose_name_plural = "Modelos 3D"
+        # Sin `ordering`: la cola ordena a mano, y así su `select_for_update` no cruza tablas.
+        indexes = [models.Index(fields=["estado", "creado_en"], name="modelo_3d_cola")]
+        # `check=` como las demás restricciones; pasan a `condition=` con Django 5.2
+        # (pregunta 16 de SPEC-026).
+        constraints = [
+            models.CheckConstraint(
+                check=~models.Q(estado="listo") | ~models.Q(archivo=""),
+                name="modelo_3d_listo_tiene_archivo",
+            ),
+            models.CheckConstraint(
+                check=~models.Q(publicado=True) | ~models.Q(archivo=""),
+                name="modelo_3d_publicado_tiene_archivo",
+            ),
+            # `medida_cm__isnull=False` va explícito: en SQL, `NULL > 0` no es falso sino
+            # desconocido, y un CHECK desconocido pasa. Sin él, un eje sin medida entraría.
+            models.CheckConstraint(
+                check=(models.Q(medida_eje="", medida_cm__isnull=True)
+                       | (~models.Q(medida_eje="") & models.Q(medida_cm__isnull=False, medida_cm__gt=0))),
+                name="modelo_3d_medida_completa",
+            ),
+            models.CheckConstraint(
+                check=~models.Q(estado__in=["pendiente", "procesando"]) | ~models.Q(tarea=""),
+                name="modelo_3d_trabajo_con_tarea",
+            ),
+            models.CheckConstraint(
+                check=(~models.Q(tarea="optimizar", estado__in=["pendiente", "procesando"])
+                       | ~models.Q(pendiente="")),
+                name="modelo_3d_optimizar_con_pendiente",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Modelo 3D de {self.plato}"
+
+    @property
+    def en_curso(self):
+        return self.estado in self.EN_CURSO
 
 
 class ObservacionRapida(models.Model):

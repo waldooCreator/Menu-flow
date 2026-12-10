@@ -38,6 +38,9 @@ class Parametro(models.Model):
     # SPEC-014, revisado 2026-09-16: quién cobra, propina e impuesto vivían en
     # "Contacto", donde nadie los buscaba.
     GRUPO_COBRO = "cobro"
+    # SPEC-026: el interruptor general de la realidad aumentada y los textos
+    # que ve el cliente en el visor 3D, todo en un sitio (decisión D15).
+    GRUPO_REALIDAD_AUMENTADA = "realidad-aumentada"
 
     GRUPOS = [
         (GRUPO_IDENTIDAD, "Identidad visual"),
@@ -48,6 +51,7 @@ class Parametro(models.Model):
         (GRUPO_DECORACION, "Decoración del menú"),
         (GRUPO_OPERACION, "Operación"),
         (GRUPO_COBRO, "Cobro"),
+        (GRUPO_REALIDAD_AUMENTADA, "Realidad aumentada"),
     ]
 
     clave = models.SlugField(

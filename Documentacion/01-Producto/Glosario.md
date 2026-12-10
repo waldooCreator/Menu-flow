@@ -1,6 +1,6 @@
 ---
 tipo: producto
-actualizado: 2026-08-21
+actualizado: 2026-10-28
 tags: [glosario, vocabulario]
 ---
 
@@ -20,6 +20,7 @@ Vocabulario del dominio. Usar estos terminos de forma consistente en specs, codi
 | **Ruteo** | El proceso de dividir un pedido en comandas segun la estacion de cada item |
 | **Anulacion** | Cancelacion de un pedido con motivo y responsable. Nunca es un borrado |
 | **Rebanada vertical** | Un flujo completo de punta a punta, delgado pero funcional |
+| **Promocion** | Combo con precio propio y tiempo limitado. Es un tipo de plato, ver [[ADR-009 - La promocion es un tipo de plato]] |
 
 ## Terminos que NO usamos
 

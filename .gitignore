@@ -1,6 +1,8 @@
 # Entorno
 .env
 backend/.venv/
+# El de los recorridos de Playwright de SPEC-026 (pruebas/spec-026/requirements.txt)
+pruebas/spec-026/.venv/
 backend/__pycache__/
 backend/**/__pycache__/
 backend/**/migrations/__pycache__/
@@ -10,6 +12,10 @@ backend/**/migrations/__pycache__/
 # de versiones, cada instancia tiene los suyos
 backend/media/
 backend/staticfiles/
+
+# Modelos 3D subidos que esperan proceso, latido y candado del procesador (SPEC-026):
+# nunca se publican ni se versionan
+backend/privado/
 
 # Node / Vue (cuando arranque el panel de admin)
 node_modules/

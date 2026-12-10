@@ -10,7 +10,7 @@ Todo corre en local: Postgres en Docker, Django y Vue en el PC.
 
 ## Antes de empezar (5 minutos antes de la reunión)
 
-**1. Levantar los tres servicios**
+**1. Levantar los cuatro servicios**
 
 ```bash
 docker compose up -d db
@@ -20,9 +20,24 @@ docker compose up -d db
 cd backend && ./.venv/Scripts/python.exe manage.py runserver 0.0.0.0:8000
 ```
 
+En Linux el Python del entorno está en `.venv/bin/python` (no en `.venv/Scripts/python.exe`).
+
 ```bash
 cd frontend && npm run dev
 ```
+
+El cuarto es el **procesador de modelos 3D** (SPEC-026): optimiza y mide los modelos que se
+suben desde el panel. Sin él, un modelo subido se queda «En cola» y el panel avisa que el
+procesamiento está detenido.
+
+```bash
+cd backend && ./.venv/bin/python manage.py procesar_modelos_3d --esperar
+```
+
+La primera vez, instala el optimizador con `cd backend/herramientas/modelos3d && npm ci`, y
+pon en el `.env` de la raíz `MODELO_3D_NODE=` con la ruta del Node con el que lo instalaste
+(`command -v node`; en este PC, `/home/wall/.local/bin/node`). Se detiene con Ctrl-C:
+termina el modelo que esté procesando y sale.
 
 **2. Dejar el sistema en cero**
 
@@ -154,9 +169,33 @@ Esa dirección **cambia** según la red. Revisa siempre la que imprime Vite al a
 Desde el celular puedes abrir cualquiera de las tres pantallas cambiando el final de la
 dirección (`/m/x7f2q9`, `/mesero`, `/estacion`).
 
-> Ojo: la **cámara** del escáner solo funciona en el PC (localhost) — los navegadores
-> exigen HTTPS para dar acceso a la cámara, y por IP local no lo hay. Desde el celular
-> usa la opción de **subir imagen**, que funciona igual.
+> Ojo: por la IP local no hay HTTPS, y sin HTTPS los navegadores no dan la **cámara**:
+> el escáner del mesero (y la realidad aumentada de SPEC-026) solo funcionan así en el
+> PC (localhost). Desde el celular, usa la entrada por HTTPS de abajo o la opción de
+> **subir imagen**, que funciona igual.
+
+### Por HTTPS, con Tailscale (SPEC-026)
+
+Con HTTPS el celular sí da la cámara: escáner del mesero y realidad aumentada. El celular
+necesita la app de Tailscale conectada a la misma red (tailnet) que el PC.
+
+1. Una sola vez: en la consola de Tailscale, **DNS → HTTPS Certificates → Enable**, y en el
+   PC `sudo tailscale set --operator=$USER` (sin terminal, `pkexec tailscale set --operator=$USER`).
+2. En `frontend/.env.development.local` (no se versiona): `HOSTS_PERMITIDOS=fedora.<tailnet>.ts.net`
+   — el nombre sale de `tailscale status --json` (`Self.DNSName`).
+3. En el `.env` de la raíz: `DJANGO_PROXY_HTTPS=True`, para que las fotos salgan con `https://`.
+4. Publicar Vite: `tailscale serve --bg http://127.0.0.1:5173`. Se revisa con
+   `tailscale serve status` y se apaga con `tailscale serve reset`.
+5. Abrir `https://fedora.<tailnet>.ts.net/m/x7f2q9` en el celular. Hay que iniciar sesión de
+   nuevo: la sesión se guarda por dirección.
+
+Si el Android no abre la dirección con Tailscale conectado, revisa Ajustes → Redes →
+«DNS privado»: debe estar en Automático o Desactivado.
+
+La prueba técnica de realidad aumentada (`pruebas/prueba-ra/`, fuera del producto) se
+publica aparte: `cd pruebas/prueba-ra && npm install && ./descargar-muestras.sh && npm run dev`,
+con su propio `.env.local` (el mismo `HOSTS_PERMITIDOS`), y
+`tailscale serve --bg --https=8443 http://127.0.0.1:5190`.
 
 > Idea: deja el **cliente en el celular** y **mesero y cocina en el PC**. Escaneas o pasas
 > la captura del QR y se ve mucho más real que hacerlo todo en la misma pantalla.

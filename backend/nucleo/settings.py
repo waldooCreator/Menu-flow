@@ -5,6 +5,7 @@ restaurante, SPEC-009) viene de variables de entorno, nunca escrito aquí.
 
 from pathlib import Path
 import os
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -15,6 +16,21 @@ load_dotenv(BASE_DIR.parent / ".env")
 
 def _bool_env(nombre, por_defecto="False"):
     return os.environ.get(nombre, por_defecto).strip().lower() in ("1", "true", "sí", "si")
+
+
+def _entero_env(nombre, por_defecto):
+    valor = os.environ.get(nombre, "").strip()
+    if not valor:
+        return por_defecto
+    try:
+        return int(valor)
+    except ValueError:
+        raise ImproperlyConfigured(f"{nombre} debe ser un número entero, y vale «{valor}».") from None
+
+
+def _ruta_env(nombre, por_defecto):
+    """Absoluta tal cual; relativa, desde backend/ (`BASE_DIR / "/abs"` da "/abs")."""
+    return BASE_DIR / (os.environ.get(nombre, "").strip() or por_defecto)
 
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "clave-insegura-solo-para-desarrollo")
@@ -30,6 +46,13 @@ ALLOWED_HOSTS = [
 # En produccion NUNCA se llega aqui, porque DEBUG es False.
 if DEBUG:
     ALLOWED_HOSTS = ["*"]
+
+# SPEC-026: detrás de tailscale serve o de nginx, Django recibe HTTP y armaría
+# las URLs de /media con http://, que la AR del celular no acepta. Solo se
+# activa donde el proxy fija la cabecera.
+SECURE_PROXY_SSL_HEADER = (
+    ("HTTP_X_FORWARDED_PROTO", "https") if _bool_env("DJANGO_PROXY_HTTPS") else None
+)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -114,6 +137,33 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 # cada instancia en el VPS define su propia carpeta de medios.
 MEDIA_URL = os.environ.get("MEDIA_URL", "/media/")
 MEDIA_ROOT = BASE_DIR / os.environ.get("MEDIA_ROOT", "media")
+
+# --- Modelos 3D (SPEC-026, ADR-011) -----------------------------------------
+# Límites técnicos y rutas del procesador. Van en el .env de cada instancia y no en el
+# panel: deben coincidir con el servidor web (client_max_body_size de nginx), y el
+# administrador no debe poder pasarse de lo que aguanta el servidor. Las rutas pueden ser
+# absolutas o relativas a backend/ (como MEDIA_ROOT).
+MODELO_3D_NODE = os.environ.get("MODELO_3D_NODE", "").strip() or "node"
+MODELO_3D_SCRIPT = _ruta_env("MODELO_3D_SCRIPT", "herramientas/modelos3d/procesar-modelo.mjs")
+MODELO_3D_PESO_MAXIMO_MB = _entero_env("MODELO_3D_PESO_MAXIMO_MB", 100)
+MODELO_3D_USDZ_PESO_MAXIMO_MB = _entero_env("MODELO_3D_USDZ_PESO_MAXIMO_MB", 30)
+MODELO_3D_TRIANGULOS = _entero_env("MODELO_3D_TRIANGULOS", 50_000)
+MODELO_3D_TEXTURA_PX = _entero_env("MODELO_3D_TEXTURA_PX", 2048)
+MODELO_3D_PESO_OBJETIVO_MB = _entero_env("MODELO_3D_PESO_OBJETIVO_MB", 5)
+MODELO_3D_PESO_SALIDA_MAXIMO_MB = _entero_env("MODELO_3D_PESO_SALIDA_MAXIMO_MB", 10)
+MODELO_3D_TIEMPO_MAXIMO_S = _entero_env("MODELO_3D_TIEMPO_MAXIMO_S", 300)
+MODELO_3D_MEMORIA_MB = _entero_env("MODELO_3D_MEMORIA_MB", 2048)
+MODELO_3D_INTERVALO_S = _entero_env("MODELO_3D_INTERVALO_S", 5)
+MODELO_3D_GRACIA_S = _entero_env("MODELO_3D_GRACIA_S", 600)
+# Lo subido espera aquí, FUERA de MEDIA_ROOT: nada crudo se sirve nunca (SPEC-026, regla 5).
+MODELO_3D_PENDIENTES_ROOT = _ruta_env("MODELO_3D_PENDIENTES_ROOT", "privado/modelos-pendientes")
+MODELO_3D_LATIDO = _ruta_env("MODELO_3D_LATIDO", "privado/latido-procesador")
+# En un VPS con varias instancias se apunta a un candado común, para procesar de a uno.
+MODELO_3D_CANDADO = _ruta_env("MODELO_3D_CANDADO", "privado/procesar_modelos_3d.lock")
+
+# Una subida de más de 2,5 MB pasa por un temporal. Vacío = el del sistema; en producción, una
+# carpeta en disco (en este Fedora /tmp es memoria, tmpfs).
+FILE_UPLOAD_TEMP_DIR = os.environ.get("FILE_UPLOAD_TEMP_DIR", "").strip() or None
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

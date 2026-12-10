@@ -65,6 +65,12 @@ Elegido directamente por el autor, con preferencia explícita por este stack.
   autenticación entre el backend y Vue — y ahora **todo** pasa por esa API, no solo el
   panel de administración
 
+> [!note] Ampliado el 2026-10-28 por [[ADR-011 - Los modelos 3D se optimizan en el servidor con gltf-transform]]
+> Node.js entra al servidor **solo** para optimizar los modelos 3D de los platos
+> ([[SPEC-026 - Realidad Aumentada del Plato]]): un script propio que lanza el procesador de
+> cada instancia (`manage.py procesar_modelos_3d`) en un proceso aparte. No atiende
+> peticiones: **Django sigue siendo la única API.**
+
 ## Arquitectura de la API (implementada 2026-08-24)
 
 Con la decisión de "todo Vue" ya tomada, esto es lo que se construyó y verificó:

@@ -2,7 +2,7 @@
 tipo: spec
 id: SPEC-023
 estado: implementada
-actualizado: 2026-09-16
+actualizado: 2026-10-28
 tags: [menu, promociones, cliente, cocina, reportes, estaciones]
 ---
 
@@ -165,9 +165,9 @@ a usar cambiandole las fechas.
 - Cada tarjeta muestra el nombre, la foto, el precio, un resumen de lo que incluye
   ("2 hamburguesas · postre · gaseosa") y, si termina pronto, hasta cuando vale
   ("Hasta el domingo", "Hasta las 3:00 p. m.").
-- **Al tocarla** se abre el mismo detalle que ya tienen los platos
-  ([[SPEC-003 - Menu del Cliente]]), con la lista completa de componentes, cada uno con su
-  cantidad y su especificacion.
+- **Al tocarla** se abre su hoja de detalle (`PromocionDetalle.vue`), con la lista completa de
+  componentes, cada uno con su cantidad y su especificacion. *(Corregido 2026-10-28: decia "el
+  mismo detalle que ya tienen los platos", que no existia.)*
 - Se agrega al carrito como cualquier plato, con cantidad y observaciones.
 - El titulo de la seccion ("Promociones") sale de la configuracion, no del codigo.
 
@@ -378,7 +378,7 @@ que modo esta el restaurante y donde se cambia.
 
 ## Dependencias
 
-- [[SPEC-003 - Menu del Cliente]] — la pagina, el detalle del plato y los filtros
+- [[SPEC-003 - Menu del Cliente]] — la pagina y los filtros
 - [[SPEC-002 - QR de Pedido]] — la promo viaja como un plato
 - [[SPEC-005 - Estaciones y Ruteo]] — a que estacion llega
 - [[SPEC-007 - Administracion y Parametrizacion]] — el panel del menu y los textos

@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Categoria, ComponentePromocion, Etiqueta, ObservacionRapida, Plato
+from .models import Categoria, ComponentePromocion, Etiqueta, Modelo3D, ObservacionRapida, Plato
 
 
 @admin.register(Categoria)
@@ -46,3 +46,32 @@ admin.site.register(Plato, PlatoAdmin)
 class ObservacionRapidaAdmin(admin.ModelAdmin):
     list_display = ("texto", "orden")
     list_editable = ("orden",)
+
+
+@admin.register(Modelo3D)
+class Modelo3DAdmin(admin.ModelAdmin):
+    """
+    SPEC-026: solo para depurar. Los modelos se suben, publican y quitan desde el panel, que
+    pasa por la revisión del archivo y por el procesador; aquí no se cambia nada.
+    """
+
+    list_display = ("plato", "estado", "tarea", "publicado", "triangulos", "peso", "cambiado_en")
+    list_filter = ("estado", "publicado")
+    list_select_related = ("plato",)
+    search_fields = ("plato__nombre", "nombre_original")
+    # El pendiente vive fuera de MEDIA_ROOT y no tiene dirección: se muestra solo su nombre.
+    exclude = ("pendiente",)
+    readonly_fields = ("archivo_pendiente",)
+
+    @admin.display(description="Pendiente")
+    def archivo_pendiente(self, obj):
+        return obj.pendiente.name or "—"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

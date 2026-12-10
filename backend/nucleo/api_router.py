@@ -40,6 +40,9 @@ from menu.views import (
     CategoriaViewSet,
     DisponibilidadPlatoView,
     EtiquetaViewSet,
+    Modelo3DMedidaView,
+    Modelo3DPlatoView,
+    Modelo3DUsdzView,
     ObservacionRapidaViewSet,
     PlatoViewSet,
 )
@@ -119,6 +122,10 @@ urlpatterns = [
     path("cajas/<int:pk>/ajustar/", AjustarSaldoView.as_view(), name="caja-ajustar"),
     path("pedidos/firmar/", FirmarPedidoView.as_view(), name="pedido-firmar"),
     path("platos/<int:pk>/disponibilidad/", DisponibilidadPlatoView.as_view(), name="plato-disponibilidad"),
+    # El modelo 3D de un plato y su realidad aumentada (SPEC-026): solo el administrador.
+    path("platos/<int:pk>/modelo-3d/", Modelo3DPlatoView.as_view(), name="plato-modelo-3d"),
+    path("platos/<int:pk>/modelo-3d/medida/", Modelo3DMedidaView.as_view(), name="plato-modelo-3d-medida"),
+    path("platos/<int:pk>/modelo-3d/usdz/", Modelo3DUsdzView.as_view(), name="plato-modelo-3d-usdz"),
     path("pedidos/verificar/", VerificarPedidoView.as_view(), name="pedido-verificar"),
     path("pedidos/confirmar/", ConfirmarPedidoView.as_view(), name="pedido-confirmar"),
     path("pedidos/notificaciones/", NotificacionesView.as_view(), name="pedido-notificaciones"),

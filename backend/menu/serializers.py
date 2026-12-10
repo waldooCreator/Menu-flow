@@ -1,11 +1,24 @@
 import json
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
+from .modelos_3d import MEDIDA_MAXIMA_CM, MEDIDA_MINIMA_CM, procesador_activo
 from .models import Categoria, ComponentePromocion, Etiqueta, ObservacionRapida, Plato
 from .promociones import estado_promocion
+
+# SPEC-026: el estado 3D de un plato que no tiene modelo.
+SIN_MODELO = "sin_modelo"
+
+
+def url_absoluta(request, archivo):
+    """La dirección completa de un archivo de /media, como la foto del plato; None si no hay."""
+    if not archivo:
+        return None
+    url = archivo.url
+    return request.build_absolute_uri(url) if request is not None else url
 
 
 class EtiquetaSerializer(serializers.ModelSerializer):
@@ -210,9 +223,35 @@ class PlatoLecturaSerializer(serializers.ModelSerializer):
     observaciones = serializers.SerializerMethodField()
     componentes = ComponentePromocionSerializer(many=True, read_only=True)
     estado_promocion = serializers.SerializerMethodField()
+    # SPEC-026: la URL del modelo 3D y del USDZ propio, o null.
+    modelo_3d = serializers.SerializerMethodField()
+    modelo_3d_usdz = serializers.SerializerMethodField()
 
     def get_estado_promocion(self, plato):
         return estado_promocion(plato)
+
+    def _modelo_visible(self, plato):
+        """
+        SPEC-026 (S16, regla 2): el servidor decide qué ve el cliente. El modelo sale solo con
+        el interruptor general en Sí (`ar_activa`, leído una vez por petición en la vista),
+        «Publicar en AR» encendido y un archivo vigente, cualquiera sea el estado del último
+        trabajo: mientras se procesa un reemplazo, o si falló, se sigue viendo el vigente
+        (S12, S13). Nunca en una promoción (regla 9). `modelo_3d` llega con `select_related`.
+        """
+        if not self.context.get("ar_activa") or plato.tipo != Plato.PLATO:
+            return None
+        modelo = getattr(plato, "modelo_3d", None)
+        if modelo is None or not modelo.publicado or not modelo.archivo:
+            return None
+        return modelo
+
+    def get_modelo_3d(self, plato):
+        modelo = self._modelo_visible(plato)
+        return url_absoluta(self.context.get("request"), modelo.archivo) if modelo else None
+
+    def get_modelo_3d_usdz(self, plato):
+        modelo = self._modelo_visible(plato)
+        return url_absoluta(self.context.get("request"), modelo.usdz) if modelo else None
 
     def get_observaciones(self, plato):
         """
@@ -261,5 +300,86 @@ class PlatoLecturaSerializer(serializers.ModelSerializer):
             "observaciones",
             "componentes", "estado_promocion", "activa", "vigente_desde", "vigente_hasta",
             "dias_semana", "hora_inicio", "hora_fin",
+            "modelo_3d", "modelo_3d_usdz",
         ]
         read_only_fields = ["disponible_cambiado_por", "disponible_cambiado_en"]
+
+
+class PlatoPanelSerializer(PlatoLecturaSerializer):
+    """
+    La lista del panel (`?todas=1`, solo el administrador): lo mismo, más el estado 3D de cada
+    plato para su fila (SPEC-026, P10). El detalle del modelo es `GET …/modelo-3d/`.
+    """
+
+    modelo_3d_estado = serializers.SerializerMethodField()
+    modelo_3d_publicado = serializers.SerializerMethodField()
+
+    class Meta(PlatoLecturaSerializer.Meta):
+        fields = [*PlatoLecturaSerializer.Meta.fields, "modelo_3d_estado", "modelo_3d_publicado"]
+
+    def get_modelo_3d_estado(self, plato):
+        modelo = getattr(plato, "modelo_3d", None)
+        return modelo.estado if modelo else SIN_MODELO
+
+    def get_modelo_3d_publicado(self, plato):
+        modelo = getattr(plato, "modelo_3d", None)
+        return bool(modelo and modelo.publicado)
+
+
+class Modelo3DSerializer(serializers.BaseSerializer):
+    """
+    SPEC-026: el estado completo del modelo de un plato, para el panel: lo que responde
+    `GET /api/platos/<id>/modelo-3d/` y cada acción sobre él. `instance` es el `Modelo3D`, o None
+    si el plato no tiene: también entonces hay respuesta, con `"estado": "sin_modelo"`, los
+    límites vigentes y `procesador_activo` (S23).
+
+    `archivo` es el GLB vigente aunque no esté publicado ni el interruptor general esté en Sí:
+    el panel lo usa para la vista previa. Las medidas salen como números, no como texto.
+    """
+
+    @property
+    def data(self):
+        if self.instance is None:
+            return self.to_representation(None)
+        return super().data
+
+    def to_representation(self, modelo):
+        request = self.context.get("request")
+        datos = {
+            "estado": SIN_MODELO, "tarea": "", "error": "", "publicado": False,
+            "procesador_activo": procesador_activo(),
+            "archivo": None, "usdz": None, "nombre_original": "",
+            "medidas_cm": None, "medida_corregida": None,
+            "triangulos": None, "peso": None, "textura_px": None, "avisos": [],
+            "cambiado_por": None, "cambiado_en": None,
+            "limites": {
+                "peso_maximo_mb": settings.MODELO_3D_PESO_MAXIMO_MB,
+                "usdz_peso_maximo_mb": settings.MODELO_3D_USDZ_PESO_MAXIMO_MB,
+                "tiempo_maximo_s": settings.MODELO_3D_TIEMPO_MAXIMO_S,
+                "medida_minima_cm": float(MEDIDA_MINIMA_CM),
+                "medida_maxima_cm": float(MEDIDA_MAXIMA_CM),
+            },
+        }
+        if modelo is None:
+            return datos
+        medidas = (modelo.ancho_cm, modelo.fondo_cm, modelo.alto_cm)
+        datos.update({
+            "estado": modelo.estado, "tarea": modelo.tarea, "error": modelo.error,
+            "publicado": modelo.publicado,
+            "archivo": url_absoluta(request, modelo.archivo),
+            "usdz": url_absoluta(request, modelo.usdz),
+            "nombre_original": modelo.nombre_original,
+            "medidas_cm": (
+                dict(zip(("ancho", "fondo", "alto"), map(float, medidas)))
+                if all(m is not None for m in medidas) else None
+            ),
+            "medida_corregida": (
+                {"eje": modelo.medida_eje, "cm": float(modelo.medida_cm)} if modelo.medida_eje else None
+            ),
+            "triangulos": modelo.triangulos, "peso": modelo.peso, "textura_px": modelo.textura_px,
+            "avisos": list(modelo.avisos or []),
+            "cambiado_por": modelo.cambiado_por.username if modelo.cambiado_por else None,
+            "cambiado_en": serializers.DateTimeField().to_representation(modelo.cambiado_en)
+            if modelo.cambiado_en else None,
+        })
+        return datos
