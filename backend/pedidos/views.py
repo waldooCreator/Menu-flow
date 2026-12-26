@@ -8,7 +8,7 @@ from clientes.operaciones import reconocer_o_crear
 from ventas.operaciones import cuenta_para
 from menu.models import Plato
 from menu.promociones import motivo_no_disponible, se_puede_vender
-from nucleo.permisos import TienePermiso
+from nucleo.permisos import TienePermiso, tiene_permiso
 
 from .creacion import (
     MAX_COMENTARIO,
@@ -307,6 +307,10 @@ class VerificarPedidoView(APIView):
     resuelve el pedido para mostrarlo en pantalla ANTES de confirmar
     (SPEC-002, paso 4). Público a propósito: es una lectura, no crea nada;
     la confirmación (abajo) sí exige sesión.
+
+    Lo que se sabe del cliente va SOLO para quien toma pedidos: cualquiera
+    puede firmar un pedido con el teléfono de otra persona, y sin sesión esto
+    le devolvía su nombre y sus direcciones (Ley 1581).
     """
 
     permission_classes = [AllowAny]
@@ -333,7 +337,10 @@ class VerificarPedidoView(APIView):
             # Si ese telefono ya compro antes, la pantalla lo dice ANTES de
             # confirmar: es lo que convierte un digito mal escrito en un error
             # visible en vez de un cliente duplicado en silencio (SPEC-019).
-            "cliente_conocido": _cliente_conocido(resuelto.get("telefono", "")),
+            "cliente_conocido": (
+                _cliente_conocido(resuelto.get("telefono", ""))
+                if tiene_permiso(request.user, "servicio.pedidos") else None
+            ),
             "ya_usado": ya_usado,
             "items": [
                 {

@@ -181,6 +181,7 @@ class ClienteYSusVentas(TransactionTestCase):
         self._domicilio("3202766485", "Angelica", "Barrio xxx")
 
         cli = APIClient()
+        cli.force_authenticate(self.mesero)
         texto = firmar_pedido(
             "", "Angelica", [{"plato_id": self.plato.id, "cantidad": 1, "observacion": ""}],
             es_domicilio=True, telefono="3202766485", direccion="Barrio xxx")
@@ -190,6 +191,21 @@ class ClienteYSusVentas(TransactionTestCase):
         self.assertEqual(r["cliente_conocido"]["nombre"], "Angelica")
         self.assertEqual(r["cliente_conocido"]["compras"], 1)
         self.assertEqual(len(r["cliente_conocido"]["direcciones"]), 1)
+
+    def test_sin_sesion_no_se_entregan_datos_del_cliente(self):
+        """
+        Firmar es público: con solo el teléfono de alguien, cualquiera obtenía
+        su nombre y sus direcciones. Lo que el cliente escribió sí vuelve.
+        """
+        self._domicilio("3202766485", "Angelica", "Barrio xxx")
+        texto = firmar_pedido(
+            "", "Curioso", [{"plato_id": self.plato.id, "cantidad": 1, "observacion": ""}],
+            es_domicilio=True, telefono="3202766485", direccion="Otra")
+        r = APIClient().post("/api/pedidos/verificar/", {"texto": texto}, format="json")
+
+        self.assertIsNone(r.json()["cliente_conocido"])
+        self.assertNotIn("Angelica", r.content.decode())
+        self.assertNotIn("Barrio xxx", r.content.decode())
 
     def test_verificar_de_un_telefono_nuevo_dice_que_no_lo_conoce(self):
         cli = APIClient()

@@ -1632,7 +1632,7 @@ class Spec026SubidaApi(BaseApi):
         self.con_vigente()
         for confirmado in (None, "false", "", "sí"):
             with self.subTest(confirmado=confirmado):
-                self.assertIn("Confirma que revisaste el USDZ", self.detalle(self.subir_usdz(confirmado=confirmado), 400))
+                self.assertIn("Confirme que revisó el USDZ", self.detalle(self.subir_usdz(confirmado=confirmado), 400))
         self.assertEqual(Modelo3D.objects.get(pk=self.plato.pk).usdz.name, "")
 
     def test_un_usdz_mal_formado_se_rechaza_sin_guardar_nada(self):

@@ -1,7 +1,25 @@
 <script>
 // Las que ya salieron como aviso corto. Del módulo: esta burbuja se vuelve a
 // montar en cada pantalla y repetiría el mismo aviso en cada navegación.
-const avisadas = new Set();
+const CLAVE_AVISADAS = "menuflow-pedidos-avisados";
+const avisadas = new Set(leerAvisadas());
+
+// En la sesión y no solo en memoria: al recargar volvían a salir los mismos.
+function leerAvisadas() {
+  try {
+    return JSON.parse(sessionStorage.getItem(CLAVE_AVISADAS)) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function recordarAvisadas() {
+  try {
+    sessionStorage.setItem(CLAVE_AVISADAS, JSON.stringify([...avisadas].slice(-50)));
+  } catch {
+    // Sin almacenamiento: a lo sumo se repite un aviso al recargar.
+  }
+}
 // Al abrir la app no se anuncia lo que pasó hace rato: eso está en la lista.
 const RECIENTE_MS = 3 * 60_000;
 </script>
@@ -65,10 +83,11 @@ function anunciarPedidosDirectos() {
     esPedidoDirecto(n) && !n.leida && !avisadas.has(n.id)
     && Date.now() - new Date(n.creada).getTime() < RECIENTE_MS);
   if (!nuevas.length) return;
-  for (const n of nuevas) {
-    avisadas.add(n.id);
-    emitir("menuflow:aviso", { texto: n.mensaje, tipo: "bien" });
-  }
+  for (const n of nuevas) avisadas.add(n.id);
+  recordarAvisadas();
+  // Se ve un aviso a la vez: varias mesas juntas van en uno solo.
+  const texto = nuevas.length === 1 ? nuevas[0].mensaje : `${nuevas.length} pedidos nuevos ya están en cocina`;
+  emitir("menuflow:aviso", { texto, tipo: "bien" });
   tonoSuave();
   // La mesa quedó ocupada y con cuenta: el salón se pone al día ya.
   emitir("menuflow:salon-cambio");

@@ -255,7 +255,7 @@ const mostradas = computed(() => tarjetas.value.slice(0, ancha.value ? 3 : 1));
  * Lo que ocupan las tarjetas, para que la pantalla les abra sitio (el marco le
  * suma esto a su contenido y las hojas se acortan). Se quedan ahí hasta que
  * alguien responda: tapando la primera cuenta o la × de una hoja, un toque que
- * iba para eso terminaba en «Voy en camino». Los avisos cortos no cuentan.
+ * iba para eso terminaba en «Voy en camino».
  */
 const pila = useTemplateRef("pila");
 function medir() {
@@ -285,11 +285,14 @@ watch(porRecordar, (si) => {
 
 /* --- Avisos cortos ------------------------------------------------------------------ */
 
+// El más reciente. Los demás no se apilan: siguen en la campana.
+const avisoVisible = computed(() => avisos.at(-1) ?? null);
+
 function avisar(texto, tipo = "bien") {
   const id = siguienteAviso++;
-  avisos.push({ id, texto, tipo });
-  if (avisos.length > 3) avisos.shift();
-  setTimeout(() => quitarAviso(id), 8000);
+  // El mismo aviso dos veces solo se renueva.
+  avisos.splice(0, avisos.length, { id, texto, tipo });
+  setTimeout(() => quitarAviso(id), tipo === "mal" ? 8000 : 5000);
 }
 
 function quitarAviso(id) {
@@ -431,7 +434,7 @@ onBeforeUnmount(() => {
     </div>
   </dialog>
 
-  <!-- ===== Tarjetas y avisos cortos =====
+  <!-- ===== Tarjetas =====
        Debajo de la barra del marco, centrados; en teléfono casi a lo ancho.
        `pointer-events-none` en el contenedor: el hueco entre tarjetas no roba
        toques a la pantalla de atrás. -->
@@ -489,23 +492,33 @@ onBeforeUnmount(() => {
         @click="router.push({ name: 'mesero-salon' })"
         class="vidrio pulsa pointer-events-auto min-h-11 cursor-pointer self-center rounded-full px-4 text-[13px] font-bold text-alerta shadow-[0_0_0_1px_rgba(176,0,32,.35)]"
       >Y {{ restantes }} {{ restantes === 1 ? "mesa más" : "mesas más" }} · ver el salón</button>
+    </TransitionGroup>
+  </div>
 
+  <!-- ===== Aviso corto =====
+       Va sobre la barra de arriba y no sobre el contenido: ahí tapaba la
+       primera cuenta justo cuando el mesero iba a tocarla. Uno a la vez. -->
+  <div
+    class="pointer-events-none fixed inset-x-2 top-[calc(env(safe-area-inset-top)+2px)] z-[70] mx-auto max-w-[440px] lg:right-6 lg:mr-0"
+    aria-live="polite"
+  >
+    <Transition name="llamado">
       <div
-        v-for="a in avisos" :key="`a${a.id}`"
-        :role="a.tipo === 'mal' ? 'alert' : 'status'"
-        class="pointer-events-auto flex items-center gap-3 rounded-[18px] py-1.5 pr-1.5 pl-4 text-white shadow-[0_10px_30px_rgba(0,0,0,.22)]"
-        :class="a.tipo === 'mal' ? 'bg-alerta' : 'bg-panel-tinta'"
+        v-if="avisoVisible" :key="avisoVisible.id"
+        :role="avisoVisible.tipo === 'mal' ? 'alert' : undefined"
+        class="pointer-events-auto flex items-center gap-3 rounded-[18px] py-1 pr-1.5 pl-4 text-white shadow-[0_10px_30px_rgba(0,0,0,.22)]"
+        :class="avisoVisible.tipo === 'mal' ? 'bg-alerta' : 'bg-panel-tinta'"
       >
-        <span class="text-[17px] font-extrabold" aria-hidden="true">{{ a.tipo === "mal" ? "!" : "✓" }}</span>
-        <span class="min-w-0 flex-1 text-[15px] leading-snug font-bold">{{ a.texto }}</span>
+        <span class="text-[17px] font-extrabold" aria-hidden="true">{{ avisoVisible.tipo === "mal" ? "!" : "✓" }}</span>
+        <span class="min-w-0 flex-1 text-[15px] leading-snug font-bold">{{ avisoVisible.texto }}</span>
         <button
-          @click="quitarAviso(a.id)" aria-label="Cerrar el aviso"
+          @click="quitarAviso(avisoVisible.id)" aria-label="Cerrar el aviso"
           class="pulsa grid size-11 flex-none cursor-pointer place-items-center rounded-full"
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
       </div>
-    </TransitionGroup>
+    </Transition>
   </div>
 </template>
 
