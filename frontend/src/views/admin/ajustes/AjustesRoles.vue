@@ -24,6 +24,8 @@ import AjustesBarraGuardar from "../../../components/ajustes/AjustesBarraGuardar
 import AjustesFila from "../../../components/ajustes/AjustesFila.vue";
 import AjustesGrupo from "../../../components/ajustes/AjustesGrupo.vue";
 import AjustesInterruptor from "../../../components/ajustes/AjustesInterruptor.vue";
+import Esqueleto from "../../../components/Esqueleto.vue";
+import ErrorCarga from "../../../components/ErrorCarga.vue";
 import {
   cambiosPorSeccion, preguntar, textoCambios, useAviso, useAvisoAlSalir,
 } from "../../../lib/ajustes";
@@ -66,7 +68,7 @@ async function cargar() {
   } catch (e) {
     errorCarga.value = e?.response?.status === 403
       ? "Su usuario no tiene permiso para ver los roles."
-      : "No se pudieron cargar los roles. Revise la conexión y vuelva a intentarlo.";
+      : "Revise la conexión e intente de nuevo.";
   } finally {
     cargando.value = false;
   }
@@ -329,15 +331,9 @@ const detalleDe = (r) => [
   <div class="@container">
     <AjustesAviso :mensaje="mensaje" />
 
-    <div v-if="cargando" class="flex flex-col gap-6 @2xl:flex-row" aria-busy="true" aria-label="Cargando">
-      <div class="h-64 animate-pulse rounded-grupo bg-white/70 shadow-grupo @2xl:w-[16rem]" />
-      <div class="h-96 flex-1 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
-    </div>
+    <Esqueleto v-if="cargando" que="los roles" :piezas="2" alto="20rem" class="@2xl:grid-cols-[16rem_minmax(0,1fr)]" />
 
-    <div v-else-if="errorCarga" role="alert" class="flex flex-col items-start gap-3 rounded-grupo bg-white p-5 shadow-grupo">
-      <p class="text-[15px] font-bold text-alerta">{{ errorCarga }}</p>
-      <button type="button" class="aj-boton-suave" @click="reintentar">Intentar de nuevo</button>
-    </div>
+    <ErrorCarga v-else-if="errorCarga" titulo="No se pudieron cargar los roles" :texto="errorCarga" @reintentar="reintentar" />
 
     <div v-else class="flex flex-col gap-6 @2xl:flex-row @2xl:items-start">
       <!-- ===== Lista de roles ===== -->

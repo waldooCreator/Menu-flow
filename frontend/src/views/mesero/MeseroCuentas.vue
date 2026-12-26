@@ -17,9 +17,12 @@ import { useRoute } from "vue-router";
 import { listarCuentas, obtenerCuenta, cerrarCuenta, anularCuenta } from "../../api/cuentas";
 import { listarCajas } from "../../api/caja";
 import BotonImprimir from "../../components/BotonImprimir.vue";
+import CampoMonto from "../../components/caja/CampoMonto.vue";
 import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 import { emitir } from "../../lib/llamados";
 import { formatearMoneda } from "../../lib/tema";
 import { useAuthStore } from "../../stores/auth";
@@ -46,7 +49,7 @@ const anticipado = ref(false);
 const aviso = ref(null); // { texto, cuentaId } de lo último que se cobró
 let quitarAviso = null;
 // Vuelto (SPEC-025): solo aplica en efectivo, y es opcional.
-const recibido = ref("");
+const recibido = ref(null);
 
 const moneda = { format: formatearMoneda };
 
@@ -54,8 +57,8 @@ const cajaElegida = computed(() => mediosPago.value.find((m) => m.id === medioEl
 const esEfectivo = computed(() => cajaElegida.value?.tipo === "efectivo");
 /** Lo que falta o sobra, calculado en el momento — el servidor recalcula igual al cobrar. */
 const vuelto = computed(() => {
-  if (!esEfectivo.value || recibido.value === "" || !abierta.value) return null;
-  return Number(recibido.value) - totalCuenta.value;
+  if (!esEfectivo.value || recibido.value === null || !abierta.value) return null;
+  return recibido.value - totalCuenta.value;
 });
 const totalCuenta = computed(() =>
   abierta.value ? abierta.value.subtotal + (aplicaPropina.value ? abierta.value.propina : 0)
@@ -81,6 +84,7 @@ async function cargar() {
   try {
     cuentas.value = await listarCuentas("abierta");
     sinConexion.value = false;
+    await revisarAbierta();
   } catch {
     // Un fallo no puede verse como «no hay cuentas»: alguien se iría sin pagar.
     sinConexion.value = true;
@@ -88,6 +92,41 @@ async function cargar() {
     cargando.value = false;
   }
 }
+
+/**
+ * Con la cuenta en pantalla, otro mesero puede agregarle un plato o cobrarla.
+ * Antes se seguía viendo el total viejo: se le decía un valor al cliente y se
+ * cobraba otro.
+ */
+const cambio = ref(""); // qué cambió, a la vista junto al total
+async function revisarAbierta() {
+  const vista = abierta.value;
+  if (!vista || cobrando.value) return;
+  const ahora = cuentas.value.find((c) => c.id === vista.id);
+  if (!ahora) {
+    abierta.value = null;
+    if (sinRespuesta === vista.id) {
+      aviso.value = { texto: `La cuenta de ${vista.destino} sí alcanzó a quedar cobrada.`, cuentaId: vista.id };
+      return;
+    }
+    emitir("menuflow:aviso", { texto: `Otra persona ya cerró la cuenta de ${vista.destino}.`, tipo: "bien" });
+    return;
+  }
+  const detalle = await obtenerCuenta(vista.id);
+  if (abierta.value?.id === vista.id && !cobrando.value) ponerAlDia(detalle);
+}
+
+/** Cambia el detalle por el del servidor. `true` si ya no vale lo mismo. */
+function ponerAlDia(detalle) {
+  const antes = totalCuenta.value;
+  abierta.value = detalle;
+  if (totalCuenta.value === antes) return false;
+  cambio.value = `La cuenta cambió: iba en ${moneda.format(antes)}. Revísela antes de cobrar.`;
+  return true;
+}
+
+// La cuenta que se mandó a cobrar y no contestó: quizá sí quedó cobrada.
+let sinRespuesta = null;
 
 async function cargarMedios() {
   if (!puedeCobrar.value || mediosPago.value.length) return;
@@ -104,6 +143,7 @@ async function abrir(cuenta) {
   motivo.value = "";
   anulando.value = false;
   aviso.value = null;
+  cambio.value = "";
   abriendo.value = cuenta.id;
   try {
     const [detalle] = await Promise.all([obtenerCuenta(cuenta.id), cargarMedios()]);
@@ -118,7 +158,7 @@ async function abrir(cuenta) {
   }
   aplicaPropina.value = abierta.value.aplica_propina;
   anticipado.value = false;
-  recibido.value = "";
+  recibido.value = null;
   medioElegido.value = mediosPago.value[0]?.id ?? null;
 }
 
@@ -136,8 +176,12 @@ async function cobrar() {
   error.value = null;
   try {
     const liberar = !anticipado.value && !!abierta.value.mesa_codigo;
-    const recibidoEfectivo = esEfectivo.value && recibido.value !== "" ? Number(recibido.value) : null;
+    const recibidoEfectivo = esEfectivo.value ? recibido.value : null;
     const cuentaId = abierta.value.id;
+    // Un último vistazo: la lista se refresca cada diez segundos, y en ese rato
+    // pudo entrar otro plato. Se cobra lo que se le dijo al cliente, o se avisa.
+    const fresca = await obtenerCuenta(cuentaId);
+    if (fresca.estado === "abierta" && ponerAlDia(fresca)) return;
     const cerrada = await cerrarCuenta(
       cuentaId, medioElegido.value, aplicaPropina.value, liberar, recibidoEfectivo);
     abierta.value = null;
@@ -158,7 +202,8 @@ async function cobrar() {
     clearTimeout(quitarAviso);
     quitarAviso = setTimeout(() => (aviso.value = null), 60000);
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo cobrar la cuenta. Revise la conexión e intente de nuevo.";
+    if (!e.response) sinRespuesta = abierta.value?.id ?? null;
+    error.value = e.response?.data?.detalle || "Se cortó la conexión. Si alcanzó a quedar cobrada se lo decimos aquí en unos segundos; si no, cobre otra vez.";
   } finally {
     cobrando.value = false;
   }
@@ -190,8 +235,9 @@ onMounted(async () => {
   await Promise.all([cargar(), cargarMedios()]);
   // Desde el Salón se viene a cobrar UNA mesa: se abre de una vez.
   const pedida = cuentas.value.find((c) => c.id === pidiendoDesde);
-  pidiendoDesde = null;
   if (pedida) abrir(pedida);
+  else if (pidiendoDesde && !sinConexion.value) emitir("menuflow:aviso", { texto: "Esa cuenta ya no está por cobrar.", tipo: "bien" });
+  pidiendoDesde = null;
 });
 onUnmounted(() => {
   clearInterval(temporizador);
@@ -217,17 +263,9 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <p v-if="sinConexion && cuentas.length" role="alert" class="in-aviso in-aviso--mal mb-4">
-      Sin conexión: esta lista puede no estar al día. Se vuelve a intentar sola.
-    </p>
+    <Esqueleto v-if="cargando" que="las cuentas" :piezas="6" alto="4.75rem" class="sm:grid-cols-2 xl:grid-cols-3" />
 
-    <p v-if="cargando" role="status" class="py-14 text-center text-ajustes-texto-2">Cargando cuentas…</p>
-
-    <div v-else-if="sinConexion && !cuentas.length" role="alert" class="in-vacio">
-      <p class="text-[17px] font-bold text-panel-tinta">No se pudieron cargar las cuentas</p>
-      <p class="mt-1">Revise la conexión e intente de nuevo.</p>
-      <button @click="cargar" class="aj-boton mt-4">Intentar de nuevo</button>
-    </div>
+    <ErrorCarga v-else-if="sinConexion && !cuentas.length" titulo="No se pudieron cargar las cuentas" @reintentar="cargar" />
 
     <div v-else-if="cuentas.length === 0" class="in-vacio">
       <p class="text-[17px] font-bold text-panel-tinta">No hay cuentas por cobrar</p>
@@ -244,10 +282,10 @@ onUnmounted(() => {
         <li v-for="c in cuentas" :key="c.id">
           <button
             @click="abrir(c)" :aria-busy="abriendo === c.id"
-            class="in-tarjeta aj-pulsa flex min-h-[76px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
+            class="in-tarjeta aj-pulsa flex min-h-[76px] w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3.5 text-left"
             :class="{ 'opacity-60': abriendo === c.id }"
           >
-            <span class="min-w-0">
+            <span class="min-w-0 flex-1">
               <strong class="block text-[20px] leading-tight font-extrabold tracking-[-0.015em] break-words">{{ c.destino }}</strong>
               <span class="mt-0.5 block text-[14px] text-ajustes-texto-2">Cuenta #{{ c.id }}</span>
             </span>
@@ -337,17 +375,14 @@ onUnmounted(() => {
           <div v-if="esEfectivo" class="mt-5">
             <label for="recibido" class="in-titulo block">¿Con cuánto pagó? <span class="text-[15px] font-medium tracking-normal text-ajustes-texto-2">(opcional)</span></label>
             <div class="mt-2.5 flex flex-wrap gap-2">
-              <button @click="recibido = String(totalCuenta)" class="aj-chip" :aria-pressed="Number(recibido) === totalCuenta">Exacto</button>
+              <button @click="recibido = totalCuenta" class="aj-chip" :aria-pressed="recibido === totalCuenta">Exacto</button>
               <button
                 v-for="monto in sugerencias" :key="monto"
-                @click="recibido = String(monto)" :aria-pressed="Number(recibido) === monto"
+                @click="recibido = monto" :aria-pressed="recibido === monto"
                 class="aj-chip tabular-nums"
               >{{ moneda.format(monto) }}</button>
             </div>
-            <input
-              id="recibido" v-model="recibido" type="number" min="0" step="any" inputmode="numeric"
-              placeholder="Otro valor" class="aj-campo mt-2 min-h-12"
-            />
+            <CampoMonto id="recibido" v-model="recibido" placeholder="Otro valor" class="mt-2" />
             <p
               v-if="vuelto !== null" role="status"
               class="mt-2 rounded-xl px-3.5 py-2.5 text-[20px] font-extrabold tabular-nums"
@@ -363,7 +398,7 @@ onUnmounted(() => {
             </label>
             <p
               class="rounded-xl px-3.5 py-3 text-[14px] leading-snug"
-              :class="anticipado ? 'bg-amber-50 text-amber-900' : 'bg-ajustes-chip text-ajustes-texto-2'"
+              :class="anticipado ? 'bg-[#FFF1D6] text-[#6B4600]' : 'bg-ajustes-chip text-ajustes-texto-2'"
             >
               <template v-if="!anticipado">
                 Cobre cuando el cliente esté pagando para irse. {{ abierta.destino }} queda libre y a la cuenta ya no se le puede agregar nada.
@@ -398,6 +433,7 @@ onUnmounted(() => {
       </template>
 
       <template v-if="puedeCobrar || anulando" #pie>
+        <p v-if="cambio && !anulando" role="status" class="in-aviso in-aviso--ojo mb-3">{{ cambio }}</p>
         <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-3">{{ error }}</p>
         <template v-if="!anulando">
           <div class="mb-2.5 flex items-baseline justify-between">
@@ -413,7 +449,7 @@ onUnmounted(() => {
           <button @click="anulando = false; error = null" class="aj-boton-suave min-h-[52px] flex-1">Volver</button>
           <button
             @click="confirmarAnulacion" :disabled="cobrando"
-            class="aj-boton min-h-[52px] flex-1 bg-alerta hover:bg-[#8E001A]"
+            class="aj-boton-peligro min-h-[52px] flex-1"
           >{{ cobrando ? "Anulando…" : "Anular cuenta" }}</button>
         </div>
       </template>

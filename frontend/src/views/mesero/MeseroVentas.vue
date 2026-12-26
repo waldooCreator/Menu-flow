@@ -21,6 +21,8 @@ import { imprimir } from "../../api/impresion";
 import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 import { formatearMoneda } from "../../lib/tema";
 
 const ventas = ref([]);
@@ -28,6 +30,8 @@ const totales = ref({ vendido: 0, impuestos: 0, propinas: 0, cobrado: 0, cantida
 const porMedioPago = ref([]);
 const cajas = ref([]);
 const cargando = ref(true);
+// Hasta que llega la primera respuesta no se sabe nada: ni «$ 0» ni «no hay».
+const hayDatos = ref(false);
 const error = ref(null);
 
 // Filtros
@@ -154,6 +158,7 @@ async function cargar() {
   try {
     const r = await listarVentas(filtrosActuales());
     if (mia !== consulta) return;
+    hayDatos.value = true;
     ventas.value = r.ventas ?? [];
     totales.value = r.totales;
     porMedioPago.value = r.por_medio_pago ?? [];
@@ -163,7 +168,7 @@ async function cargar() {
     seleccionadas.value = new Set([...seleccionadas.value].filter((id) => visibles.has(id)));
     opciones.value = r.opciones ?? { mesas: [], cobradores: [] };
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudieron cargar las ventas.";
+    error.value = e.response?.data?.detalle || "Revise la conexión e intente de nuevo.";
   } finally {
     cargando.value = false;
   }
@@ -331,37 +336,37 @@ onMounted(async () => {
   <MarcoInterno titulo="Ventas" ancho="max-w-5xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-4">
+    <p v-if="error && hayDatos" role="alert" class="in-aviso in-aviso--mal mb-4">
       {{ error }}
     </p>
 
     <!-- ===== Los números del rango ===== -->
-    <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9em),1fr))] gap-2.5">
       <div class="in-tarjeta p-4">
         <p class="text-[13px] font-semibold text-ajustes-texto-2">Vendido</p>
         <p class="mt-1.5 text-[22px] leading-none font-extrabold text-marca tracking-[-0.02em]">
-          {{ moneda.format(totales.vendido) }}
+          {{ hayDatos ? moneda.format(totales.vendido) : "—" }}
         </p>
         <p class="mt-1 text-[13px] text-ajustes-texto-2">sin propina</p>
       </div>
       <div class="in-tarjeta p-4">
         <p class="text-[13px] font-semibold text-ajustes-texto-2">Propinas</p>
         <p class="mt-1.5 text-[22px] leading-none font-extrabold text-amber-800 tracking-[-0.02em]">
-          {{ moneda.format(totales.propinas) }}
+          {{ hayDatos ? moneda.format(totales.propinas) : "—" }}
         </p>
         <p class="mt-1 text-[13px] text-ajustes-texto-2">de los meseros</p>
       </div>
       <div class="in-tarjeta p-4">
         <p class="text-[13px] font-semibold text-ajustes-texto-2">Entró a caja</p>
         <p class="mt-1.5 text-[22px] leading-none font-extrabold text-emerald-700 tracking-[-0.02em]">
-          {{ moneda.format(totales.cobrado) }}
+          {{ hayDatos ? moneda.format(totales.cobrado) : "—" }}
         </p>
         <p class="mt-1 text-[13px] text-ajustes-texto-2">todo incluido</p>
       </div>
       <div class="in-tarjeta p-4">
         <p class="text-[13px] font-semibold text-ajustes-texto-2">Ventas</p>
         <p class="mt-1.5 text-[22px] leading-none font-extrabold text-marca tracking-[-0.02em]">
-          {{ totales.cantidad }}
+          {{ hayDatos ? totales.cantidad : "—" }}
         </p>
         <p v-if="totales.anuladas" class="mt-1 text-[13px] font-semibold text-alerta">
           {{ totales.anuladas }} {{ totales.anuladas === 1 ? "anulada" : "anuladas" }}
@@ -540,7 +545,7 @@ onMounted(async () => {
     </div>
 
     <!-- ===== Acciones de SPEC-016 sobre el filtro actual ===== -->
-    <div class="in-tarjeta mt-3 flex flex-wrap items-center gap-2 p-3">
+    <div v-if="hayVentas" class="in-tarjeta mt-3 flex flex-wrap items-center gap-2 p-3">
       <label class="flex min-h-11 cursor-pointer items-center gap-2 text-[15px] font-semibold">
         <input
           type="checkbox" :checked="todasSeleccionadas" @change="alternarTodas"
@@ -566,7 +571,8 @@ onMounted(async () => {
     </div>
 
     <!-- ===== La lista ===== -->
-    <p v-if="cargando" class="py-14 text-center text-ajustes-texto-2">Cargando…</p>
+    <Esqueleto v-if="cargando" que="las ventas" :piezas="6" alto="4rem" class="mt-4" />
+    <ErrorCarga v-else-if="!hayDatos" class="mt-4" titulo="No se pudieron cargar las ventas" :texto="error || undefined" @reintentar="cargando = true; cargar()" />
 
     <template v-else>
       <p v-if="!hayVentas" class="in-vacio mt-4">No hay ventas con estas fechas y filtros.</p>
@@ -728,13 +734,13 @@ onMounted(async () => {
         </div>
         <div class="no-imprimir" role="status">
           <p
-            v-if="avisoImpresion" class="mt-4 rounded-xl px-3.5 py-2.5 text-[14px] font-semibold"
-            :class="avisoImpresion.error ? 'bg-alerta/10 text-alerta' : 'bg-emerald-50 text-emerald-800'"
+            v-if="avisoImpresion" class="in-aviso mt-4"
+            :class="avisoImpresion.error ? 'in-aviso--mal' : 'in-aviso--bien'"
           >{{ avisoImpresion.texto }}</p>
           <!-- Se envió, pero la impresora puede estar apagada: queda la otra salida. -->
           <button
             v-if="avisoImpresion" type="button" @click="imprimirAqui"
-            class="mt-1 min-h-11 cursor-pointer px-1 text-[14px] font-semibold text-marca underline"
+            class="in-enlace mt-1 -ml-2"
           >¿No salió? Imprimir desde este equipo</button>
         </div>
         <template v-if="!cargandoTiquete" #pie>

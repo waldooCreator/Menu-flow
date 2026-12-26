@@ -6,9 +6,13 @@
  * No necesita QR: al enviar, se firma el pedido con la mesa elegida y se
  * confirma en el mismo paso — la garantía de ADR-002 se mantiene, porque
  * quien confirma sigue siendo el mesero autenticado.
+ *
+ * Lo que se va armando se guarda en este aparato (`lib/pedidoAMedias`): tocar
+ * «Atrás», recargar o que se venza la sesión con doce platos anotados obligaba
+ * a volver a la mesa a preguntarlo todo.
  */
 
-import { ref, computed, onMounted } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { listarCategorias, listarPlatos, listarObservacionesRapidas } from "../../api/menu";
 import { firmarPedido, confirmarPedido, listarMesas } from "../../api/pedidos";
@@ -17,6 +21,9 @@ import { useAuthStore } from "../../stores/auth";
 import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
+import { borrarAMedias, guardarAMedias, leerAMedias } from "../../lib/pedidoAMedias";
 import { formatearMoneda } from "../../lib/tema";
 import { esPromocion, resumenComponentes } from "../../lib/promociones";
 
@@ -99,10 +106,56 @@ function irACategoria(id) {
 
 const nombreMesa = computed(() => mesas.value.find((m) => m.codigo === mesaElegida.value)?.nombre ?? "");
 
+/* --- Pedido a medias ------------------------------------------------------- */
+
+const recuperado = ref(false);
+
+function recuperar() {
+  const guardado = leerAMedias(auth.usuario, route.query.mesa || null);
+  if (!guardado) return;
+  const porId = new Map(platos.value.map((p) => [p.id, p]));
+  const lista = guardado.items.filter((i) => porId.has(i.plato)).map((i) => ({ ...i, plato: porId.get(i.plato) }));
+  if (!lista.length) return;
+  items.value = lista;
+  nombreCliente.value = guardado.cliente;
+  if (!mesaElegida.value) mesaElegida.value = guardado.mesa;
+  recuperado.value = true;
+}
+
+function empezarDeCero() {
+  borrarAMedias(auth.usuario, mesaElegida.value);
+  items.value = [];
+  nombreCliente.value = "";
+  recuperado.value = false;
+}
+
+watch([items, mesaElegida, nombreCliente], (_ahora, [, mesaDeAntes]) => {
+  if (cargando.value || pedidoCreado.value) return;
+  // Se cambió de mesa: lo anotado se va con el pedido, no queda en las dos.
+  if (mesaDeAntes !== mesaElegida.value) borrarAMedias(auth.usuario, mesaDeAntes);
+  if (!items.value.length) return borrarAMedias(auth.usuario, mesaElegida.value);
+  guardarAMedias(auth.usuario, {
+    mesa: mesaElegida.value, cliente: nombreCliente.value,
+    items: items.value.map((i) => ({ ...i, plato: i.plato.id })),
+  });
+}, { deep: true });
+
+/* --- Enviar ----------------------------------------------------------------- */
+
+/**
+ * El pedido firmado del último intento. Si se corta la red después de que el
+ * servidor lo recibió, aquí parece que falló: enviar otra vez con una firma
+ * nueva mandaba la comida dos veces a cocina. Con la misma, el servidor sabe
+ * que ya lo tiene.
+ */
+let firmado = null; // { de, texto }
+
 async function enviar() {
   if (enviando.value) return;
   if (!mesaElegida.value) {
     error.value = "Elija la mesa antes de enviar.";
+    await nextTick();
+    document.getElementById("mp-mesa-hoja")?.focus();
     return;
   }
   if (agotadosEnPedido.value.length) {
@@ -117,13 +170,25 @@ async function enviar() {
       cantidad: i.cantidad,
       observacion: [...i.observaciones, i.nota].filter(Boolean).join(", "),
     }));
-    const texto = await firmarPedido(mesaElegida.value, nombreCliente.value, arreglo);
+    const de = JSON.stringify([mesaElegida.value, nombreCliente.value, arreglo]);
+    const repetido = firmado?.de === de;
+    if (!repetido) firmado = { de, texto: await firmarPedido(mesaElegida.value, nombreCliente.value, arreglo) };
     // Si se marcó cobrar, el medio de pago viaja en la misma llamada: el
     // pedido entra a cocina y la cuenta se cierra de una.
     const medio = cobrarAlFinalizar.value ? medioPagoElegido.value : null;
-    pedidoCreado.value = await confirmarPedido(texto, "", medio);
+    try {
+      pedidoCreado.value = await confirmarPedido(firmado.texto, "", medio);
+    } catch (e) {
+      if (!repetido || e.response?.status !== 409) throw e;
+      pedidoCreado.value = { yaEstaba: true, conCobro: !!medio };
+    }
+    firmado = null;
+    borrarAMedias(auth.usuario, mesaElegida.value);
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo enviar el pedido. Revise la conexión e intente de nuevo.";
+    // Con respuesta, el servidor lo rechazó: no quedó nada a medias.
+    if (e.response) firmado = null;
+    error.value = e.response?.data?.detalle
+      || "Se cortó la conexión. Envíelo otra vez sin cambiarlo: si ya había llegado a cocina, no se repite.";
   } finally {
     enviando.value = false;
   }
@@ -135,6 +200,7 @@ function nuevoPedido() {
   panelAbierto.value = false;
   pedidoCreado.value = null;
   error.value = null;
+  recuperado.value = false;
 }
 
 async function cargarTodo() {
@@ -160,6 +226,7 @@ async function cargarTodo() {
     if (mesaElegida.value && !ms.some((m) => m.codigo === mesaElegida.value)) {
       mesaElegida.value = "";
     }
+    recuperar();
   } catch {
     errorCarga.value = true;
   } finally {
@@ -174,13 +241,9 @@ onMounted(cargarTodo);
   <MarcoInterno titulo="Crear pedido" ancho="max-w-6xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <p v-if="cargando" role="status" class="py-14 text-center text-ajustes-texto-2">Cargando el menú…</p>
+    <Esqueleto v-if="cargando" que="el menú" :piezas="8" alto="5.25rem" class="sm:grid-cols-2 xl:grid-cols-3" />
 
-    <div v-else-if="errorCarga" role="alert" class="in-vacio">
-      <p class="text-[17px] font-bold text-panel-tinta">No se pudo cargar el menú</p>
-      <p class="mt-1">Revise la conexión e intente de nuevo.</p>
-      <button @click="cargarTodo" class="aj-boton mt-4">Intentar de nuevo</button>
-    </div>
+    <ErrorCarga v-else-if="errorCarga" titulo="No se pudo cargar el menú" @reintentar="cargarTodo" />
 
     <template v-else>
       <!-- Mesa y cliente. Una lista y no una ficha por mesa: con cuarenta
@@ -197,6 +260,11 @@ onMounted(cargarTodo);
           <label for="mp-cliente" class="in-etiqueta">Nombre del cliente (opcional)</label>
           <input id="mp-cliente" v-model="nombreCliente" type="text" maxlength="60" autocomplete="off" class="aj-campo min-h-12" />
         </div>
+      </div>
+
+      <div v-if="recuperado && items.length" role="status" class="in-aviso mt-3 flex flex-wrap items-center gap-x-4 bg-ajustes-suave py-1.5 text-panel-marca">
+        <span class="min-w-0 flex-1 basis-48 py-1.5">Aquí sigue el pedido que dejó a medias.</span>
+        <button @click="empezarDeCero" class="aj-pulsa -ml-2 min-h-11 rounded-xl px-2 font-bold underline decoration-panel-marca/40 underline-offset-4">Empezar de cero</button>
       </div>
 
       <!-- Fichas de categoría -->
@@ -354,23 +422,27 @@ onMounted(cargarTodo);
             <b class="text-[26px] leading-none font-extrabold tracking-[-0.02em] tabular-nums">{{ moneda.format(totalPrecio) }}</b>
           </div>
           <button
-            @click="enviar" :disabled="enviando || !mesaElegida || !items.length"
+            @click="enviar" :disabled="enviando || !items.length"
             class="aj-boton min-h-14 w-full text-[17px]"
-          >{{ enviando ? "Enviando…" : !mesaElegida ? "Falta la mesa" : cobrarAlFinalizar ? "Enviar y cobrar" : "Enviar a cocina" }}</button>
+          >{{ enviando ? "Enviando…" : cobrarAlFinalizar ? "Enviar y cobrar" : "Enviar a cocina" }}</button>
         </template>
       </HojaInterna>
 
       <!-- Confirmado -->
       <HojaInterna
-        :abierta="!!pedidoCreado" :titulo="`Pedido #${pedidoCreado?.pedido_id} enviado a cocina`" ancho="sm:max-w-sm"
+        :abierta="!!pedidoCreado" :titulo="pedidoCreado?.yaEstaba ? 'El pedido ya está en cocina' : `Pedido #${pedidoCreado?.pedido_id} enviado a cocina`" ancho="sm:max-w-sm"
         @cerrar="nuevoPedido"
       >
-        <p v-if="pedidoCreado.cobrada" class="in-aviso in-aviso--bien">Quedó cobrado.</p>
+        <p v-if="pedidoCreado.yaEstaba" class="text-[15px] leading-snug text-ajustes-texto-2">
+          Había alcanzado a llegar la primera vez, así que no se repitió.
+          <template v-if="pedidoCreado.conCobro">Revise en Cuentas si quedó cobrado.</template>
+        </p>
+        <p v-else-if="pedidoCreado.cobrada" class="in-aviso in-aviso--bien">Quedó cobrado.</p>
 
         <!-- El cobro va fuera de la transacción del pedido a propósito: si
              falla, el pedido YA está en cocina y debe quedarse ahí. Se avisa
              y se cobra después desde Cuentas. -->
-        <p v-else-if="pedidoCreado.aviso_cobro" role="alert" class="rounded-xl bg-amber-100 px-3.5 py-3 text-[15px] leading-snug font-semibold text-amber-950">
+        <p v-else-if="pedidoCreado.aviso_cobro" role="alert" class="in-aviso in-aviso--ojo">
           El pedido entró a cocina, pero no se pudo cobrar:
           {{ pedidoCreado.aviso_cobro }} Cóbrelo desde Cuentas.
         </p>

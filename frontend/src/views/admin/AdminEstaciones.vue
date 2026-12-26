@@ -11,6 +11,8 @@ import { listarEstaciones, guardarEstacion, eliminarEstacion } from "../../api/e
 import { obtenerConfiguracionPublica } from "../../api/configuracion";
 import AjustesGrupo from "../../components/ajustes/AjustesGrupo.vue";
 import AjustesAviso from "../../components/ajustes/AjustesAviso.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 import { preguntar, useAviso } from "../../lib/ajustes";
 import { errorDe } from "../../lib/impresoras";
 
@@ -36,16 +38,18 @@ async function cargar() {
     unificadas.value = configuracion["estaciones-unificadas"] === true;
     errorCarga.value = "";
   } catch (e) {
-    if (cargando.value || errorCarga.value) errorCarga.value = errorDe(e, "No se pudieron cargar las estaciones.");
+    if (cargando.value || errorCarga.value) errorCarga.value = errorDe(e, "Intente de nuevo en un momento.");
     else avisar(errorDe(e, "No se pudo actualizar la lista."), true);
   } finally {
     cargando.value = false;
   }
 }
 
+const creando = ref(false);
 async function crear() {
   const nombre = nuevoNombre.value.trim();
-  if (!nombre) return;
+  if (!nombre || creando.value) return;
+  creando.value = true;
   try {
     await guardarEstacion(null, { nombre, orden: estaciones.value.length });
     nuevoNombre.value = "";
@@ -53,6 +57,8 @@ async function crear() {
     avisar(`Estación «${nombre}» creada. Diga en Menú qué se prepara ahí.`);
   } catch (e) {
     avisar(errorDe(e, "No se pudo crear."), true);
+  } finally {
+    creando.value = false;
   }
 }
 
@@ -122,14 +128,9 @@ onMounted(cargar);
   <div class="flex flex-col gap-8">
     <AjustesAviso :mensaje="mensaje" />
 
-    <div v-if="cargando" class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando">
-      <div v-for="n in 2" :key="n" class="h-16 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
-    </div>
+    <Esqueleto v-if="cargando" que="las estaciones" :piezas="3" alto="5rem" />
 
-    <div v-else-if="errorCarga" class="rounded-grupo bg-white p-5 shadow-grupo">
-      <p role="alert" class="font-bold text-alerta">{{ errorCarga }}</p>
-      <button type="button" class="aj-boton-suave mt-3" @click="cargar">Volver a intentar</button>
-    </div>
+    <ErrorCarga v-else-if="errorCarga" titulo="No se pudieron cargar las estaciones" :texto="errorCarga" @reintentar="cargar" />
 
     <template v-else>
       <!-- En qué modo está el restaurante (SPEC-023 §7) -->
@@ -159,7 +160,7 @@ onMounted(cargar);
       >
         <div v-for="e in estaciones" :key="e.id" class="flex min-h-14 items-center gap-1.5 py-2 pr-2 pl-2 sm:gap-3 sm:px-3">
           <input
-            v-model="e.nombre" type="text" maxlength="60" @change="renombrar(e)" @keydown.enter="$event.target.blur()"
+            v-model="e.nombre" type="text" maxlength="60" @change="renombrar(e)" @keyup.enter="$event.target.blur()"
             :aria-label="`Nombre de la estación ${e.nombre}`"
             class="aj-campo min-w-0 flex-1 border-transparent bg-transparent px-2 text-[16px] font-bold hover:border-ajustes-campo-borde focus:border-panel-marca focus:bg-white"
           />
@@ -173,7 +174,7 @@ onMounted(cargar);
           <button v-else type="button" class="aj-boton-claro shrink-0 px-2.5 text-[14px] text-panel-marca" @click="marcarPorDefecto(e)">Hacer por defecto</button>
           <button
             type="button" @click="borrar(e)" :aria-label="`Eliminar la estación ${e.nombre}`"
-            class="aj-pulsa grid size-11 shrink-0 place-items-center rounded-full text-ajustes-texto-3 hover:bg-alerta/10 hover:text-alerta"
+            class="aj-borrar"
           >
             <svg class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
           </button>
@@ -187,7 +188,7 @@ onMounted(cargar);
           id="nueva-estacion" v-model="nuevoNombre" type="text" maxlength="60"
           placeholder="Parrilla, Bebidas…" class="aj-campo min-w-0 flex-1 bg-white"
         />
-        <button type="submit" class="aj-boton" :disabled="!nuevoNombre.trim()">Agregar</button>
+        <button type="submit" class="aj-boton" :disabled="!nuevoNombre.trim() || creando">{{ creando ? "Agregando…" : "Agregar" }}</button>
       </form>
     </template>
   </div>

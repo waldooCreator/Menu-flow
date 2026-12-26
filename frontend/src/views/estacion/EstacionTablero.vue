@@ -17,10 +17,13 @@ import {
   listarEstaciones, listarComandas, marcarEnPreparacion, marcarLista, marcarNovedadesVistas,
 } from "../../api/estaciones";
 import { cambiarDisponibilidad, listarPlatos } from "../../api/menu";
+import { conexion } from "../../api/cliente";
 import { obtenerConfiguracionPublica } from "../../api/configuracion";
 import BotonImprimir from "../../components/BotonImprimir.vue";
 import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 
 const estaciones = ref([]);
 const estacionId = ref(null);
@@ -284,12 +287,15 @@ onUnmounted(() => {
       </button>
     </template>
 
-    <p v-if="sinConexion" role="alert" class="in-aviso in-aviso--mal mb-4 text-[18px]">
-      Sin conexión: pueden faltar comandas. Se vuelve a intentar solo.
+    <!-- Sin red lo dice la franja del marco; esto es que el servidor contesta mal. -->
+    <p v-if="sinConexion && conexion && estaciones.length" role="alert" class="in-aviso in-aviso--mal mb-4 text-[18px]">
+      No se pudo actualizar: pueden faltar comandas. Se vuelve a intentar solo.
     </p>
     <p v-if="avisoTablero" role="alert" class="in-aviso in-aviso--mal mb-4 text-[18px]">{{ avisoTablero }}</p>
 
-    <p v-if="cargando" role="status" class="py-14 text-center text-[18px] text-ajustes-texto-2">Cargando comandas…</p>
+    <Esqueleto v-if="cargando" que="las comandas" :piezas="6" alto="15rem" class="md:grid-cols-2 xl:grid-cols-3" />
+
+    <ErrorCarga v-else-if="!estaciones.length && sinConexion" titulo="No se pudieron cargar las comandas" @reintentar="sondear" />
 
     <div v-else class="lienzo">
     <div class="tablero grid grid-cols-1 items-start gap-4" :style="anchoColumnas">

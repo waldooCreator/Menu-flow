@@ -29,6 +29,8 @@ import { useAviso } from "../../../lib/ajustes";
 import { errorDe } from "../../../lib/impresoras";
 import AjustesAviso from "../../../components/ajustes/AjustesAviso.vue";
 import AjustesHoja from "../../../components/ajustes/AjustesHoja.vue";
+import Esqueleto from "../../../components/Esqueleto.vue";
+import ErrorCarga from "../../../components/ErrorCarga.vue";
 
 const zonas = ref([]);
 const mesas = ref([]);
@@ -441,15 +443,9 @@ onMounted(cargar);
   <div class="flex flex-col gap-6">
     <AjustesAviso :mensaje="mensaje" />
 
-    <div v-if="cargando" class="flex flex-col gap-4" aria-busy="true" aria-label="Cargando">
-      <div v-for="n in 2" :key="n" class="h-48 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
-    </div>
+    <Esqueleto v-if="cargando" que="las zonas" :piezas="2" alto="13rem" />
 
-    <div v-else-if="errorCarga" class="rounded-grupo bg-white p-5 shadow-grupo">
-      <p class="font-bold">No se pudieron cargar las zonas.</p>
-      <p class="mt-1 text-[15px] text-ajustes-texto-2">Revise la conexión e intente de nuevo.</p>
-      <button @click="cargar" class="aj-boton-suave mt-4">Reintentar</button>
-    </div>
+    <ErrorCarga v-else-if="errorCarga" titulo="No se pudieron cargar las zonas" @reintentar="cargar" />
 
     <template v-else>
       <p class="-mt-3 text-[14px] font-semibold text-ajustes-texto-3">
@@ -464,7 +460,7 @@ onMounted(cargar);
         :class="b.zona.activa ? 'bg-white' : 'bg-white/60'"
       >
         <div class="mb-3.5 flex flex-wrap items-center gap-x-3 gap-y-2">
-          <div class="min-w-0 flex-1 basis-40">
+          <div class="min-w-0 flex-1 basis-32">
             <h3 class="text-[20px] leading-tight font-extrabold tracking-[-0.01em] break-words" :class="{ 'text-ajustes-texto-3': !b.zona.activa }">
               {{ b.zona.nombre }}
             </h3>
@@ -473,14 +469,16 @@ onMounted(cargar);
               <span v-if="!b.zona.activa"> · <span class="text-alerta">Inactiva: no se ve en el salón</span></span>
             </p>
           </div>
-          <button @click="abrirAgregar(b)" class="aj-boton-suave rounded-full! px-4!">+ Mesa</button>
-          <button
-            @click="abrirZona(b.zona)"
-            :aria-label="`Opciones de la zona ${b.zona.nombre}`"
-            class="aj-pulsa grid size-11 place-items-center rounded-full bg-ajustes-chip text-panel-tinta"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
-          </button>
+          <div class="flex shrink-0 gap-2">
+            <button @click="abrirAgregar(b)" class="aj-boton-suave px-4">+ Mesa</button>
+            <button
+              @click="abrirZona(b.zona)"
+              :aria-label="`Opciones de la zona ${b.zona.nombre}`"
+              class="aj-pulsa grid size-11 place-items-center rounded-full bg-ajustes-chip text-panel-tinta"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+            </button>
+          </div>
         </div>
 
         <!-- Crear mesa aquí mismo, sin salir del bloque -->
@@ -632,7 +630,7 @@ onMounted(cargar);
         </p>
         <div class="flex gap-2.5">
           <button @click="irA('menu')" class="aj-boton-claro flex-1 bg-ajustes-chip!">Cancelar</button>
-          <button @click="regenerar" :disabled="ocupado" class="aj-boton flex-1 bg-alerta! hover:bg-[#8E001A]!">Cambiar el QR</button>
+          <button @click="regenerar" :disabled="ocupado" class="aj-boton-peligro flex-1">Cambiar el QR</button>
         </div>
       </div>
 
@@ -664,7 +662,7 @@ onMounted(cargar);
         </p>
         <div class="flex gap-2.5">
           <button @click="irA('menu')" class="aj-boton-claro flex-1 bg-ajustes-chip!">Cancelar</button>
-          <button @click="confirmarBorrarZona" :disabled="ocupado" class="aj-boton flex-1 bg-alerta! hover:bg-[#8E001A]!">Borrar zona</button>
+          <button @click="confirmarBorrarZona" :disabled="ocupado" class="aj-boton-peligro flex-1">Borrar zona</button>
         </div>
       </div>
     </AjustesHoja>

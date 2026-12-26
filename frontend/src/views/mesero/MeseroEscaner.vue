@@ -16,6 +16,7 @@ import { computed, ref, nextTick, onMounted, onUnmounted } from "vue";
 import QrScanner from "qr-scanner";
 import { decodificarImagen } from "../../lib/qr";
 import { verificarPedido, confirmarPedido, listarMesas } from "../../api/pedidos";
+import CampoMonto from "../../components/caja/CampoMonto.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import { formatearMoneda } from "../../lib/tema";
@@ -57,7 +58,7 @@ const faltaMesa = computed(
 );
 
 // Costo de envío (SPEC-013/025): solo domicilios, opcional — vacío es gratis.
-const costoEnvio = ref("");
+const costoEnvio = ref(null);
 
 onMounted(async () => {
   try {
@@ -148,16 +149,30 @@ async function procesarTexto(texto) {
   }
 }
 
+// La respuesta del intento anterior se perdió: el pedido pudo haber entrado.
+let sinRespuesta = false;
+
 async function confirmar() {
   if (estado.value === "confirmando") return;
+  if (faltaMesa.value) {
+    error.value = "Elija en qué mesa está el cliente.";
+    document.getElementById("mesa")?.focus();
+    return;
+  }
   estado.value = "confirmando";
   error.value = null;
   try {
-    const envio = esDomicilio.value && costoEnvio.value !== "" ? Number(costoEnvio.value) : null;
+    const envio = esDomicilio.value ? costoEnvio.value : null;
     pedidoCreado.value = await confirmarPedido(textoQr.value, mesaElegida.value, null, envio);
     estado.value = "confirmado";
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo enviar el pedido. Revise la conexión e intente de nuevo.";
+    if (sinRespuesta && e.response?.status === 409) {
+      pedidoCreado.value = { yaEstaba: true };
+      estado.value = "confirmado";
+      return;
+    }
+    sinRespuesta = !e.response;
+    error.value = e.response?.data?.detalle || "Se cortó la conexión. Envíelo otra vez: si ya había llegado a cocina, no se repite.";
     // El pedido leído no se pierde: si solo falta la mesa o se cayó la red, se
     // corrige y se envía de nuevo sin volver a pedirle el teléfono al cliente.
     estado.value = !e.response || e.response.data?.falta_mesa ? "resuelto" : "error";
@@ -172,7 +187,8 @@ function reiniciar() {
   textoQr.value = null;
   pedidoCreado.value = null;
   mesaElegida.value = "";
-  costoEnvio.value = "";
+  costoEnvio.value = null;
+  sinRespuesta = false;
 }
 </script>
 
@@ -254,7 +270,7 @@ function reiniciar() {
           <path d="M20 6L9 17l-5-5" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </span>
-      <p class="text-[22px] leading-tight font-extrabold tracking-[-0.015em]">Pedido #{{ pedidoCreado.pedido_id }} enviado a cocina</p>
+      <p class="text-[22px] leading-tight font-extrabold tracking-[-0.015em]">{{ pedidoCreado.yaEstaba ? "El pedido ya está en cocina" : `Pedido #${pedidoCreado.pedido_id} enviado a cocina` }}</p>
       <p class="mt-1.5 text-[16px] text-ajustes-texto-2">Las estaciones ya lo tienen en su tablero.</p>
       <button @click="reiniciar" class="aj-boton mt-6 min-h-[52px] w-full">Recibir otro pedido</button>
       <RouterLink v-if="auth.puede('servicio.salon')" :to="{ name: 'mesero-salon' }" class="aj-boton-claro mt-1.5 min-h-12 w-full">Ir al salón</RouterLink>
@@ -282,10 +298,7 @@ function reiniciar() {
 
         <!-- Costo de envío (SPEC-013/025): opcional, se suma al total al confirmar -->
         <label for="costo-envio" class="in-etiqueta mt-3.5">Costo del envío (opcional)</label>
-        <input
-          id="costo-envio" v-model="costoEnvio" type="number" min="0" step="any"
-          inputmode="numeric" placeholder="0" class="aj-campo min-h-12 bg-white"
-        />
+        <CampoMonto id="costo-envio" v-model="costoEnvio" class="bg-white" />
       </div>
 
       <!-- El QR no trae mesa: el mesero la indica — él está ahí y sabe dónde
@@ -295,7 +308,7 @@ function reiniciar() {
         <p class="mt-1 mb-2.5 text-[14px] leading-snug text-amber-900">
           Este código no trae la mesa porque el cliente no escaneó el QR de su mesa.
         </p>
-        <select id="mesa" v-model="mesaElegida" class="aj-campo min-h-12 bg-white font-semibold">
+        <select id="mesa" v-model="mesaElegida" class="aj-campo min-h-12 bg-white font-semibold" @change="error = null">
           <option value="">Elija la mesa…</option>
           <option v-for="m in mesas" :key="m.codigo" :value="m.codigo">{{ m.nombre }}</option>
         </select>
@@ -347,9 +360,9 @@ function reiniciar() {
         <button @click="reiniciar" class="aj-boton-suave min-h-14 flex-1">Cancelar</button>
         <button
           @click="confirmar"
-          :disabled="estado === 'confirmando' || pedido.ya_usado || agotadosEnPedido.length > 0 || faltaMesa"
+          :disabled="estado === 'confirmando' || pedido.ya_usado || agotadosEnPedido.length > 0"
           class="aj-boton min-h-14 flex-[2] text-[17px]"
-        >{{ estado === "confirmando" ? "Enviando…" : faltaMesa ? "Falta la mesa" : "Enviar a cocina" }}</button>
+        >{{ estado === "confirmando" ? "Enviando…" : "Enviar a cocina" }}</button>
       </div>
     </div>
   </MarcoInterno>

@@ -10,13 +10,17 @@
  * Coherente con SPEC-012: no hay dueño. Cualquier mesero ve y edita
  * cualquier pedido.
  */
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { listarPedidosActivos, listarMesas, editarPedidoLote, entregarPedido } from "../../api/pedidos";
 import { listarPlatos } from "../../api/menu";
 import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
+import { preguntar, useGuardiaAlSalir } from "../../lib/ajustes";
+import { emitir } from "../../lib/llamados";
 import { formatearMoneda } from "../../lib/tema";
 
 const route = useRoute();
@@ -64,7 +68,6 @@ const abierto = computed(() => pedidos.value.find((p) => p.id === abiertoId.valu
 const cambios = ref([]);
 const aplicando = ref(false);
 const confirmando = ref(false);   // modal de confirmación
-const descartando = ref(false);   // modal de descartar
 let contadorNuevos = 0;
 
 const hayCambios = computed(() => cambios.value.length > 0);
@@ -97,38 +100,76 @@ const destinoPreview = computed(() => {
   return c.es_domicilio ? "Domicilio" : (mesas.value.find((m) => m.codigo === c.mesa)?.nombre ?? "otra mesa");
 });
 
+/** ¿Deja el pedido como ya estaba? Subir a 3 y volver a 2 no es un cambio. */
+function noCambiaNada(c) {
+  const p = abierto.value;
+  if (c.tipo === "destino") return c.es_domicilio ? p.es_domicilio : !p.es_domicilio && c.mesa === p.mesa_codigo;
+  const d = p.detalles.find((x) => x.id === c.detalle_id);
+  if (c.tipo === "cantidad") return d?.cantidad === c.cantidad;
+  if (c.tipo === "observacion") return (d?.observacion || "") === c.observacion;
+  return false;
+}
+
 /** Reemplaza el cambio anterior del mismo renglón y tipo, en vez de apilarlos. */
 function encolar(cambio) {
+  error.value = null;
   cambios.value = cambios.value.filter(
     (c) => !(c.tipo === cambio.tipo && c.detalle_id === cambio.detalle_id && c.tipo !== "agregar")
   );
-  cambios.value.push(cambio);
+  if (!noCambiaNada(cambio)) cambios.value.push(cambio);
 }
 
-function descartarCambios() {
-  cambios.value = [];
-  descartando.value = false;
+/** Con cambios sin aplicar, se pregunta antes de perderlos. */
+async function puedeSoltar() {
+  const n = cambios.value.length;
+  if (!n) return true;
+  const si = await preguntar({
+    titulo: `¿Descartar ${n} ${n === 1 ? "cambio" : "cambios"}?`,
+    texto: "No se aplicó ninguno todavía. El pedido queda como estaba.",
+    aceptar: "Descartar",
+  });
+  if (si) cambios.value = [];
+  return si;
+}
+
+async function intentarCerrar() {
+  if (await puedeSoltar()) abiertoId.value = null;
+}
+
+// También al irse de la pantalla: el menú lateral no puede llevárselos.
+useGuardiaAlSalir(() => hayCambios.value, puedeSoltar);
+
+// Otra persona lo entregó o lo anuló mientras se miraba: la hoja se va, y se
+// dice por qué. Con cambios anotados la lista no se refresca, así que no pasa.
+watch(abierto, (ahora, antes) => {
+  if (ahora || !antes || !abiertoId.value) return;
   abiertoId.value = null;
-}
-
-function intentarCerrar() {
-  if (hayCambios.value) descartando.value = true;
-  else abiertoId.value = null;
-}
+  confirmando.value = false;
+  emitir("menuflow:aviso", { texto: `El pedido #${antes.id} ya no está en curso.`, tipo: "bien" });
+});
 
 async function aplicarCambios() {
+  if (aplicando.value) return;
   aplicando.value = true;
   error.value = null;
   try {
     // Las operaciones van sin la clave temporal de los agregados.
-    const ops = cambios.value.map(({ clave, plato, ...op }) => op);
+    // Primero lo que se agrega y al final lo que se quita: cambiar el único plato
+    // por otro pasaba por un pedido vacío, y el servidor lo rechazaba.
+    const turno = { agregar: 0, quitar: 2 };
+    const quitados = new Set(cambios.value.filter((c) => c.tipo === "quitar").map((c) => c.detalle_id));
+    const ops = cambios.value
+      .filter((c) => c.tipo === "quitar" || !quitados.has(c.detalle_id))
+      .sort((a, b) => (turno[a.tipo] ?? 1) - (turno[b.tipo] ?? 1))
+      .map(({ clave, plato, ...op }) => op);
     const actualizado = await editarPedidoLote(abiertoId.value, ops);
     const i = pedidos.value.findIndex((p) => p.id === actualizado.id);
     if (i !== -1) pedidos.value[i] = actualizado;
     cambios.value = [];
     confirmando.value = false;
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudieron aplicar los cambios. Revise la conexión e intente de nuevo.";
+    error.value = e.response?.data?.detalle
+      || "Se cortó la conexión y no sabemos si llegaron. Cierre el pedido y ábralo otra vez para ver cómo quedó.";
     confirmando.value = false;
   } finally {
     aplicando.value = false;
@@ -198,6 +239,11 @@ function sumar(detalle, delta) {
 }
 
 function quitar(detalle) {
+  error.value = null;
+  if (detallesPreview.value.filter((d) => d.marca !== "quitado").length <= 1) {
+    error.value = "Un pedido no puede quedar vacío. Si ya no va, abra su cuenta en «Cuentas» y toque «Anular esta cuenta».";
+    return;
+  }
   if (String(detalle.id).startsWith("nuevo-")) {
     cambios.value = cambios.value.filter((x) => x.clave !== detalle.id);
     return;
@@ -211,7 +257,17 @@ function deshacerQuitar(detalle) {
   );
 }
 
+/** La lista se abre debajo de lo que se ve: hay que acercarla. */
+async function alternarAgregar() {
+  panelAgregar.value = !panelAgregar.value;
+  if (!panelAgregar.value) return;
+  await nextTick();
+  const quieto = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.getElementById("lista-agregar")?.scrollIntoView({ behavior: quieto ? "auto" : "smooth", block: "start" });
+}
+
 function agregar(plato) {
+  error.value = null;
   contadorNuevos += 1;
   cambios.value.push({
     tipo: "agregar", plato_id: plato.id, cantidad: 1, observacion: "",
@@ -228,6 +284,9 @@ function abrir(p) {
   editandoObs.value = null;
   buscarPlato.value = "";
   abiertoId.value = p.id;
+  cargarApoyo().catch(() => {
+    error.value = "No llegaron las mesas ni los platos. Revise la conexión, cierre este pedido y ábralo otra vez.";
+  });
 }
 
 function empezarObs(detalle) {
@@ -238,9 +297,9 @@ function empezarObs(detalle) {
 function guardarObs(detalle) {
   if (String(detalle.id).startsWith("nuevo-")) {
     const c = cambios.value.find((x) => x.clave === detalle.id);
-    if (c) c.observacion = textoObs.value;
+    if (c) c.observacion = textoObs.value.trim();
   } else {
-    encolar({ tipo: "observacion", detalle_id: detalle.id, observacion: textoObs.value });
+    encolar({ tipo: "observacion", detalle_id: detalle.id, observacion: textoObs.value.trim() });
   }
   editandoObs.value = null;
 }
@@ -252,12 +311,14 @@ onMounted(async () => {
   if (route.query.pedido) abiertoId.value = Number(route.query.pedido);
   // El sondeo no depende de que las mesas y los platos hayan llegado.
   temporizador = setInterval(cargar, 8000);
-  try {
-    [mesas.value, platos.value] = await Promise.all([listarMesas(), listarPlatos()]);
-  } catch {
-    error.value = "No se pudieron cargar las mesas y los platos: para editar un pedido, recargue la página.";
-  }
+  cargarApoyo().catch(() => {});
 });
+
+/** Las mesas y los platos: hacen falta para editar, no para ver la lista. */
+async function cargarApoyo() {
+  if (mesas.value.length && platos.value.length) return;
+  [mesas.value, platos.value] = await Promise.all([listarMesas(), listarPlatos()]);
+}
 onUnmounted(() => clearInterval(temporizador));
 </script>
 
@@ -266,17 +327,10 @@ onUnmounted(() => clearInterval(temporizador));
     <template #acciones><NotificacionesBurbuja /></template>
 
     <p v-if="error && !abiertoId" role="alert" class="in-aviso in-aviso--mal mb-3.5">{{ error }}</p>
-    <p v-if="sinConexion && pedidos.length" role="alert" class="in-aviso in-aviso--mal mb-3.5">
-      Sin conexión: esta lista puede no estar al día. Se vuelve a intentar sola.
-    </p>
 
-    <p v-if="cargando" role="status" class="py-14 text-center text-ajustes-texto-2">Cargando pedidos…</p>
+    <Esqueleto v-if="cargando" que="los pedidos" :piezas="6" alto="11rem" class="sm:grid-cols-2 xl:grid-cols-3" />
 
-    <div v-else-if="sinConexion && !pedidos.length" role="alert" class="in-vacio">
-      <p class="text-[17px] font-bold text-panel-tinta">No se pudieron cargar los pedidos</p>
-      <p class="mt-1">Revise la conexión e intente de nuevo.</p>
-      <button @click="cargar({ forzar: true })" class="aj-boton mt-4">Intentar de nuevo</button>
-    </div>
+    <ErrorCarga v-else-if="sinConexion && !pedidos.length" titulo="No se pudieron cargar los pedidos" @reintentar="cargar({ forzar: true })" />
 
     <div v-else-if="pedidos.length === 0" class="in-vacio">
       <p class="text-[17px] font-bold text-panel-tinta">No hay pedidos en curso</p>
@@ -305,7 +359,7 @@ onUnmounted(() => clearInterval(temporizador));
 
         <!-- El caso que originó la spec: la mesa se liberó y el pedido quedó
              sin destino. Se avisa aquí porque desde el salón es invisible. -->
-        <p v-if="huerfano(p)" class="mt-3 rounded-xl bg-amber-100 px-3.5 py-2.5 text-[15px] leading-snug font-semibold text-amber-900">
+        <p v-if="huerfano(p)" class="in-aviso in-aviso--ojo mt-3">
           Este pedido se quedó sin mesa. Asígnele una, o páselo a domicilio.
         </p>
 
@@ -417,11 +471,11 @@ onUnmounted(() => clearInterval(temporizador));
       </div>
 
       <button
-        @click="panelAgregar = !panelAgregar" :aria-expanded="panelAgregar"
+        @click="alternarAgregar" :aria-expanded="panelAgregar"
         class="aj-boton-punteado mt-1 min-h-12 w-full"
       >{{ panelAgregar ? "Cerrar la lista de platos" : "Agregar un plato" }}</button>
 
-      <div v-if="panelAgregar" class="mt-2">
+      <div v-if="panelAgregar" id="lista-agregar" class="mt-2 min-h-[55dvh]">
         <input v-model="buscarPlato" type="search" placeholder="Buscar plato" aria-label="Buscar plato" class="aj-campo min-h-12 bg-white" />
         <ul class="in-tarjeta mt-2 divide-y divide-ajustes-separador overflow-hidden">
           <li v-for="pl in platosFiltrados" :key="pl.id">
@@ -487,21 +541,6 @@ onUnmounted(() => clearInterval(temporizador));
         <div class="flex gap-2">
           <button @click="confirmando = false" class="aj-boton-suave min-h-[52px] flex-1">Volver</button>
           <button @click="aplicarCambios" :disabled="aplicando" class="aj-boton min-h-[52px] flex-1">{{ aplicando ? "Aplicando…" : "Aplicar" }}</button>
-        </div>
-      </template>
-    </HojaInterna>
-
-    <!-- Descartar: solo aparece si hay algo que perder -->
-    <HojaInterna
-      :abierta="descartando" ancho="sm:max-w-sm"
-      :titulo="`¿Descartar ${cambios.length} ${cambios.length === 1 ? 'cambio' : 'cambios'}?`"
-      detalle="No se aplicó ninguno todavía. El pedido queda como estaba."
-      @cerrar="descartando = false"
-    >
-      <template #pie>
-        <div class="flex gap-2">
-          <button @click="descartando = false" class="aj-boton-suave min-h-[52px] flex-1">Seguir editando</button>
-          <button @click="descartarCambios" class="aj-boton min-h-[52px] flex-1 bg-alerta hover:bg-[#8E001A]">Descartar</button>
         </div>
       </template>
     </HojaInterna>

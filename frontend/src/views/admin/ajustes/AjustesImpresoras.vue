@@ -31,6 +31,8 @@ import EstadoPunto from "../../../components/ajustes/impresoras/EstadoPunto.vue"
 import LugarEstacion from "../../../components/ajustes/impresoras/LugarEstacion.vue";
 import PapelFallido from "../../../components/ajustes/impresoras/PapelFallido.vue";
 import TarjetaImpresora from "../../../components/ajustes/impresoras/TarjetaImpresora.vue";
+import Esqueleto from "../../../components/Esqueleto.vue";
+import ErrorCarga from "../../../components/ErrorCarga.vue";
 
 const puentes = ref([]);
 const impresoras = ref([]);
@@ -65,7 +67,7 @@ async function cargar() {
     lugares.value = l;
     unificadas.value = c["estaciones-unificadas"] === true;
   } catch (e) {
-    errorCarga.value = errorDe(e, "No se pudieron cargar las impresoras.");
+    errorCarga.value = errorDe(e, "Intente de nuevo en un momento.");
   } finally {
     cargando.value = false;
   }
@@ -331,14 +333,9 @@ async function descartar(trabajo) {
   <div class="@container flex flex-col gap-8">
     <AjustesAviso :mensaje="mensaje" />
 
-    <div v-if="cargando" class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando">
-      <div v-for="n in 3" :key="n" class="h-20 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
-    </div>
+    <Esqueleto v-if="cargando" que="las impresoras" :piezas="3" alto="5rem" />
 
-    <div v-else-if="errorCarga" class="rounded-grupo bg-white p-5 shadow-grupo">
-      <p role="alert" class="font-bold text-alerta">{{ errorCarga }}</p>
-      <button type="button" class="aj-boton-suave mt-3" @click="cargar">Volver a intentar</button>
-    </div>
+    <ErrorCarga v-else-if="errorCarga" titulo="No se pudieron cargar las impresoras" :texto="errorCarga" @reintentar="cargar" />
 
     <template v-else>
       <!-- ===== La guía: solo mientras falte algo ===== -->

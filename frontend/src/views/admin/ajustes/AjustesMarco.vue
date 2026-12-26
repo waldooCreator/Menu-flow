@@ -15,7 +15,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import MarcoInterno from "../../../components/MarcoInterno.vue";
-import AjustesDialogo from "../../../components/ajustes/AjustesDialogo.vue";
 import {
   SECCIONES, cambiosPorSeccion, gruposAjustesDe, textoCambios,
 } from "../../../lib/ajustes";
@@ -74,7 +73,7 @@ watch(enLista, (ahora, antes) => {
 </script>
 
 <template>
-  <MarcoInterno titulo="Ajustes" completo>
+  <MarcoInterno :titulo="seccion?.nombre ?? 'Ajustes'" completo>
     <div
       ref="raiz"
       class="aj-raiz flex min-h-[calc(100dvh-var(--aj-cabecera))] overflow-x-clip bg-ajustes-fondo font-ajustes text-panel-tinta antialiased"
@@ -147,7 +146,6 @@ watch(enLista, (ahora, antes) => {
         </div>
       </div>
 
-      <AjustesDialogo />
     </div>
   </MarcoInterno>
 </template>

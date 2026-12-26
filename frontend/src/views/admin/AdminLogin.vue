@@ -4,11 +4,11 @@
  * los colores son los fijos de las pantallas internas (`.aj-raiz`): con una
  * marca amarilla, el botón «Entrar» quedaría en blanco sobre amarillo.
  */
-import { ref, onMounted } from "vue";
-import { useRouter } from "vue-router";
+import { computed, ref, onBeforeUnmount, onMounted } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { iniciarSesion, obtenerPerfil } from "../../api/auth";
 import { obtenerConfiguracionPublica } from "../../api/configuracion";
-import { aplicarTemaCliente } from "../../lib/tema";
+import { aplicarTemaCliente, nombreRestaurante, ponerPantalla } from "../../lib/tema";
 import { useAuthStore } from "../../stores/auth";
 import { inicioDe } from "../../router";
 
@@ -17,12 +17,16 @@ const clave = ref("");
 const error = ref(null);
 const enviando = ref(false);
 const verClave = ref(false);
-const nombre = ref("");
+const nombre = ref(nombreRestaurante());
 
 const auth = useAuthStore();
+const route = useRoute();
 const router = useRouter();
+// La sesión se venció en medio de algo: al entrar se vuelve ahí mismo.
+const volver = computed(() => (/^\/(?!\/)/.test(route.query.volver ?? "") ? route.query.volver : null));
 
 onMounted(async () => {
+  ponerPantalla("Entrar");
   try {
     const cfg = await obtenerConfiguracionPublica();
     aplicarTemaCliente(cfg);
@@ -31,6 +35,8 @@ onMounted(async () => {
     // Los valores por defecto de :root cubren si la API no responde.
   }
 });
+
+onBeforeUnmount(() => ponerPantalla(""));
 
 async function enviar() {
   if (enviando.value) return;
@@ -41,7 +47,8 @@ async function enviar() {
     const perfil = await obtenerPerfil();
     auth.guardarPerfil(perfil);
     // Cada quien entra a la primera pantalla que su rol permite (SPEC-027).
-    router.push({ name: inicioDe(auth.permisos) });
+    // `replace`: «Atrás» no debe devolver al formulario de entrar.
+    router.replace(volver.value ?? { name: inicioDe(auth.permisos) });
   } catch (e) {
     auth.cerrarSesion();
     // Sin respuesta no es culpa de la clave: decir «incorrectos» pondría a la
@@ -67,6 +74,8 @@ async function enviar() {
         <h1 class="nombre min-h-10 text-[32px] leading-tight font-bold break-words">{{ nombre }}</h1>
         <p class="mt-1 text-[16px] text-ajustes-texto-2">Acceso del equipo</p>
       </div>
+
+      <p v-if="auth.vencida && !error" role="status" class="in-aviso bg-ajustes-chip text-center">Su sesión se venció. Entre de nuevo y sigue donde iba.</p>
 
       <div>
         <label for="login-usuario" class="in-etiqueta">Usuario</label>

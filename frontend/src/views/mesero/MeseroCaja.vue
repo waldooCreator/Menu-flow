@@ -15,10 +15,13 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { turnoActual, listarMovimientos, registrarMovimiento } from "../../api/caja";
+import CampoMonto from "../../components/caja/CampoMonto.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import AsistenteAbrirTurno from "../../components/caja/AsistenteAbrirTurno.vue";
 import AsistenteCerrarTurno from "../../components/caja/AsistenteCerrarTurno.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
+import { emitir } from "../../lib/llamados";
 import { formatearMoneda } from "../../lib/tema";
 
 const route = useRoute();
@@ -59,6 +62,7 @@ const fueraDeTurno = computed(() =>
   movimientos.value.filter((m) => m.fuera_de_turno && m.concepto === "venta")
 );
 
+let cargada = false;
 async function cargar() {
   errorCarga.value = null;
   try {
@@ -73,10 +77,14 @@ async function cargar() {
     // El libro cambio de forma: ahora trae { totales, movimientos }.
     movimientos.value = (await listarMovimientos()).movimientos ?? [];
     if (movCaja.value === null) movCaja.value = cajas.value[0]?.id ?? null;
+    cargada = true;
   } catch (e) {
+    // Lo que ya se ve se queda: al abrir o cerrar un turno se vuelve a pedir
+    // todo, y un fallo ahí borraba la confirmación de que sí se había hecho.
+    if (cargada) return emitir("menuflow:aviso", { texto: "Los turnos de la lista pueden no estar al día. Revise la conexión.", tipo: "mal" });
     errorCarga.value = e.response?.status === 403
       ? "Su usuario no tiene permiso para manejar la caja."
-      : "No se pudo cargar la caja. Revise la conexión y recargue la página.";
+      : "Revise la conexión e intente de nuevo.";
   } finally {
     cargando.value = false;
   }
@@ -136,10 +144,7 @@ onMounted(cargar);
       <div class="h-64 min-w-0 flex-[1_1_320px] animate-pulse rounded-3xl bg-white/70"></div>
     </div>
 
-    <div v-else-if="errorCarga" role="alert" class="rounded-2xl bg-alerta/10 px-5 py-4">
-      <p class="font-semibold text-alerta">{{ errorCarga }}</p>
-      <button type="button" @click="cargando = true; cargar()" class="aj-boton mt-3">Intentar de nuevo</button>
-    </div>
+    <ErrorCarga v-else-if="errorCarga" titulo="No se pudo cargar la caja" :texto="errorCarga" @reintentar="cargando = true; cargar()" />
 
     <template v-else>
       <!-- Turnos que alguien dejó abiertos de días anteriores: se avisa, no se bloquea -->
@@ -210,7 +215,7 @@ onMounted(cargar);
           <section v-if="turno" aria-labelledby="t-mov" class="in-tarjeta p-5">
             <h2 id="t-mov" class="text-[20px] leading-none font-extrabold tracking-[-0.02em]">Ingresos y gastos</h2>
             <p class="mt-1.5 text-[15px] text-ajustes-texto-2">Plata que entra o sale de una caja durante su turno.</p>
-            <p v-if="avisoMov" role="status" class="mt-3 rounded-xl bg-emerald-50 px-3.5 py-2.5 font-semibold text-emerald-800">{{ avisoMov }}</p>
+            <p v-if="avisoMov" role="status" class="in-aviso in-aviso--bien mt-3">{{ avisoMov }}</p>
             <button
               type="button" :aria-expanded="panelMovimiento ? 'true' : 'false'" @click="panelMovimiento = !panelMovimiento"
               class="aj-boton-suave mt-3 min-h-12 w-full"
@@ -223,21 +228,18 @@ onMounted(cargar);
                   type="button" :aria-pressed="movTipo === t.v ? 'true' : 'false'" @click="movTipo = t.v"
                 >{{ t.n }}</button>
               </div>
-              <label for="mov-caja" class="mt-3 mb-1.5 block text-[15px] font-semibold">Caja</label>
+              <label for="mov-caja" class="in-etiqueta mt-3">Caja</label>
               <select id="mov-caja" v-model="movCaja" class="aj-campo min-h-12 w-full">
                 <option v-for="c in cajas" :key="c.id" :value="c.id">{{ c.nombre }}</option>
               </select>
-              <label for="mov-monto" class="mt-3 mb-1.5 block text-[15px] font-semibold">Monto</label>
-              <input
-                id="mov-monto" v-model="movMonto" type="number" min="1" inputmode="numeric"
-                class="aj-campo min-h-12 w-full"
-              />
-              <label for="mov-desc" class="mt-3 mb-1.5 block text-[15px] font-semibold">¿De qué se trata?</label>
+              <label for="mov-monto" class="in-etiqueta mt-3">Monto</label>
+              <CampoMonto id="mov-monto" v-model="movMonto" :invalido="!!errorMov && !(movMonto > 0)" @update:model-value="errorMov = null" />
+              <label for="mov-desc" class="in-etiqueta mt-3">¿De qué se trata?</label>
               <input
                 id="mov-desc" v-model="movDescripcion" type="text" maxlength="200"
                 class="aj-campo min-h-12 w-full"
               />
-              <p v-if="errorMov" role="alert" class="mt-3 rounded-xl bg-alerta/10 px-3.5 py-2.5 font-semibold text-alerta">{{ errorMov }}</p>
+              <p v-if="errorMov" role="alert" class="in-aviso in-aviso--mal mt-3">{{ errorMov }}</p>
               <button type="button" @click="guardarMovimiento" :disabled="guardandoMov" class="aj-boton mt-3 min-h-12 w-full">{{ guardandoMov ? "Guardando…" : movTipo === "ingreso" ? "Registrar ingreso" : "Registrar gasto" }}</button>
             </div>
           </section>

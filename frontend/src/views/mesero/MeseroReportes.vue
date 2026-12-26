@@ -17,6 +17,8 @@ import { obtenerReporteProducto, obtenerReportes } from "../../api/reportes";
 import GraficoBarras from "../../components/GraficoBarras.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 import { formatearMoneda } from "../../lib/tema";
 
 const datos = ref(null);
@@ -94,7 +96,7 @@ async function cargar() {
     else cargarProducto();
   } else {
     error.value = venta.reason?.response?.data?.detalle
-      || "No se pudieron cargar los reportes.";
+      || "Revise la conexión e intente de nuevo.";
   }
   frecuentes.value = clientes.status === "fulfilled" ? clientes.value : [];
   cargando.value = false;
@@ -188,7 +190,7 @@ onMounted(() => aplicarAtajo("mes"));
   <MarcoInterno titulo="Reportes" ancho="max-w-6xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-4">
+    <p v-if="error && datos" role="alert" class="in-aviso in-aviso--mal mb-4">
       {{ error }}
     </p>
 
@@ -222,7 +224,8 @@ onMounted(() => aplicarAtajo("mes"));
       </div>
     </div>
 
-    <p v-if="cargando" class="py-16 text-center text-ajustes-texto-2">Cargando…</p>
+    <Esqueleto v-if="cargando" que="los reportes" :piezas="4" alto="14rem" class="mt-3 lg:grid-cols-2" />
+    <ErrorCarga v-else-if="!datos" class="mt-3" titulo="No se pudieron cargar los reportes" :texto="error || undefined" @reintentar="cargando = true; cargar()" />
 
     <div v-else-if="datos" class="transition-opacity duration-150" :class="{ 'opacity-50': actualizando }" :aria-busy="actualizando">
       <!-- ===== Las cifras de cabecera ===== -->

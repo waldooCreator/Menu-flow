@@ -18,8 +18,11 @@ import {
 } from "../../api/caja";
 import { useAuthStore } from "../../stores/auth";
 import HojaInterna from "../../components/HojaInterna.vue";
+import CampoMonto from "../../components/caja/CampoMonto.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 import { formatearMoneda } from "../../lib/tema";
 
 const router = useRouter();
@@ -94,7 +97,7 @@ async function cargar() {
     // va la plata dice cualquier cosa. Se probo aqui mismo: un gasto de pollo
     // quedo registrado como nomina.
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudieron cargar los activos.";
+    error.value = e.response?.data?.detalle || "Revise la conexión e intente de nuevo.";
   } finally {
     cargando.value = false;
   }
@@ -214,23 +217,24 @@ onMounted(cargar);
   <MarcoInterno titulo="Activos" ancho="max-w-5xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <p v-if="error && !panel && !cajaAdmin" role="alert" class="in-aviso in-aviso--mal mb-4">
+    <p v-if="error && datos && !panel && !cajaAdmin" role="alert" class="in-aviso in-aviso--mal mb-4">
       {{ error }}
     </p>
     <p v-if="aviso" role="status" class="in-aviso in-aviso--bien mb-4">
       {{ aviso }}
     </p>
 
-    <p v-if="cargando" class="py-16 text-center text-ajustes-texto-2">Cargando…</p>
+    <Esqueleto v-if="cargando" que="los saldos" :piezas="4" alto="7rem" class="sm:grid-cols-2" />
+    <ErrorCarga v-else-if="!datos" titulo="No se pudieron cargar los saldos" :texto="error || undefined" @reintentar="cargando = true; cargar()" />
 
-    <template v-else-if="datos">
+    <template v-else>
       <!-- ===== El total ===== -->
       <section class="in-tarjeta p-4 sm:p-6">
         <p class="text-[15px] font-semibold text-ajustes-texto-2">Hay en total</p>
         <p class="mt-0.5 text-[34px] leading-tight font-extrabold tracking-[-0.025em] break-words tabular-nums sm:text-[42px]">
           {{ moneda(datos.total) }}
         </p>
-        <div class="mt-4 grid grid-cols-2 gap-2.5">
+        <div class="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,8em),1fr))] gap-2.5">
           <div class="rounded-xl bg-marca/5 px-3.5 py-2.5">
             <p class="text-[13px] font-semibold text-ajustes-texto-2">En efectivo</p>
             <p class="mt-0.5 text-[16px] font-semibold tabular-nums break-words text-tinta sm:text-[18px]">
@@ -251,7 +255,7 @@ onMounted(cargar);
       <!-- Aviso de arranque: solo mientras haya cajas sin estrenar -->
       <p
         v-if="esAdmin && sinArranque.length"
-        class="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-[13px] leading-snug text-amber-900"
+        class="in-aviso in-aviso--ojo mt-3"
       >
         {{ sinArranque.length === 1 ? "Una caja no tiene" : `${sinArranque.length} cajas no tienen` }}
         registrado con cuánto arrancaron. Hasta que lo haga, el total de arriba está incompleto.
@@ -263,7 +267,7 @@ onMounted(cargar);
           v-for="c in cajas" :key="c.id"
           class="in-tarjeta p-4"
         >
-          <div class="flex items-start justify-between gap-3">
+          <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
             <div class="min-w-0">
               <p class="truncate text-[15px] font-semibold text-tinta">{{ c.nombre }}</p>
               <p class="text-[13px] text-ajustes-texto-2">
@@ -353,12 +357,7 @@ onMounted(cargar);
 
           <div>
             <label for="a-monto" class="in-etiqueta">Monto</label>
-            <input
-              id="a-monto" v-model="monto" type="number" min="1" inputmode="numeric"
-              placeholder="0"
-              class="aj-campo w-full"
-              :class="sePasa ? 'border-alerta focus:border-alerta' : 'border-marca/20 focus:border-marca'"
-            />
+            <CampoMonto id="a-monto" v-model="monto" :invalido="sePasa" @update:model-value="error = null" />
             <p v-if="sePasa" class="mt-1.5 text-[13px] leading-snug font-semibold text-alerta">
               Esa caja solo tiene {{ moneda(saldoDeLaCaja) }}.
             </p>
@@ -407,7 +406,7 @@ onMounted(cargar);
       </p>
 
       <label for="ad-monto" class="in-etiqueta mt-4">{{ modoAdmin === "arranque" ? "Saldo de arranque" : "Saldo real" }}</label>
-      <input id="ad-monto" v-model="montoAdmin" type="number" min="0" inputmode="numeric" class="aj-campo min-h-12 text-[18px] font-bold" />
+      <CampoMonto id="ad-monto" v-model="montoAdmin" />
 
       <template v-if="modoAdmin === 'ajuste'">
         <label for="ad-motivo" class="in-etiqueta mt-3.5">¿Por qué?</label>

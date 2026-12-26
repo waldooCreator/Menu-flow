@@ -14,7 +14,7 @@
  * «Guardar cambios»; las listas de abajo se guardan al tocarlas, como
  * siempre, porque cada fila es un registro aparte y no un ajuste.
  */
-import { onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import {
   listarCajas, guardarCaja, listarCategoriasGasto, guardarCategoriaGasto,
 } from "../../api/caja";
@@ -24,6 +24,8 @@ import {
 import AjustesFormulario from "../../components/ajustes/AjustesFormulario.vue";
 import AjustesGrupo from "../../components/ajustes/AjustesGrupo.vue";
 import AjustesAviso from "../../components/ajustes/AjustesAviso.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 import { preguntar, useAviso } from "../../lib/ajustes";
 import { errorDe } from "../../lib/impresoras";
 import { formatearMoneda } from "../../lib/tema";
@@ -44,6 +46,10 @@ const categoriaAbierta = ref(null);
 
 const moneda = { format: formatearMoneda };
 
+// Sin una caja de efectivo, al cobrar no sale el vuelto y al cerrar el turno no
+// hay qué contar: se nota tarde y nadie sabe por qué.
+const sinEfectivo = computed(() => cajas.value.length > 0 && !cajas.value.some((c) => c.activo && c.tipo === "efectivo"));
+
 /** La sigla del cuadrito: el prefijo, o las dos primeras letras. */
 const sigla = (caja) => (caja.prefijo || caja.nombre.slice(0, 2)).toUpperCase();
 
@@ -63,7 +69,7 @@ async function cargar() {
     categorias.value = conGuardado(cats);
     errorCarga.value = "";
   } catch (e) {
-    if (cargando.value || errorCarga.value) errorCarga.value = errorDe(e, "No se pudieron cargar los medios de pago.");
+    if (cargando.value || errorCarga.value) errorCarga.value = errorDe(e, "Intente de nuevo en un momento.");
     else avisar(errorDe(e, "No se pudo actualizar la lista."), true);
   } finally {
     cargando.value = false;
@@ -89,9 +95,13 @@ async function renombrar(cosa, guardar) {
 
 /* --- Medios de pago -------------------------------------------------- */
 
+/** Un agregado a la vez: dos toques en «Agregar» creaban dos, o daban «ya existe». */
+const enviando = reactive({ caja: false, categoria: false, observacion: false });
+
 async function crearCaja() {
   const nombre = nuevaCaja.value.trim();
-  if (!nombre) return;
+  if (!nombre || enviando.caja) return;
+  enviando.caja = true;
   try {
     await guardarCaja(null, { nombre, orden: cajas.value.length });
     nuevaCaja.value = "";
@@ -99,6 +109,8 @@ async function crearCaja() {
     await cargar();
   } catch (e) {
     avisar(errorDe(e, "No se pudo agregar."), true);
+  } finally {
+    enviando.caja = false;
   }
 }
 
@@ -156,7 +168,8 @@ async function guardarTipo(caja) {
 
 async function crearCategoria() {
   const nombre = nuevaCategoria.value.trim();
-  if (!nombre) return;
+  if (!nombre || enviando.categoria) return;
+  enviando.categoria = true;
   try {
     await guardarCategoriaGasto(null, { nombre, orden: categorias.value.length });
     nuevaCategoria.value = "";
@@ -164,6 +177,8 @@ async function crearCategoria() {
     await cargar();
   } catch (e) {
     avisar(errorDe(e, "Esa categoría ya existe."), true);
+  } finally {
+    enviando.categoria = false;
   }
 }
 
@@ -191,7 +206,8 @@ async function alternarCategoria(cat) {
 
 async function agregarObservacion() {
   const texto = nuevaObservacion.value.trim();
-  if (!texto) return;
+  if (!texto || enviando.observacion) return;
+  enviando.observacion = true;
   try {
     await crearObservacion(texto); // sin plato = general, para todos
     nuevaObservacion.value = "";
@@ -199,6 +215,8 @@ async function agregarObservacion() {
     await cargar();
   } catch (e) {
     avisar(errorDe(e, "Esa observación ya existe."), true);
+  } finally {
+    enviando.observacion = false;
   }
 }
 
@@ -240,14 +258,9 @@ onMounted(cargar);
   <AjustesFormulario seccion="cobro">
     <template #despues>
 
-      <div v-if="cargando" class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando">
-        <div v-for="n in 2" :key="n" class="h-28 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
-      </div>
+      <Esqueleto v-if="cargando" que="los medios de pago" :piezas="3" alto="5rem" />
 
-      <div v-else-if="errorCarga" class="rounded-grupo bg-white p-5 shadow-grupo">
-        <p role="alert" class="font-bold text-alerta">{{ errorCarga }}</p>
-        <button type="button" class="aj-boton-suave mt-3" @click="cargar">Volver a intentar</button>
-      </div>
+      <ErrorCarga v-else-if="errorCarga" titulo="No se pudieron cargar los medios de pago" :texto="errorCarga" @reintentar="cargar" />
 
       <template v-else>
         <!-- ===== Medios de pago: una tarjeta por caja, con su saldo ===== -->
@@ -256,6 +269,9 @@ onMounted(cargar);
           ayuda="Cada uno es también una caja: al cobrar se elige, y ahí se acumula el dinero."
           sin-tarjeta
         >
+          <p v-if="sinEfectivo" role="status" class="in-aviso in-aviso--ojo mb-3">
+            Ninguno está marcado como «Efectivo». Sin eso no se calcula el vuelto al cobrar ni se cuenta el cajón al cerrar el turno: cámbielo en «Tipo».
+          </p>
           <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-3">
             <article
               v-for="c in cajas" :key="c.id"
@@ -320,7 +336,7 @@ onMounted(cargar);
                 id="nuevo-medio" v-model="nuevaCaja" type="text" maxlength="40"
                 placeholder="Nequi, Datáfono…" class="aj-campo"
               />
-              <button type="submit" class="aj-boton" :disabled="!nuevaCaja.trim()">Agregar</button>
+              <button type="submit" class="aj-boton" :disabled="!nuevaCaja.trim() || enviando.caja">{{ enviando.caja ? "Agregando…" : "Agregar" }}</button>
             </form>
           </div>
         </AjustesGrupo>
@@ -369,7 +385,7 @@ onMounted(cargar);
               v-model="nuevaCategoria" type="text" maxlength="60" aria-label="Nueva categoría de gasto"
               placeholder="Nueva categoría (Publicidad, Impuestos…)" class="aj-campo min-w-0 flex-1"
             />
-            <button type="submit" class="aj-boton-suave" :disabled="!nuevaCategoria.trim()">+ Agregar</button>
+            <button type="submit" class="aj-boton-suave" :disabled="!nuevaCategoria.trim() || enviando.categoria">+ Agregar</button>
           </form>
         </AjustesGrupo>
 
@@ -398,7 +414,7 @@ onMounted(cargar);
               </button>
               <button
                 type="button" @click="quitarObservacion(o)" :aria-label="`Eliminar «${o.texto}»`"
-                class="aj-pulsa grid size-11 place-items-center rounded-full text-ajustes-texto-3 hover:bg-alerta/10 hover:text-alerta"
+                class="aj-borrar"
               >×</button>
             </span>
             <p v-if="!observaciones.length" class="text-[14px] text-ajustes-texto-3">Todavía no hay ninguna.</p>
@@ -409,7 +425,7 @@ onMounted(cargar);
               v-model="nuevaObservacion" type="text" maxlength="60" aria-label="Nueva observación para todos los platos"
               placeholder="Sin cebolla, poca sal…" class="aj-campo min-w-0 flex-1"
             />
-            <button type="submit" class="aj-boton-suave" :disabled="!nuevaObservacion.trim()">+ Agregar</button>
+            <button type="submit" class="aj-boton-suave" :disabled="!nuevaObservacion.trim() || enviando.observacion">+ Agregar</button>
           </form>
         </AjustesGrupo>
       </template>

@@ -20,10 +20,13 @@ import {
   listarObservaciones, crearObservacion, borrarObservacion,
 } from "../../api/menu";
 import { listarEstaciones } from "../../api/estaciones";
+import CampoMonto from "../../components/caja/CampoMonto.vue";
 import AjustesGrupo from "../../components/ajustes/AjustesGrupo.vue";
 import AjustesAviso from "../../components/ajustes/AjustesAviso.vue";
 import AjustesHoja from "../../components/ajustes/AjustesHoja.vue";
 import AjustesInterruptor from "../../components/ajustes/AjustesInterruptor.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 import { preguntar, useAviso, useAvisoAlSalir } from "../../lib/ajustes";
 import { errorDe } from "../../lib/impresoras";
 import { formatearMoneda } from "../../lib/tema";
@@ -66,13 +69,16 @@ async function cargarObservacionesDe(platoId) {
 
 async function agregarObservacionPlato() {
   const texto = nuevaObservacion.value.trim();
-  if (!texto || !editando.value?.id) return;
+  if (!texto || !editando.value?.id || agregando.value) return;
+  agregando.value = true;
   try {
     await crearObservacion(texto, { platoId: editando.value.id });
     nuevaObservacion.value = "";
     await cargarObservacionesDe(editando.value.id);
   } catch (e) {
     errorPlato.value = errorDe(e, "Ese plato ya tiene esa observación.");
+  } finally {
+    agregando.value = false;
   }
 }
 
@@ -118,13 +124,16 @@ async function alternarObservacionesCategoria(cat) {
 
 async function agregarObservacionCategoria(cat) {
   const texto = nuevaObservacionCategoria.value.trim();
-  if (!texto) return;
+  if (!texto || agregando.value) return;
+  agregando.value = true;
   try {
     await crearObservacion(texto, { categoriaId: cat.id });
     nuevaObservacionCategoria.value = "";
     observacionesCategoria.value = await listarObservaciones({ categoriaId: cat.id });
   } catch (e) {
     avisar(errorDe(e, "Esa categoría ya tiene esa observación."), true);
+  } finally {
+    agregando.value = false;
   }
 }
 
@@ -154,7 +163,7 @@ async function cargar() {
     errorCarga.value = "";
   } catch (e) {
     // Si ya había menú a la vista se queda: solo se avisa.
-    if (cargando.value || errorCarga.value) errorCarga.value = errorDe(e, "No se pudo cargar el menú.");
+    if (cargando.value || errorCarga.value) errorCarga.value = errorDe(e, "Intente de nuevo en un momento.");
     else avisar(errorDe(e, "No se pudo actualizar la lista."), true);
   } finally {
     cargando.value = false;
@@ -163,9 +172,13 @@ async function cargar() {
 
 /* --- Categorías ---------------------------------------------------------- */
 
+// Un agregado a la vez (categoría u observación): dos toques daban «ya existe».
+const agregando = ref(false);
+
 async function crearCategoria() {
   const nombre = nuevaCategoria.value.trim();
-  if (!nombre) return;
+  if (!nombre || agregando.value) return;
+  agregando.value = true;
   try {
     await guardarCategoria(null, { nombre, orden: categorias.value.length });
     nuevaCategoria.value = "";
@@ -173,6 +186,8 @@ async function crearCategoria() {
     avisar(`Categoría «${nombre}» creada`);
   } catch (e) {
     avisar(errorDe(e, "No se pudo crear la categoría."), true);
+  } finally {
+    agregando.value = false;
   }
 }
 
@@ -467,14 +482,9 @@ onMounted(cargar);
   <div class="flex flex-col gap-8">
     <AjustesAviso :mensaje="mensaje" />
 
-    <div v-if="cargando" class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando">
-      <div v-for="n in 3" :key="n" class="h-24 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
-    </div>
+    <Esqueleto v-if="cargando" que="el menú" :piezas="4" alto="5rem" />
 
-    <div v-else-if="errorCarga" class="rounded-grupo bg-white p-5 shadow-grupo">
-      <p role="alert" class="font-bold text-alerta">{{ errorCarga }}</p>
-      <button type="button" class="aj-boton-suave mt-3" @click="cargar">Volver a intentar</button>
-    </div>
+    <ErrorCarga v-else-if="errorCarga" titulo="No se pudo cargar el menú" :texto="errorCarga" @reintentar="cargar" />
 
     <template v-else>
       <!-- ===== Promociones (SPEC-023) ===== -->
@@ -519,7 +529,7 @@ onMounted(cargar);
             <button type="button" class="aj-boton-claro px-3.5 max-sm:hidden" :aria-label="`Editar ${p.nombre}`" @click="editarPlato(p)">Editar</button>
             <button
               type="button" @click="borrarPlato(p)" :aria-label="`Eliminar la promoción ${p.nombre}`"
-              class="aj-pulsa grid size-11 place-items-center rounded-full text-ajustes-texto-3 hover:bg-alerta/10 hover:text-alerta max-sm:hidden"
+              class="aj-borrar max-sm:hidden"
             >
               <svg class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
             </button>
@@ -579,7 +589,7 @@ onMounted(cargar);
               {{ o.texto }}
               <button
                 type="button" @click="quitarObservacionCategoria(o)" :aria-label="`Quitar «${o.texto}»`"
-                class="aj-pulsa grid size-11 place-items-center rounded-full text-ajustes-texto-3 hover:bg-alerta/10 hover:text-alerta"
+                class="aj-borrar"
               >×</button>
             </span>
           </div>
@@ -616,7 +626,7 @@ onMounted(cargar);
             <button type="button" class="aj-boton-claro px-3.5 max-sm:hidden" :aria-label="`Editar ${p.nombre}`" @click="editarPlato(p)">Editar</button>
             <button
               type="button" @click="borrarPlato(p)" :aria-label="`Eliminar el plato ${p.nombre}`"
-              class="aj-pulsa grid size-11 place-items-center rounded-full text-ajustes-texto-3 hover:bg-alerta/10 hover:text-alerta max-sm:hidden"
+              class="aj-borrar max-sm:hidden"
             >
               <svg class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
             </button>
@@ -664,10 +674,8 @@ onMounted(cargar);
                 <input v-model="editando.nombre" type="text" maxlength="140" class="aj-campo mt-1 font-semibold text-panel-tinta" />
               </label>
               <label class="text-[14px] font-semibold text-ajustes-texto-2">
-                <!-- El valor escrito como lo verá el cliente: un cero de más se
-                     nota en «$ 280.000», no en «280000». -->
-                <span class="flex justify-between gap-2">Precio <span class="tabular-nums">{{ editando.precio > 0 ? moneda.format(editando.precio) : "" }}</span></span>
-                <input v-model.number="editando.precio" type="number" min="0" step="1" inputmode="numeric" placeholder="28000" class="aj-campo mt-1 font-semibold tabular-nums text-panel-tinta" />
+                Precio
+                <CampoMonto id="plato-precio" v-model="editando.precio" class="mt-1 text-panel-tinta" placeholder="28.000" />
               </label>
               <label v-if="editando.tipo !== 'promocion'" class="text-[14px] font-semibold text-ajustes-texto-2">
                 Categoría
@@ -715,7 +723,7 @@ onMounted(cargar);
                     >↓</button>
                     <button
                       type="button" @click="quitarComponente(i)" aria-label="Quitar componente"
-                      class="aj-pulsa grid size-11 place-items-center rounded-full text-ajustes-texto-3 hover:bg-alerta/10 hover:text-alerta"
+                      class="aj-borrar"
                     >×</button>
                   </div>
                 </div>
@@ -794,7 +802,7 @@ onMounted(cargar);
                   <input v-model="dato[1]" type="text" maxlength="30" placeholder="Proteína" aria-label="Qué mide" class="aj-campo min-w-0 flex-1 bg-white" />
                   <button
                     type="button" @click="quitarEstadistica(indice)" aria-label="Quitar dato"
-                    class="aj-pulsa grid size-11 shrink-0 place-items-center rounded-full text-ajustes-texto-3 hover:bg-alerta/10 hover:text-alerta"
+                    class="aj-borrar"
                   >×</button>
                 </div>
               </div>
@@ -830,7 +838,7 @@ onMounted(cargar);
                     {{ o.texto }}
                     <button
                       type="button" @click="quitarObservacionPlato(o)" :aria-label="`Quitar «${o.texto}»`"
-                      class="aj-pulsa grid size-11 place-items-center rounded-full text-ajustes-texto-3 hover:bg-alerta/10 hover:text-alerta"
+                      class="aj-borrar"
                     >×</button>
                   </span>
                 </div>

@@ -36,6 +36,7 @@ import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import AvisosTelefono from "../../components/AvisosTelefono.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 import { useAuthStore } from "../../stores/auth";
 import {
   llamados as misLlamados, irEnCamino, cerrarLlamado, esperando, esMiLlamado, loLlevo,
@@ -431,11 +432,14 @@ async function pedidosDeLaMesa(codigo) {
 }
 
 async function liberar(mesa) {
-  // La hoja se cierra YA; la consulta de pedidos no hace esperar al mesero.
-  codigoAbierto.value = null;
-  const enCurso = await pedidosDeLaMesa(mesa.codigo);
-  await aplicar(mesa.codigo, "libre");
-  if (enCurso.length) pedidoHuerfano.value = { mesa, pedidos: enCurso };
+  // La ficha cambia YA. Los pedidos se consultan antes de avisarle al
+  // servidor —después ya no sabría de qué mesa eran—, pero sin que se note:
+  // con la red lenta la mesa se quedaba igual y daban ganas de tocar otra vez.
+  let enCurso = [];
+  const quedo = await aplicar(mesa.codigo, "libre", {
+    antes: async () => (enCurso = await pedidosDeLaMesa(mesa.codigo)),
+  });
+  if (quedo && enCurso.length) pedidoHuerfano.value = { mesa: { ...mesa }, pedidos: enCurso };
 }
 
 async function reubicar(pedido, destino) {
@@ -482,13 +486,15 @@ async function aplicarReversion() {
 
 /* --- Acciones ------------------------------------------------------------ */
 
-async function aplicar(codigo, estado, { ofrecerDeshacer = true } = {}) {
+/** `true` si el servidor lo guardó. `antes`: lo que hay que mirar primero. */
+async function aplicar(codigo, estado, { ofrecerDeshacer = true, antes = null } = {}) {
   const mesa = mesas.value.find((m) => m.codigo === codigo);
   codigoAbierto.value = null;
-  if (!mesa) return;
+  if (!mesa) return false;
   const anterior = mesa.estado;
+  const desde = mesa.estado_desde;
   // Tocar el estado en el que ya está no hace nada (ni ofrece deshacer).
-  if (anterior === estado) return;
+  if (anterior === estado) return false;
 
   // Optimista: la pantalla responde ya. Si la llamada falla se revierte.
   // Hacer esperar al mesero por la red es la misma falta que hacerlo
@@ -499,6 +505,7 @@ async function aplicar(codigo, estado, { ofrecerDeshacer = true } = {}) {
   enVuelo += 1;
   version += 1;
   try {
+    await antes?.();
     const actualizada = await cambiarEstadoMesa(codigo, estado);
     // Solo lo que esta llamada sabe; el llamado y la cuenta los trae el salón.
     mesa.estado = actualizada?.estado ?? estado;
@@ -509,10 +516,13 @@ async function aplicar(codigo, estado, { ofrecerDeshacer = true } = {}) {
       mesa.pedido_habilitado = false;
     }
     if (ofrecerDeshacer) ofrecerRevertir(mesa, anterior);
-  } catch {
+    return true;
+  } catch (e) {
     mesa.estado = anterior;
+    mesa.estado_desde = desde;
     // Sin esto la ficha volvía sola a su color y parecía que nadie la tocó.
-    avisar(`No se pudo cambiar ${mesa.nombre}. Revise la conexión e intente de nuevo.`);
+    avisar(e.response?.data?.detalle || `No se pudo cambiar ${mesa.nombre}. Revise la conexión e intente de nuevo.`);
+    return false;
   } finally {
     enVuelo -= 1;
     version += 1;
@@ -649,11 +659,7 @@ onUnmounted(() => {
       <div v-for="i in 9" :key="i" class="h-[88px] animate-pulse rounded-2xl bg-white/70"></div>
     </div>
 
-    <div v-else-if="sinConexion" role="alert" class="in-vacio">
-      <p class="text-[17px] font-bold text-panel-tinta">No se pudo cargar el salón</p>
-      <p class="mt-1">Revise la conexión. Se vuelve a intentar solo cada pocos segundos.</p>
-      <button @click="cargar" class="aj-boton mt-4">Intentar ahora</button>
-    </div>
+    <ErrorCarga v-else-if="sinConexion" titulo="No se pudo cargar el salón" texto="Revise la conexión. Se vuelve a intentar solo cada pocos segundos." @reintentar="cargar" />
 
     <div v-else-if="mesas.length === 0 && !domicilios.length" class="in-vacio">
       <p class="text-[17px] font-bold text-panel-tinta">Todavía no hay mesas</p>
@@ -689,12 +695,12 @@ onUnmounted(() => {
           <button
             v-if="puedeAtender && esperando(m.llamado)"
             @click="responder(m, irEnCamino)"
-            class="aj-pulsa min-h-12 w-full flex-none rounded-xl bg-alerta px-5 text-[16px] font-extrabold text-white sm:w-auto"
+            class="aj-boton-peligro min-h-12 w-full flex-none text-[16px] sm:w-auto"
           >Voy en camino</button>
           <button
             v-else-if="puedeAtender && loLlevoYo(m)"
             @click="responder(m, cerrarLlamado)"
-            class="aj-pulsa min-h-12 w-full flex-none rounded-xl bg-panel-marca px-5 text-[16px] font-extrabold text-white sm:w-auto"
+            class="aj-boton min-h-12 w-full flex-none text-[16px] sm:w-auto"
           >Ya los atendí</button>
         </div>
       </TransitionGroup>
@@ -784,7 +790,7 @@ onUnmounted(() => {
               {{ d.cobrada ? "Pagado" : "Cobrar al entregar" }}
             </p>
 
-            <div class="mt-3.5 flex gap-2">
+            <div class="mt-3.5 flex flex-wrap gap-2">
               <button
                 v-if="!d.cobrada && puedeCobrar"
                 @click="router.push({ name: 'mesero-cuentas' })"
@@ -999,7 +1005,7 @@ onUnmounted(() => {
    150 px desde tablet, y en PC caben tantas como el ancho permita. */
 .rejilla {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 6.5em), 1fr));
   gap: 8px;
 }
 .ficha {

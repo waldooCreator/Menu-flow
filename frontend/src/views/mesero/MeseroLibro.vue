@@ -16,14 +16,19 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { listarMovimientos, trasladarEntreCajas, listarCajas } from "../../api/caja";
+import CampoMonto from "../../components/caja/CampoMonto.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 import { formatearMoneda } from "../../lib/tema";
 
 const movimientos = ref([]);
 const totales = ref({ ingresos: 0, egresos: 0, neto: 0, cantidad: 0 });
 const cajas = ref([]);
 const cargando = ref(true);
+// Hasta que llega la primera respuesta no se sabe nada: ni «$ 0» ni «no hay».
+const hayDatos = ref(false);
 const error = ref(null);
 const aviso = ref(null);
 
@@ -105,12 +110,13 @@ async function cargar() {
   try {
     const r = await listarMovimientos(filtros());
     if (mia !== consulta) return;
+    hayDatos.value = true;
     movimientos.value = r.movimientos ?? [];
     totales.value = r.totales ?? { ingresos: 0, egresos: 0, neto: 0, cantidad: 0 };
     hayMas.value = r.hay_mas ?? false;
     personas.value = r.personas ?? [];
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo cargar el libro.";
+    error.value = e.response?.data?.detalle || "Revise la conexión e intente de nuevo.";
   } finally {
     cargando.value = false;
   }
@@ -182,11 +188,16 @@ async function cargarCajas() {
   try {
     cajas.value = await listarCajas();
   } catch {
-    error.value = "No se pudieron cargar las cajas. Revise la conexión y recargue la página.";
+    // Sin las cajas solo falta el filtro; se vuelven a pedir con el libro.
     return;
   }
   if (trasOrigen.value === null) trasOrigen.value = cajas.value[0]?.id ?? null;
   if (trasDestino.value === null) trasDestino.value = cajas.value[1]?.id ?? null;
+}
+
+function reintentar() {
+  cargando.value = true;
+  return Promise.all([cargar(), cajas.value.length ? null : cargarCajas()]);
 }
 
 function hora(iso) {
@@ -201,7 +212,7 @@ onMounted(async () => {
   const desdeActivos = Number(useRoute().query.caja);
   if (desdeActivos) cajaFiltro.value = desdeActivos;
 
-  await Promise.all([cargar(), cargarCajas()]);
+  await reintentar();
 });
 </script>
 
@@ -209,7 +220,7 @@ onMounted(async () => {
   <MarcoInterno titulo="Libro de caja" ancho="max-w-5xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-4">
+    <p v-if="error && hayDatos" role="alert" class="in-aviso in-aviso--mal mb-4">
       {{ error }}
     </p>
     <p v-if="aviso" role="status" class="in-aviso in-aviso--bien mb-4">
@@ -229,7 +240,7 @@ onMounted(async () => {
         :key="t.n" class="flex items-baseline justify-between gap-3 px-4 py-3 sm:block sm:py-4"
       >
         <dt class="text-[15px] font-semibold text-ajustes-texto-2">{{ t.n }}</dt>
-        <dd class="text-[21px] leading-tight font-extrabold tracking-[-0.02em] break-words tabular-nums sm:mt-0.5 sm:text-[26px]" :class="t.c">{{ moneda.format(t.v) }}</dd>
+        <dd class="text-[21px] leading-tight font-extrabold tracking-[-0.02em] break-words tabular-nums sm:mt-0.5 sm:text-[26px]" :class="t.c">{{ hayDatos ? moneda.format(t.v) : "—" }}</dd>
       </div>
     </dl>
 
@@ -370,10 +381,10 @@ onMounted(async () => {
               <option v-for="c in cajas" :key="c.id" :value="c.id">{{ c.nombre }} · {{ moneda.format(c.saldo) }}</option>
             </select>
           </div>
-          <input
-            v-model="trasMonto" type="number" min="1" inputmode="numeric" placeholder="Monto" aria-label="Monto del traslado"
-            class="aj-campo w-36"
-          />
+          <div>
+            <label for="t-monto" class="in-etiqueta">Monto</label>
+            <CampoMonto id="t-monto" v-model="trasMonto" class="max-w-44" />
+          </div>
           <input
             v-model="trasDescripcion" type="text" maxlength="200" placeholder="Consignación del día…" aria-label="Descripción del traslado"
             class="aj-campo min-w-48 flex-1"
@@ -387,10 +398,11 @@ onMounted(async () => {
     </div>
 
     <!-- ===== El libro ===== -->
-    <p v-if="cargando" class="py-14 text-center text-ajustes-texto-2">Cargando…</p>
+    <Esqueleto v-if="cargando" que="el libro" :piezas="6" alto="4rem" class="mt-6" />
+    <ErrorCarga v-else-if="!hayDatos" class="mt-4" titulo="No se pudo cargar el libro" :texto="error || undefined" @reintentar="reintentar" />
 
     <template v-else>
-      <p v-if="!movimientos.length" class="py-14 text-center text-[15px] text-ajustes-texto-2">
+      <p v-if="!movimientos.length" class="in-vacio mt-4">
         {{ hayFiltros ? "Ningún movimiento con esos filtros." : "Todavía no hay movimientos." }}
       </p>
 

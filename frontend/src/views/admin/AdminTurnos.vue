@@ -21,6 +21,8 @@ import { computed, onMounted, ref, watch } from "vue";
 import { listarTurnos } from "../../api/caja";
 import BotonImprimir from "../../components/BotonImprimir.vue";
 import AjustesGrupo from "../../components/ajustes/AjustesGrupo.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 import { errorDe } from "../../lib/impresoras";
 import { formatearMoneda } from "../../lib/tema";
 
@@ -79,7 +81,7 @@ async function cargar() {
     hayMas.value = r.hay_mas;
   } catch (e) {
     if (mia !== busqueda) return;
-    error.value = errorDe(e, "No se pudo cargar el historial. Intente de nuevo en un momento.");
+    error.value = errorDe(e, "Intente de nuevo en un momento.");
   } finally {
     cargando.value = false;
   }
@@ -123,10 +125,7 @@ onMounted(cargar);
 
 <template>
   <div class="@container flex flex-col gap-6">
-    <div v-if="error" class="rounded-grupo bg-white p-5 shadow-grupo">
-      <p role="alert" class="text-[15px] font-bold text-alerta">{{ error }}</p>
-      <button type="button" class="aj-boton-suave mt-3" @click="cargar">Volver a intentar</button>
-    </div>
+    <ErrorCarga v-if="error" titulo="No se pudo cargar el historial" :texto="error" @reintentar="cargar" />
 
     <!-- ===== Filtros (SPEC-024) ===== -->
     <AjustesGrupo titulo="Buscar turnos">
@@ -197,9 +196,7 @@ onMounted(cargar);
       </div>
     </AjustesGrupo>
 
-    <div v-if="cargando" class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando">
-      <div v-for="n in 3" :key="n" class="h-16 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
-    </div>
+    <Esqueleto v-if="cargando" que="los turnos" :piezas="4" alto="5rem" />
 
     <!-- Con error y sin nada cargado no se dice «Todavía no hay turnos»: no se sabe. -->
     <template v-else-if="!error || turnos.length">
@@ -214,7 +211,7 @@ onMounted(cargar);
         </template>
       </p>
 
-      <p v-if="!turnos.length" class="rounded-grupo bg-white p-6 text-center text-[15px] text-ajustes-texto-2 shadow-grupo">
+      <p v-if="!turnos.length" class="in-vacio">
         {{ hayFiltros ? "Ningún turno cumple esos filtros." : "Todavía no hay turnos." }}
       </p>
 

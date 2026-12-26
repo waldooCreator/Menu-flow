@@ -17,10 +17,14 @@ import {
 import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
+import Esqueleto from "../../components/Esqueleto.vue";
+import ErrorCarga from "../../components/ErrorCarga.vue";
 import { formatearMoneda } from "../../lib/tema";
 
 const clientes = ref([]);
 const cargando = ref(true);
+// Hasta que llega la primera respuesta no se sabe nada: ni «$ 0» ni «no hay».
+const hayDatos = ref(false);
 const error = ref(null);
 const aviso = ref(null);
 const buscar = ref("");
@@ -56,9 +60,11 @@ async function cargar() {
   error.value = null;
   try {
     const lista = await listarClientes(buscar.value);
-    if (mia === consulta) clientes.value = lista;
+    if (mia !== consulta) return;
+    clientes.value = lista;
+    hayDatos.value = true;
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudieron cargar los clientes.";
+    error.value = e.response?.data?.detalle || "Revise la conexión e intente de nuevo.";
   } finally {
     cargando.value = false;
   }
@@ -144,7 +150,7 @@ onMounted(cargar);
   <MarcoInterno titulo="Clientes" ancho="max-w-5xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-4">
+    <p v-if="error && hayDatos" role="alert" class="in-aviso in-aviso--mal mb-4">
       {{ error }}
     </p>
     <p v-if="aviso" role="status" class="in-aviso in-aviso--bien mb-4">
@@ -164,7 +170,8 @@ onMounted(cargar);
       </p>
     </div>
 
-    <p v-if="cargando" class="py-14 text-center text-ajustes-texto-2">Cargando…</p>
+    <Esqueleto v-if="cargando" que="los clientes" :piezas="6" alto="4.25rem" class="mt-3" />
+    <ErrorCarga v-else-if="!hayDatos" class="mt-3" titulo="No se pudieron cargar los clientes" :texto="error || undefined" @reintentar="cargando = true; cargar()" />
 
     <template v-else>
       <p v-if="!hayClientes" class="in-vacio mt-3">
@@ -281,7 +288,7 @@ onMounted(cargar);
         <p v-if="errorFicha" role="alert" class="in-aviso in-aviso--mal mb-3">{{ errorFicha }}</p>
         <div class="flex gap-2.5">
           <button @click="confirmandoBorrado = null" class="aj-boton-suave min-h-[52px] flex-1">Cancelar</button>
-          <button @click="eliminar" :disabled="guardando" class="aj-boton min-h-[52px] flex-1 bg-alerta hover:bg-[#8E001A]">{{ guardando ? "Eliminando…" : "Eliminar" }}</button>
+          <button @click="eliminar" :disabled="guardando" class="aj-boton-peligro min-h-[52px] flex-1">{{ guardando ? "Eliminando…" : "Eliminar" }}</button>
         </div>
       </template>
     </HojaInterna>
