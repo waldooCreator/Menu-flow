@@ -219,6 +219,22 @@ export async function desactivar() {
   await cliente.post("/push/desuscribir/", { endpoint }).catch(() => {});
 }
 
+/**
+ * Quita de la bandeja de ESTE aparato los avisos con esa etiqueta. Los de
+ * llamado se quedan hasta que alguien los toque (SPEC-028 B3): si el mesero ya
+ * respondió dentro de la app, no tiene que ir además a cerrarlo.
+ */
+export async function retirarAviso(etiqueta) {
+  if (!soportado()) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration("/");
+    const avisos = (await reg?.getNotifications({ tag: etiqueta })) ?? [];
+    avisos.forEach((a) => a.close());
+  } catch {
+    // Quedarse en la bandeja no estorba nada más.
+  }
+}
+
 /** Aviso de prueba a mis aparatos. `{enviadas, borradas, fallidas}`. */
 export async function probar() {
   try {

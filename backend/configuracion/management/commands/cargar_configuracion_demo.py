@@ -226,6 +226,10 @@ INTERRUPTORES = [
     ("realidad-aumentada-activa", "Realidad aumentada en el menú", Parametro.GRUPO_REALIDAD_AUMENTADA,
      "no", "Sí: los platos con modelo publicado muestran la insignia 3D y el visor. "
            "No: ningún cliente los ve, aunque estén publicados"),
+    # SPEC-028: el mismo que crea la migración 0011.
+    ("pedido-directo-en-mesa", "Pedir directo desde la mesa", Parametro.GRUPO_OPERACION,
+     "no", "Sí: el mesero habilita la mesa y el cliente envía su pedido a cocina desde su celular. "
+           "No: el cliente genera un QR y el mesero lo lee"),
 ]
 
 # clave, etiqueta, grupo, archivo en prototipo/assets/

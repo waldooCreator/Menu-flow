@@ -13,6 +13,7 @@ import {
 } from "../../api/estaciones";
 import { cambiarDisponibilidad, listarPlatos } from "../../api/menu";
 import { obtenerConfiguracionPublica } from "../../api/configuracion";
+import BotonImprimir from "../../components/BotonImprimir.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 
 const estaciones = ref([]);
@@ -108,6 +109,11 @@ async function confirmarVisto(comanda) {
   // siguiente sondeo lo devuelve solo.
   comanda.novedades = [];
   await marcarNovedadesVistas(comanda.id);
+}
+
+/** Sin impresora en su estación, «Imprimir otra vez» sería un botón muerto. */
+function tieneImpresora(comanda) {
+  return estaciones.value.some((e) => e.id === comanda.estacion && e.impresora);
 }
 
 async function cargarComandas() {
@@ -253,6 +259,12 @@ onUnmounted(() => {
             >Visto</button>
           </div>
 
+          <!-- Lo dijo el cliente sobre TODO el pedido (alergias): va antes de
+               los platos, en cada estación, para leerlo antes de empezar. -->
+          <p v-if="c.comentario" class="mt-3.5 rounded-xl bg-amber-100 px-3.5 py-2.5 text-[16px] leading-snug font-bold break-words text-amber-900">
+            <span class="block text-[12px] font-semibold">El cliente dice</span>{{ c.comentario }}
+          </p>
+
            <ul class="mt-3.5 border-t border-marca/10 pt-3">
              <li v-for="(d, i) in c.detalles" :key="i" class="py-1.5">
                <span class="text-[17px] font-semibold" :class="{ 'uppercase': d.desglose?.length }">
@@ -295,6 +307,13 @@ onUnmounted(() => {
             v-else
             class="mt-4 rounded-2xl bg-emerald-100 py-3.5 text-center text-[14px] font-bold text-emerald-800"
           >Esperando al mesero</div>
+
+          <!-- Discreto a propósito: el botón grande de la tarjeta es otro. -->
+          <BotonImprimir
+            v-if="tieneImpresora(c)"
+            papel="comanda" :id="c.id"
+            class="mt-1.5 -mb-2 min-h-11 w-full rounded-xl text-[13px] font-semibold text-tinta/60 hover:text-marca"
+          >Imprimir otra vez</BotonImprimir>
         </article>
 
         <p

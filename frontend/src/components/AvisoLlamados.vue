@@ -1,176 +1,283 @@
 <script>
 import { reactive } from "vue";
 
-/*
- * Estado del MÓDULO, no del componente: cada pantalla del personal trae su
- * propio MarcoInterno, así que este aviso se desmonta y se vuelve a montar
- * en cada navegación. Si lo que ya sonó viviera en el componente, el mismo
- * llamado volvería a sonar cada vez que el mesero cambia de pantalla.
- */
-const sonados = new Set();
-const descartados = reactive(new Set());
+// Avisos cortos («Mesa 7 ya pidió a cocina»). Del módulo y no del componente:
+// cambiar de pantalla no debe borrar uno que apenas salió.
+const avisos = reactive([]); // [{ id, texto, tipo: "bien" | "mal" }]
+let siguienteAviso = 1;
 // Token con el que la API respondió 403: con ESA sesión no se vuelve a
 // preguntar. Otra persona que entra en el mismo aparato sí se averigua.
 let tokenSinPermiso = null;
-let audio = null;
 </script>
 
 <script setup>
 /**
- * Aviso en vivo de los llamados de las mesas (SPEC-027 §4), para el personal.
+ * Aviso en vivo de los llamados de las mesas (SPEC-027 §4, SPEC-028 B), para
+ * el personal.
  *
  * Vive en el marco interno, así que acompaña al mesero en TODAS sus
- * pantallas: está tomando un pedido o cobrando y aun así se entera de que la
- * mesa 12 lo llama. Consulta `/api/llamados/` cada 3 s — como la burbuja de
- * notificaciones (SPEC-006) —, y el aviso al teléfono bloqueado va aparte,
- * por Web Push.
+ * pantallas: está tomando un pedido o cobrando y aun así se entera. Consulta
+ * `/api/llamados/` cada 3 s; el aviso al teléfono bloqueado va aparte, por
+ * Web Push.
  *
- * Al llegar un llamado nuevo: tarjeta flotante translúcida, tono corto y
- * vibración. El tono sale de Web Audio (sin archivos que descargar ni
- * cachear) y suena UNA vez por llamado: el sondeo lo vuelve a ver cada 3 s y
- * sonar cada vez volvería loco a cualquiera.
+ * - Un llamado PARA MÍ ocupa toda la pantalla, suena y vibra sin parar hasta
+ *   responder «Voy en camino» (el cliente lo ve en su teléfono) o «Ya los
+ *   atendí». Nunca deja al mesero sin salida: «Recordarme luego» la baja a una
+ *   tarjeta que sigue recordando, más suave, cada 30 s.
+ * - Lo que ya respondí queda en una tarjeta pequeña con «Ya los atendí».
+ * - Los que llegan a caja porque ningún mesero respondió son una tarjeta
+ *   normal que suena una vez.
  *
  * Quien no tiene el permiso `servicio.llamados` (cocina, un vigilante de
  * mesas…) recibe 403 la primera vez y el componente deja de preguntar.
+ *
+ * También pinta los avisos cortos que cualquier pantalla pida con el evento
+ * `menuflow:aviso` `{texto, tipo}`: comparten sitio y así nunca se tapan.
  */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { listarLlamados, atenderLlamado } from "../api/pedidos";
+import {
+  llamados, minimizados, ocultos, consultarLlamados, olvidarLlamados,
+  irEnCamino, cerrarLlamado, esperando, esMiLlamado, loLlevo, emitir,
+} from "../lib/llamados";
+import { audioListo, callar, desbloquearAudio, tonoSuave, tonoUrgente } from "../lib/sonido";
+import { bloquearScroll, liberarScroll } from "../lib/bloqueoScroll";
 import { useAuthStore } from "../stores/auth";
+
+const CADA_TIMBRE_MS = 2800;
+const CADA_RECORDATORIO_MS = 30_000;
+// La alerta cae encima de lo que el mesero estaba tocando: un dedo que ya iba
+// bajando no puede responder por él.
+const ESPERA_ANTES_DE_TOCAR_MS = 500;
 
 const auth = useAuthStore();
 const route = useRoute();
 const router = useRouter();
 
-const llamados = ref([]);
-// Los que ya sonaron (`sonados`) y los que el mesero cerró con la ×
-// (`descartados`) viven arriba, en el módulo. Duran lo que dure la página:
-// recargar vuelve a avisar de lo pendiente, y eso está bien.
-const atendiendo = ref(null);
-let temporizador = null;
-
+const ahora = ref(Date.now());
+const anuncio = ref(""); // para el lector de pantalla
 const sinPermiso = () => tokenSinPermiso !== null && tokenSinPermiso === auth.token;
 
-// En el salón los llamados ya salen como avisos rojos arriba de las zonas:
-// la tarjeta flotante encima sería el mismo aviso dos veces. Ahí solo suena.
-const enSalon = computed(() => route.name === "mesero-salon");
+/* --- Consulta -------------------------------------------------------------- */
 
-const visibles = computed(() =>
-  enSalon.value ? [] : llamados.value.filter((l) => !descartados.has(l.id)),
-);
-// Tres a la vista como mucho; el resto se resume para no tapar la pantalla.
-const mostrados = computed(() => visibles.value.slice(0, 3));
-const restantes = computed(() => visibles.value.length - mostrados.value.length);
+let temporizador = null;
 
 async function cargar() {
   if (sinPermiso() || !auth.autenticado || document.hidden) return;
   try {
-    const lista = await listarLlamados();
-    const nuevos = lista.filter((l) => !sonados.has(l.id));
-    llamados.value = lista;
-    if (nuevos.length) {
-      nuevos.forEach((l) => sonados.add(l.id));
-      sonar();
-      // El salón, si está abierto, se recarga ya en vez de esperar su turno.
-      window.dispatchEvent(new CustomEvent("menuflow:llamado-nuevo"));
+    const nuevos = await consultarLlamados();
+    if (!nuevos.length) return;
+    const ajenos = nuevos.filter((l) => !esMiLlamado(l));
+    if (ajenos.length) {
+      anuncio.value = ajenos.map((l) => `${nombreMesa(l)} ${queQuiere(l)}`).join(". ");
+      // Con la alerta grande sonando, el tono suave solo estorbaría.
+      if (!urgente.value) tonoSuave();
     }
+    // El salón, si está abierto, se recarga ya en vez de esperar su turno.
+    emitir("menuflow:llamado-nuevo");
   } catch (e) {
     if (e.response?.status === 403) {
       tokenSinPermiso = auth.token;
       detener();
+      olvidarLlamados();
     }
     // Cualquier otro fallo (red, 401 que ya cierra sesión) se reintenta solo.
   }
 }
 
+/* --- Textos ------------------------------------------------------------------ */
+
+const queQuiere = (l) => (l.motivo === "cuenta" ? "pide la cuenta" : "llama al mesero");
+
+/** Una mesa llamada solo «7» se dice «Mesa 7»; «Barra 3» o «VIP» van tal cual. */
+const nombreMesa = (l) => (/^\d+$/.test(l.mesa_nombre.trim()) ? `Mesa ${l.mesa_nombre.trim()}` : l.mesa_nombre);
+const teSolicitan = (l) => (/^mesa\b/i.test(nombreMesa(l)) ? "Te solicitan en la" : "Te solicitan en");
+
+function haceCuanto(iso) {
+  const s = Math.floor((ahora.value - new Date(iso).getTime()) / 1000);
+  if (!(s >= 10)) return "ahora mismo"; // también si los relojes no coinciden
+  if (s < 60) return `hace ${s} s`;
+  return `hace ${Math.floor(s / 60)} min`;
+}
+
+function detalleTarjeta(l) {
+  if (loLlevo(l)) return l.motivo === "cuenta" ? "Pidió la cuenta · ya sabe que vas" : "El cliente ya sabe que vas";
+  const espera = haceCuanto(l.creado);
+  if (esMiLlamado(l)) return `Te espera a ti · ${espera}`;
+  return l.destinatario_nombre
+    ? `${l.destinatario_nombre} no ha respondido · ${espera}`
+    : `Sin mesero disponible · ${espera}`;
+}
+
+/* --- Alerta a pantalla completa -------------------------------------------------- */
+
+const urgentes = computed(() =>
+  llamados.value.filter((l) => esMiLlamado(l) && esperando(l) && !minimizados.has(l.id)),
+);
+const urgente = computed(() => urgentes.value[0] ?? null);
+const otrasUrgentes = computed(() => urgentes.value.slice(1).map(nombreMesa));
+
+const dialogo = useTemplateRef("dialogo");
+const titulo = useTemplateRef("titulo");
+// Lo que se ve. Va aparte de `urgente` para que, al responder, el texto no
+// desaparezca antes de que la alerta termine de irse.
+const mostrado = shallowRef(null);
+const saliendo = ref(false);
+const lista = ref(false); // ya se puede tocar
+const fallo = ref({ id: null, texto: "" });
+let bloqueada = false;
+let relojSalida = null;
+let relojLista = null;
+let timbre = null;
+
 /**
- * «Voy para allá». Optimista: la tarjeta se va ya. Un 409 quiere decir que
- * otro mesero ya fue — también se va, la mesa está atendida.
+ * `<dialog>` nativo con showModal(): queda por encima de cualquier otra hoja
+ * abierta, encierra el foco y, al cerrarse, lo devuelve a donde estaba (la
+ * casilla del efectivo recibido, por ejemplo).
  */
-async function atender(llamado) {
-  atendiendo.value = llamado.id;
-  llamados.value = llamados.value.filter((l) => l.id !== llamado.id);
-  // Una consulta que ya iba en camino lo traería de vuelta por un instante.
-  descartados.add(llamado.id);
-  try {
-    await atenderLlamado(llamado.id);
-    avisarAtendido(llamado.id);
-  } catch (e) {
-    if (e.response?.status === 409) avisarAtendido(llamado.id);
-    else {
-      descartados.delete(llamado.id);
-      llamados.value = [llamado, ...llamados.value];
+async function presentar() {
+  lista.value = false;
+  clearTimeout(relojLista);
+  relojLista = setTimeout(() => (lista.value = true), ESPERA_ANTES_DE_TOCAR_MS);
+  await nextTick();
+  const el = dialogo.value;
+  if (!el || !mostrado.value) return;
+  if (!el.open) el.showModal();
+  if (!bloqueada) {
+    bloquearScroll();
+    bloqueada = true;
+  }
+  // El foco va al título y NO al botón: un Enter que ya venía en camino no
+  // debe responder solo.
+  titulo.value?.focus({ preventScroll: true });
+}
+
+function retirar() {
+  clearTimeout(relojSalida);
+  mostrado.value = null;
+  saliendo.value = false;
+  if (dialogo.value?.open) dialogo.value.close();
+  if (bloqueada) {
+    liberarScroll();
+    bloqueada = false;
+  }
+}
+
+function sonarAlerta() {
+  if (!document.hidden) tonoUrgente();
+}
+
+function empezarTimbre() {
+  if (timbre) return;
+  sonarAlerta();
+  timbre = setInterval(sonarAlerta, CADA_TIMBRE_MS);
+}
+
+function pararTimbre() {
+  if (!timbre) return;
+  clearInterval(timbre);
+  timbre = null;
+  callar();
+}
+
+function atenderUrgente(l, antes) {
+  if (l) {
+    clearTimeout(relojSalida);
+    saliendo.value = false;
+    const otro = l.id !== mostrado.value?.id || !antes;
+    mostrado.value = l;
+    if (otro) presentar();
+    empezarTimbre();
+  } else {
+    pararTimbre();
+    if (mostrado.value && !saliendo.value) {
+      saliendo.value = true;
+      relojSalida = setTimeout(retirar, 180);
     }
-  } finally {
-    atendiendo.value = null;
   }
 }
 
-function descartar(llamado) {
-  descartados.add(llamado.id);
+watch(urgente, atenderUrgente);
+
+function minimizar() {
+  if (urgente.value) minimizados.add(urgente.value.id);
 }
 
-function avisarAtendido(id) {
-  window.dispatchEvent(new CustomEvent("menuflow:llamado-atendido", { detail: { id } }));
+/** El navegador también cierra el diálogo por su cuenta (Escape, atrás). */
+function alCerrarse() {
+  if (mostrado.value && !saliendo.value) minimizar();
 }
 
-/** El salón atendió uno: la tarjeta se va sin esperar al siguiente sondeo. */
-function alAtenderFuera(evento) {
-  descartados.add(evento.detail?.id);
-  llamados.value = llamados.value.filter((l) => l.id !== evento.detail?.id);
+async function responderAlerta(accion) {
+  if (!lista.value || !urgente.value) return;
+  await responder(urgente.value, accion);
 }
 
-/* --- Tono y vibración -------------------------------------------------------- */
+/* --- Responder ------------------------------------------------------------------- */
 
-/**
- * Los navegadores no dejan sonar nada hasta que la persona toca la página
- * alguna vez. Por eso el contexto de audio se crea (o se despierta) con el
- * primer toque, y el tono de un llamado posterior ya puede sonar.
- */
-function contextoAudio() {
-  const Contexto = window.AudioContext || window.webkitAudioContext;
-  if (!Contexto) return null;
-  if (!audio) audio = new Contexto();
-  if (audio.state === "suspended") audio.resume().catch(() => {});
-  return audio;
+async function responder(l, accion) {
+  fallo.value = { id: null, texto: "" };
+  const r = await accion(l);
+  if (r.ok) return;
+  // Con la alerta de vuelta en pantalla el error va en ella: debajo no se vería.
+  if (!r.conflicto && urgente.value?.id === l.id) fallo.value = { id: l.id, texto: r.mensaje };
+  else avisar(r.conflicto ? `${nombreMesa(l)}: ${r.mensaje}` : r.mensaje, r.conflicto ? "bien" : "mal");
 }
 
-function desbloquearAudio() {
-  contextoAudio();
+/* --- Tarjetas ---------------------------------------------------------------------- */
+
+// En el salón los llamados ya salen arriba de las zonas: la tarjeta flotante
+// encima sería el mismo aviso dos veces. La alerta grande sí sale.
+const enSalon = computed(() => route.name === "mesero-salon");
+
+const tarjetas = computed(() => {
+  if (enSalon.value) return [];
+  const visibles = llamados.value.filter((l) => !ocultos.has(l.id));
+  return [
+    ...visibles.filter((l) => esperando(l) && (!esMiLlamado(l) || minimizados.has(l.id))),
+    ...visibles.filter(loLlevo),
+  ];
+});
+// Tres a la vista como mucho; el resto se resume para no tapar la pantalla.
+const mostradas = computed(() => tarjetas.value.slice(0, 3));
+const restantes = computed(() => tarjetas.value.length - mostradas.value.length);
+
+// Lo minimizado no se olvida: recuerda, más suave, hasta que se responda o
+// el servidor se lo pase a otro.
+const porRecordar = computed(() =>
+  llamados.value.some((l) => esperando(l) && minimizados.has(l.id) && !ocultos.has(l.id)),
+);
+let recordatorio = null;
+watch(porRecordar, (si) => {
+  clearInterval(recordatorio);
+  recordatorio = si
+    ? setInterval(() => {
+        if (!urgente.value && !document.hidden) tonoSuave();
+      }, CADA_RECORDATORIO_MS)
+    : null;
+}, { immediate: true });
+
+/* --- Avisos cortos ------------------------------------------------------------------ */
+
+function avisar(texto, tipo = "bien") {
+  const id = siguienteAviso++;
+  avisos.push({ id, texto, tipo });
+  if (avisos.length > 3) avisos.shift();
+  setTimeout(() => quitarAviso(id), 8000);
 }
 
-/** Dos notas cortas, subiendo: se oye en un salón con ruido sin asustar. */
-function sonar() {
-  try {
-    const ctx = contextoAudio();
-    if (ctx) {
-      const t0 = ctx.currentTime + 0.02;
-      [[880, 0], [1320, 0.16]].forEach(([frecuencia, desfase]) => {
-        const osc = ctx.createOscillator();
-        const vol = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.value = frecuencia;
-        // Sube y baja en rampa: sin ella el corte seco suena a chasquido.
-        vol.gain.setValueAtTime(0.0001, t0 + desfase);
-        vol.gain.exponentialRampToValueAtTime(0.35, t0 + desfase + 0.02);
-        vol.gain.exponentialRampToValueAtTime(0.0001, t0 + desfase + 0.14);
-        osc.connect(vol).connect(ctx.destination);
-        osc.start(t0 + desfase);
-        osc.stop(t0 + desfase + 0.16);
-      });
-    }
-  } catch {
-    // Sin audio queda la tarjeta y la vibración: el aviso no depende del tono.
-  }
-  try {
-    // Sin un toque previo el navegador la bloquea y deja un error en consola.
-    if (navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.([120, 60, 120]);
-  } catch {
-    // Safari no tiene vibración; no pasa nada.
-  }
+function quitarAviso(id) {
+  const i = avisos.findIndex((a) => a.id === id);
+  if (i !== -1) avisos.splice(i, 1);
+}
+
+function alAvisar(evento) {
+  avisar(evento.detail.texto, evento.detail.tipo);
 }
 
 /* --- Ciclo de vida ------------------------------------------------------------- */
+
+let reloj = null;
 
 function iniciar() {
   if (temporizador || sinPermiso() || !auth.autenticado) return;
@@ -193,62 +300,155 @@ watch(() => auth.autenticado, (si) => {
     iniciar();
   } else {
     detener();
-    llamados.value = [];
+    olvidarLlamados();
   }
 });
 
+// `pointerup` y `click`, no `pointerdown`: en un teléfono, apoyar el dedo
+// todavía no cuenta como permiso para sonar.
+const TOQUES = ["pointerup", "click", "keydown"];
+
 onMounted(() => {
   iniciar();
+  reloj = setInterval(() => {
+    if (llamados.value.length) ahora.value = Date.now();
+  }, 1000);
   document.addEventListener("visibilitychange", alVolver);
-  document.addEventListener("pointerdown", desbloquearAudio, { passive: true });
-  window.addEventListener("menuflow:llamado-atendido", alAtenderFuera);
+  for (const t of TOQUES) document.addEventListener(t, desbloquearAudio, { passive: true });
+  window.addEventListener("menuflow:aviso", alAvisar);
+  // Venía de otra pantalla con la alerta puesta (p. ej. tocó «atrás»).
+  if (urgente.value) atenderUrgente(urgente.value, null);
 });
 
-onUnmounted(() => {
+onBeforeUnmount(() => {
   detener();
+  pararTimbre();
+  retirar();
+  clearInterval(reloj);
+  clearInterval(recordatorio);
+  clearTimeout(relojLista);
   document.removeEventListener("visibilitychange", alVolver);
-  document.removeEventListener("pointerdown", desbloquearAudio);
-  window.removeEventListener("menuflow:llamado-atendido", alAtenderFuera);
+  for (const t of TOQUES) document.removeEventListener(t, desbloquearAudio);
+  window.removeEventListener("menuflow:aviso", alAvisar);
   // El contexto de audio NO se cierra: la siguiente pantalla lo reusa ya
   // desbloqueado, sin esperar otro toque.
 });
 </script>
 
 <template>
-  <!-- Debajo de la barra del marco, centrado; en teléfono casi a lo ancho.
-       `pointer-events-none` en el contenedor: el hueco entre tarjetas no
-       roba toques a la pantalla de atrás. -->
+  <!-- ===== Alerta: te solicitan en una mesa ===== -->
+  <dialog
+    ref="dialogo"
+    aria-labelledby="alerta-mesa-titulo" aria-describedby="alerta-mesa-detalle"
+    class="alerta m-0 h-dvh max-h-none w-full max-w-none flex-col overflow-x-hidden overflow-y-auto border-0 bg-alerta p-0 text-white open:flex"
+    :class="{ sale: saliendo }"
+    @cancel.prevent="minimizar" @close="alCerrarse"
+  >
+    <div
+      v-if="mostrado"
+      class="mx-auto flex w-full max-w-[560px] flex-1 flex-col px-5 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-8"
+    >
+      <!-- Sin un toque previo el navegador no deja sonar: se dice y se pide. -->
+      <p v-if="!audioListo" class="self-center rounded-full bg-black/25 px-4 py-2 text-center text-[14px] font-bold">
+        Toca la pantalla para que suene
+      </p>
+
+      <div class="flex flex-1 flex-col items-center justify-center py-6 text-center">
+        <span class="campana relative grid size-24 flex-none place-items-center rounded-full bg-white text-alerta sm:size-28" aria-hidden="true">
+          <span class="onda"></span>
+          <span class="onda onda--2"></span>
+          <svg v-if="mostrado.motivo === 'cuenta'" class="icono" width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" /></svg>
+          <svg v-else class="icono" width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
+        </span>
+
+        <h2 id="alerta-mesa-titulo" ref="titulo" tabindex="-1" class="mt-9 outline-none">
+          <span class="block text-[22px] leading-tight font-bold sm:text-[26px]">{{ teSolicitan(mostrado) }}</span>
+          <span class="mt-1 block text-[clamp(3.25rem,17vw,6rem)] leading-[0.98] font-extrabold tracking-[-0.03em] break-words">{{ nombreMesa(mostrado) }}</span>
+        </h2>
+
+        <div id="alerta-mesa-detalle" class="mt-4 flex flex-col items-center gap-3">
+          <p class="text-[19px] leading-snug font-bold sm:text-[21px]">
+            {{ mostrado.zona_nombre }} · {{ haceCuanto(mostrado.creado) }}
+          </p>
+          <p v-if="mostrado.motivo === 'cuenta'" class="rounded-full bg-white px-5 py-2 text-[18px] font-extrabold text-alerta">
+            Pide la cuenta
+          </p>
+          <p v-if="otrasUrgentes.length" class="text-[15px] leading-snug font-semibold">
+            También te {{ otrasUrgentes.length === 1 ? "espera" : "esperan" }}: {{ otrasUrgentes.join(", ") }}
+          </p>
+        </div>
+      </div>
+
+      <p v-if="fallo.id === mostrado.id" role="alert" class="mb-3 rounded-2xl bg-white px-4 py-3 text-center text-[15px] font-bold text-alerta">
+        {{ fallo.texto }}
+      </p>
+
+      <div class="grid flex-none gap-2.5">
+        <button
+          @click="responderAlerta(irEnCamino)"
+          class="pulsa min-h-[72px] cursor-pointer rounded-[20px] bg-white px-4 text-[24px] font-extrabold tracking-[-0.01em] text-alerta shadow-[0_8px_24px_rgba(0,0,0,.25)]"
+        >Voy en camino</button>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button
+            @click="responderAlerta(cerrarLlamado)"
+            class="pulsa min-h-14 cursor-pointer rounded-2xl bg-black/20 px-2 text-[16px] font-bold ring-2 ring-white/80 ring-inset"
+          >Ya los atendí</button>
+          <button
+            @click="minimizar"
+            class="pulsa min-h-14 cursor-pointer rounded-2xl bg-black/20 px-2 text-[16px] font-bold"
+          >Recordarme luego</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ===== Tarjetas y avisos cortos =====
+       Debajo de la barra del marco, centrados; en teléfono casi a lo ancho.
+       `pointer-events-none` en el contenedor: el hueco entre tarjetas no roba
+       toques a la pantalla de atrás. -->
+  <p class="sr-only" role="alert">{{ anuncio }}</p>
   <div
     class="pointer-events-none fixed inset-x-3 top-[76px] z-[60] mx-auto flex max-w-[440px] flex-col gap-2"
-    role="region" aria-label="Mesas que llaman" aria-live="assertive"
+    role="region" aria-label="Mesas que llaman"
   >
     <TransitionGroup name="llamado">
       <div
-        v-for="l in mostrados" :key="l.id"
-        class="vidrio pointer-events-auto flex flex-wrap items-center gap-3 rounded-[18px] p-3 pl-3.5 shadow-[0_0_0_2px_#B00020,0_12px_32px_rgba(0,0,0,.18)]"
+        v-for="l in mostradas" :key="`l${l.id}`"
+        class="vidrio pointer-events-auto flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[18px] p-2.5 pl-3"
+        :class="loLlevo(l)
+          ? 'shadow-[0_0_0_1.5px_#00473C,0_8px_24px_rgba(0,0,0,.14)]'
+          : 'shadow-[0_0_0_2px_#B00020,0_12px_32px_rgba(0,0,0,.18)]'"
       >
-        <span class="grid size-10 flex-none place-items-center rounded-xl bg-alerta text-white" aria-hidden="true">
-          <svg v-if="l.motivo === 'cuenta'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" /></svg>
+        <span
+          class="grid size-10 flex-none place-items-center rounded-xl text-white"
+          :class="loLlevo(l) ? 'bg-panel-marca' : 'bg-alerta'" aria-hidden="true"
+        >
+          <svg v-if="loLlevo(l)" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6" /></svg>
+          <svg v-else-if="l.motivo === 'cuenta'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" /></svg>
           <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
         </span>
 
-        <p class="min-w-0 flex-1 basis-36 text-[15px] leading-snug text-panel-tinta">
-          <strong class="font-extrabold">{{ l.mesa_nombre }} · {{ l.zona_nombre }}</strong>
-          {{ l.motivo === "cuenta" ? "pide la cuenta" : (l.para_mi ? "te llama" : "llama") }}
-          <span class="block text-[12.5px] font-semibold text-panel-tinta/55">
-            {{ l.para_mi ? "Es tu mesa" : "Para cualquier mesero" }}
-          </span>
+        <p class="min-w-0 flex-1 basis-32 text-[15px] leading-snug text-panel-tinta">
+          <strong class="font-extrabold">{{ nombreMesa(l) }} · {{ l.zona_nombre }}</strong>
+          {{ loLlevo(l) ? "" : queQuiere(l) }}
+          <span class="block text-[13px] font-semibold text-panel-tinta/70">{{ detalleTarjeta(l) }}</span>
         </p>
 
-        <div class="flex flex-none items-center gap-1.5">
+        <div class="ml-auto flex flex-none items-center gap-1.5">
           <button
-            @click="atender(l)" :disabled="atendiendo === l.id"
-            class="pulsa min-h-11 cursor-pointer rounded-xl bg-alerta px-4 text-[14px] font-extrabold text-white disabled:opacity-60"
-          >Voy para allá</button>
+            v-if="loLlevo(l)"
+            @click="responder(l, cerrarLlamado)"
+            class="pulsa min-h-11 cursor-pointer rounded-xl bg-panel-marca px-4 text-[14px] font-extrabold text-white"
+          >Ya los atendí</button>
           <button
-            @click="descartar(l)"
-            :aria-label="`Ocultar el aviso de ${l.mesa_nombre}`"
-            class="pulsa grid size-11 cursor-pointer place-items-center rounded-full bg-black/6 text-panel-tinta/70"
+            v-else
+            @click="responder(l, irEnCamino)"
+            class="pulsa min-h-11 cursor-pointer rounded-xl bg-alerta px-4 text-[14px] font-extrabold text-white"
+          >Voy en camino</button>
+          <button
+            @click="ocultos.add(l.id)"
+            :aria-label="`Ocultar el aviso de ${l.mesa_nombre}. Sigue en el Salón.`"
+            class="pulsa grid size-11 cursor-pointer place-items-center rounded-full bg-black/6 text-panel-tinta/75"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
@@ -260,6 +460,22 @@ onUnmounted(() => {
         @click="router.push({ name: 'mesero-salon' })"
         class="vidrio pulsa pointer-events-auto min-h-11 cursor-pointer self-center rounded-full px-4 text-[13px] font-bold text-alerta shadow-[0_0_0_1px_rgba(176,0,32,.35)]"
       >Y {{ restantes }} {{ restantes === 1 ? "mesa más" : "mesas más" }} · ver el salón</button>
+
+      <div
+        v-for="a in avisos" :key="`a${a.id}`"
+        :role="a.tipo === 'mal' ? 'alert' : 'status'"
+        class="pointer-events-auto flex items-center gap-3 rounded-[18px] py-1.5 pr-1.5 pl-4 text-white shadow-[0_10px_30px_rgba(0,0,0,.22)]"
+        :class="a.tipo === 'mal' ? 'bg-alerta' : 'bg-panel-tinta'"
+      >
+        <span class="text-[17px] font-extrabold" aria-hidden="true">{{ a.tipo === "mal" ? "!" : "✓" }}</span>
+        <span class="min-w-0 flex-1 text-[15px] leading-snug font-bold">{{ a.texto }}</span>
+        <button
+          @click="quitarAviso(a.id)" aria-label="Cerrar el aviso"
+          class="pulsa grid size-11 flex-none cursor-pointer place-items-center rounded-full"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
     </TransitionGroup>
   </div>
 </template>
@@ -267,7 +483,7 @@ onUnmounted(() => {
 <style scoped>
 /* Material translúcido (SPEC-027 §7): la pantalla se adivina por debajo. */
 .vidrio {
-  background: rgba(255, 255, 255, 0.8);
+  background: rgba(255, 255, 255, 0.86);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
 }
@@ -276,10 +492,55 @@ onUnmounted(() => {
   transition: transform 100ms ease-out, background-color 150ms, opacity 150ms;
 }
 .pulsa:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 
-/* Entra desde arriba con resorte amortiguado y se va por el mismo camino. */
+/* --- Alerta ------------------------------------------------------------------- */
+
+.alerta[open] {
+  animation: alerta-entra 260ms ease-out;
+}
+.alerta::backdrop {
+  background: var(--color-alerta);
+}
+.alerta.sale {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity 170ms ease-in, transform 170ms ease-in;
+}
+@keyframes alerta-entra {
+  from { opacity: 0; transform: translateY(24px); }
+}
+
+/* Ondas que salen de la campana: se ven de reojo con el teléfono en la mesa.
+   Una por segundo y pico, lejos de lo que puede molestar a alguien fotosensible. */
+.onda {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 3px solid #fff;
+  opacity: 0;
+  animation: onda 1.8s ease-out infinite;
+}
+.onda--2 {
+  animation-delay: 0.9s;
+}
+@keyframes onda {
+  0% { opacity: 0.75; transform: scale(1); }
+  100% { opacity: 0; transform: scale(2.1); }
+}
+.icono {
+  animation: timbra 1.4s ease-in-out infinite;
+  transform-origin: 50% 10%;
+}
+@keyframes timbra {
+  0%, 55%, 100% { transform: rotate(0); }
+  8%, 24%, 40% { transform: rotate(14deg); }
+  16%, 32%, 48% { transform: rotate(-14deg); }
+}
+
+/* --- Tarjetas: entran desde arriba con resorte y se van por el mismo camino --- */
+
 .llamado-enter-active {
   transition:
     transform 420ms var(--ease-resorte, linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 20.5%, 1.043 24.6%, 1.035 29.3%, 1.007 41.5%, 0.998 51.8%, 1)),
@@ -296,11 +557,26 @@ onUnmounted(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .llamado-enter-from,
-  .llamado-leave-to {
+  .llamado-leave-to,
+  .alerta.sale {
     transform: none;
   }
   .pulsa:active {
     transform: none;
+  }
+  .alerta[open],
+  .icono,
+  .onda {
+    animation: none;
+  }
+  /* Quieto pero igual de visible: un aro fijo alrededor de la campana. */
+  .onda {
+    opacity: 0.6;
+    transform: scale(1.22);
+  }
+  .onda--2 {
+    opacity: 0.3;
+    transform: scale(1.45);
   }
 }
 

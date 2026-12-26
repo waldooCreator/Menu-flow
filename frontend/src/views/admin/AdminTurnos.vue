@@ -19,6 +19,7 @@
  */
 import { computed, onMounted, ref, watch } from "vue";
 import { listarTurnos } from "../../api/caja";
+import BotonImprimir from "../../components/BotonImprimir.vue";
 import AjustesGrupo from "../../components/ajustes/AjustesGrupo.vue";
 import { formatearMoneda } from "../../lib/tema";
 
@@ -227,6 +228,7 @@ onMounted(cargar);
             <p v-if="t.estado !== 'abierto'" class="mt-2 text-[13px] text-ajustes-texto-3">Cerrado {{ fecha(t.cerrado_en) }}</p>
             <p v-if="t.cerrado_por" class="text-[13px] font-semibold text-amber-700">cerrado por {{ t.cerrado_por }}</p>
             <p v-if="t.observacion_cierre" class="mt-1 text-[13px] text-ajustes-texto-2">{{ t.observacion_cierre }}</p>
+            <BotonImprimir v-if="t.estado !== 'abierto'" papel="cierre_turno" :id="t.id" class="aj-boton-suave mt-3 w-full">Imprimir el cierre</BotonImprimir>
           </li>
         </ul>
 
@@ -253,7 +255,10 @@ onMounted(cargar);
                 <td class="py-3 pr-3 text-ajustes-texto-2">{{ fecha(t.abierto_en) }}</td>
                 <td class="py-3 pr-3">
                   <span v-if="t.estado === 'abierto'" class="rounded-full bg-emerald-50 px-2.5 py-1 text-[12px] font-bold text-emerald-700">Abierto</span>
-                  <span v-else class="text-ajustes-texto-2">{{ fecha(t.cerrado_en) }}</span>
+                  <template v-else>
+                    <span class="text-ajustes-texto-2">{{ fecha(t.cerrado_en) }}</span>
+                    <BotonImprimir papel="cierre_turno" :id="t.id" class="aj-boton-claro -ml-2 px-2 text-[13px] text-panel-marca" :aria-label="`Imprimir el cierre del turno ${t.id}`">Imprimir</BotonImprimir>
+                  </template>
                 </td>
                 <td class="py-3 pr-3 text-right tabular-nums">{{ moneda.format(t.cuadre.esperado_efectivo) }}</td>
                 <td class="py-3 pr-3 text-right tabular-nums text-ajustes-texto-2">

@@ -25,6 +25,7 @@ const ICONOS = {
   menu: "M4 6h16M4 12h16M4 18h10",
   zonas: "M3 10h18M5 10v9M19 10v9M8 10V6h8v4",
   estaciones: "M6 3v8a3 3 0 0 0 6 0V3M9 3v18M17 3c-1.7 1.5-2 4-2 6s1 3 2 3v9",
+  impresoras: "M7 8V3h10v5M7 17H4v-6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v6h-3M7 14h10v7H7zM16.5 11h.01",
   identidad: "M12 3a9 9 0 1 0 0 18c1 0 1.5-.7 1.5-1.5 0-1.2-1-1.5-1-2.5 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.1-4-7.5-9-7.5zM7.5 11.5h.01M10 7.5h.01M15 7.5h.01",
   portada: "M3 5h18v14H3zM3 15l5-5 4 4 3-3 6 6",
   textos: "M4 6V4h16v2M9 20h6M12 4v16",
@@ -46,11 +47,12 @@ export const SECCIONES = {
   menu: { nombre: "Menú", resumen: "Platos, categorías, promociones y observaciones de la carta.", tono: ["#FFF1D6", "#8A5A00"] },
   zonas: { nombre: "Zonas y mesas", resumen: "Organice el local por pisos o áreas y tenga a mano el QR de cada mesa.", tono: ["#E6EFE9", "#00473C"] },
   estaciones: { nombre: "Estaciones", resumen: "Cocina, bar, postres: a dónde llega cada plato para prepararse.", tono: ["#FFF1D6", "#8A5A00"] },
+  impresoras: { nombre: "Impresoras", resumen: "Qué impresora usa cada lugar —cocina, bar, postres, caja— y qué papeles salen solos.", tono: ["#FFF1D6", "#8A5A00"] },
   identidad: { nombre: "Identidad", resumen: "Nombre, logo, colores y tipografías del restaurante.", tono: ["#E4ECFB", "#2450B0"] },
   portada: { nombre: "Portada y galería", resumen: "La primera impresión de la página del restaurante: portada, fotos del local y decoración.", tono: ["#E4ECFB", "#2450B0"] },
   textos: { nombre: "Textos", resumen: "Cada palabra que ve el cliente, por si quiere decirla a su manera.", tono: ["#F0F0EB", "#5F625C"] },
   "realidad-aumentada": { nombre: "Realidad aumentada", resumen: "Ver los platos en 3D y sobre la mesa desde el celular del cliente.", tono: ["#F0F0EB", "#5F625C"] },
-  operacion: { nombre: "Operación", resumen: "Moneda, formato regional, vigencia del QR y tiempos de la cocina.", tono: ["#F0F0EB", "#5F625C"] },
+  operacion: { nombre: "Operación", resumen: "Cómo piden los clientes en la mesa, moneda, vigencia del QR y tiempos de la cocina.", tono: ["#F0F0EB", "#5F625C"] },
   turnos: { nombre: "Turnos", resumen: "Historial de turnos de caja con su cuadre: qué faltó, qué sobró y quién cerró.", tono: ["#F0F0EB", "#5F625C"] },
 };
 for (const [id, s] of Object.entries(SECCIONES)) {
@@ -62,7 +64,7 @@ for (const [id, s] of Object.entries(SECCIONES)) {
 
 export const GRUPOS_AJUSTES = [
   { nombre: "Negocio", secciones: ["cobro", "contacto", "personal", "roles"] },
-  { nombre: "Carta y salón", secciones: ["menu", "zonas", "estaciones"] },
+  { nombre: "Carta y salón", secciones: ["menu", "zonas", "estaciones", "impresoras"] },
   { nombre: "Apariencia", secciones: ["identidad", "portada", "textos"] },
   { nombre: "Avanzado", secciones: ["realidad-aumentada", "operacion", "turnos"] },
 ].map((g) => ({ ...g, secciones: g.secciones.map((id) => SECCIONES[id]) }));
@@ -119,6 +121,7 @@ const BLOQUES = {
     { titulo: "Textos del visor 3D", ayuda: "Lo que ve y oye el cliente al mirar un plato en 3D o sobre su mesa." },
   ],
   operacion: [
+    { titulo: "Pedido desde la mesa", ayuda: "Encendido, el cliente ve la carta al leer el QR de la mesa, pero solo puede pedir cuando un mesero le habilita la mesa desde Salón. Apagado, todo sigue como siempre: el cliente muestra un código y el mesero lo lee." },
     { titulo: "Moneda y formato" },
     { titulo: "Pedidos y cocina" },
     { titulo: "Otros ajustes", ayuda: "Parámetros nuevos que todavía no tienen una sección propia." },
@@ -166,6 +169,7 @@ export function ubicarParametro(p) {
     case "realidad-aumentada":
       return ["realidad-aumentada", p.tipo === "booleano" ? "Encendido" : "Textos del visor 3D"];
     case "operacion":
+      if (clave === "pedido-directo-en-mesa") return ["operacion", "Pedido desde la mesa"];
       if (clave === "moneda" || clave === "locale") return ["operacion", "Moneda y formato"];
       return ["operacion", "Pedidos y cocina"];
     default:
@@ -198,6 +202,7 @@ export const PISTAS = {
   "qr-vigencia-horas": { sufijo: "horas", teclado: "numeric", corto: true, etiqueta: "Vigencia del QR de un pedido", ayuda: "Pasado este tiempo, el cliente tiene que generar un QR nuevo." },
   "umbral-cronometro-amarillo": { sufijo: "min", teclado: "numeric", corto: true, etiqueta: "Comanda en amarillo después de", ayuda: "Minutos desde que llega la comanda a la estación." },
   "umbral-cronometro-rojo": { sufijo: "min", teclado: "numeric", corto: true, etiqueta: "Comanda en rojo después de", ayuda: "Minutos desde que llega la comanda: ya va tarde." },
+  "pedido-directo-en-mesa": { etiqueta: "Pedido directo desde la mesa", ayuda: "El mesero habilita la mesa y el cliente envía a cocina sin mostrar un código." },
   moneda: { corto: true, mayusculas: true, ayuda: "Código de tres letras: COP, USD, MXN…" },
   locale: { corto: true, etiqueta: "Formato regional", ayuda: "Cómo se escriben números y fechas: es-CO (Colombia), es-MX (México), en-US…" },
   "mapa-latitud": { teclado: "decimal", corto: true },

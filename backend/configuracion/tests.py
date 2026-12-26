@@ -308,3 +308,29 @@ class Spec026TextosHoja(TransactionTestCase):
         self.crear()
         migracion.crear(registro, None)
         self.assertLessEqual(Parametro.objects.count(), TOPE_POR_PAGINA)
+
+
+class Spec028PedidoDirecto(TransactionTestCase):
+    """SPEC-028, C1: el interruptor existe, está en Operación y nace apagado."""
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.migracion = importlib.import_module("configuracion.migrations.0011_pedido_directo")
+        Parametro.objects.filter(clave=self.migracion.CLAVE).delete()
+
+    def test_nace_apagado_y_volver_a_correr_no_lo_apaga(self):
+        self.migracion.crear(registro, None)
+        p = Parametro.objects.get(clave="pedido-directo-en-mesa")
+        self.assertEqual((p.tipo, p.grupo, p.valor), (Parametro.BOOLEANO, Parametro.GRUPO_OPERACION, "no"))
+        self.assertIs(p.valor_resuelto(), False)
+        p.full_clean()
+        Parametro.objects.filter(pk=p.pk).update(valor="si")
+        self.migracion.crear(registro, None)
+        cargar_demo(self)
+        p.refresh_from_db()
+        self.assertIs(p.valor_resuelto(), True)
+
+    def test_la_demo_dice_lo_mismo_que_la_migracion(self):
+        m = self.migracion
+        self.assertIn((m.CLAVE, m.ETIQUETA, Parametro.GRUPO_OPERACION, "no", m.AYUDA), demo.INTERRUPTORES)

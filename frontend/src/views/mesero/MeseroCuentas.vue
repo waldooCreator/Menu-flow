@@ -8,10 +8,14 @@
  * Regla vigente desde 2026-09-16: **cobrar significa que el cliente pagó
  * para irse**, y la mesa queda libre en el mismo paso — salvo que se marque
  * pago anticipado, que la deja ocupada (decisión del autor).
+ *
+ * SPEC-028: la cuenta se imprime antes de cobrar y el recibo después. Si la
+ * impresora falla se avisa junto al botón, y se cobra igual.
  */
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { listarCuentas, obtenerCuenta, cerrarCuenta, anularCuenta } from "../../api/cuentas";
 import { listarCajas } from "../../api/caja";
+import BotonImprimir from "../../components/BotonImprimir.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import { formatearMoneda } from "../../lib/tema";
@@ -34,7 +38,8 @@ const anulando = ref(false);
 const motivo = ref("");
 // Pago anticipado: el cliente paga y sigue en la mesa (SPEC-013, 2026-09-16).
 const anticipado = ref(false);
-const aviso = ref(null);
+const aviso = ref(null); // { texto, cuentaId } de lo último que se cobró
+let quitarAviso = null;
 // Vuelto (SPEC-025): solo aplica en efectivo, y es opcional.
 const recibido = ref("");
 
@@ -68,6 +73,7 @@ async function abrir(cuenta) {
   error.value = null;
   motivo.value = "";
   anulando.value = false;
+  aviso.value = null;
   abierta.value = await obtenerCuenta(cuenta.id);
   aplicaPropina.value = abierta.value.aplica_propina;
   anticipado.value = false;
@@ -89,21 +95,26 @@ async function cobrar() {
   try {
     const liberar = !anticipado.value && !!abierta.value.mesa_codigo;
     const recibidoEfectivo = esEfectivo.value && recibido.value !== "" ? Number(recibido.value) : null;
+    const cuentaId = abierta.value.id;
     const cerrada = await cerrarCuenta(
-      abierta.value.id, medioElegido.value, aplicaPropina.value, liberar, recibidoEfectivo);
+      cuentaId, medioElegido.value, aplicaPropina.value, liberar, recibidoEfectivo);
     abierta.value = null;
     await cargar();
     const destino = cerrada.destino;
     // El vuelto es lo primero que quien cobra necesita ver (SPEC-025).
     const vueltoTexto = cerrada.vuelto_efectivo ? ` · Vuelto: ${moneda.format(cerrada.vuelto_efectivo)}` : "";
+    let texto;
     if (!cerrada.mesa_codigo) {
-      aviso.value = `${destino} cobrado: ${moneda.format(cerrada.total)} · ${cerrada.medio_pago}${vueltoTexto}`;
+      texto = `${destino} cobrado: ${moneda.format(cerrada.total)} · ${cerrada.medio_pago}${vueltoTexto}`;
     } else if (liberar) {
-      aviso.value = `${destino} cobrada y libre: ${moneda.format(cerrada.total)} · ${cerrada.medio_pago}${vueltoTexto}`;
+      texto = `${destino} cobrada y libre: ${moneda.format(cerrada.total)} · ${cerrada.medio_pago}${vueltoTexto}`;
     } else {
-      aviso.value = `${destino} cobrada por anticipado: la mesa sigue ocupada. Si piden algo más, es un pedido nuevo.${vueltoTexto}`;
+      texto = `${destino} cobrada por anticipado: la mesa sigue ocupada. Si piden algo más, es un pedido nuevo.${vueltoTexto}`;
     }
-    setTimeout(() => (aviso.value = null), vueltoTexto ? 9000 : 6000);
+    aviso.value = { texto, cuentaId };
+    // Un minuto: da tiempo de ver si el recibo salió y pedirlo si no.
+    clearTimeout(quitarAviso);
+    quitarAviso = setTimeout(() => (aviso.value = null), 60000);
   } catch (e) {
     error.value = e.response?.data?.detalle || "No se pudo cobrar la cuenta.";
   } finally {
@@ -128,12 +139,25 @@ onMounted(async () => {
   if (puedeCobrar.value) mediosPago.value = await listarCajas();
   temporizador = setInterval(cargar, 10000);
 });
-onUnmounted(() => clearInterval(temporizador));
+onUnmounted(() => {
+  clearInterval(temporizador);
+  clearTimeout(quitarAviso);
+});
 </script>
 
 <template>
   <MarcoInterno titulo="Cuentas por cobrar" ancho="max-w-3xl">
-    <p v-if="aviso" role="status" class="mb-4 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-[13px] font-semibold text-emerald-800">{{ aviso }}</p>
+    <div v-if="aviso" class="mb-4 flex items-start gap-2 rounded-xl bg-emerald-50 py-2.5 pr-1.5 pl-3.5 text-emerald-800">
+      <div class="min-w-0 flex-1">
+        <p role="status" class="text-[14px] font-semibold">{{ aviso.texto }}</p>
+        <p class="mt-1.5 mb-2 text-[13px] text-tinta/70">Si el recibo no salió solo, imprímalo aquí.</p>
+        <BotonImprimir
+          papel="recibo" :id="aviso.cuentaId"
+          class="min-h-11 rounded-xl border border-marca/25 bg-white px-4 text-[14px] font-semibold text-marca"
+        >Imprimir recibo</BotonImprimir>
+      </div>
+      <button type="button" aria-label="Quitar el aviso" @click="aviso = null" class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-[18px] text-marca">×</button>
+    </div>
     <template #acciones><NotificacionesBurbuja /></template>
 
     <div v-if="!cargando && cuentas.length" class="mb-6 rounded-2xl border border-marca/12 bg-white px-5 py-4">
@@ -242,6 +266,13 @@ onUnmounted(() => clearInterval(temporizador));
           </div>
 
           <template v-if="!anulando">
+            <!-- La cuenta en papel, para que el cliente la revise antes de pagar -->
+            <BotonImprimir
+              papel="cuenta" :id="abierta.id"
+              :extra="{ propina: aplicaPropina ? abierta.propina : 0 }"
+              class="mt-4 min-h-12 w-full rounded-xl border border-marca/25 bg-white text-[14px] font-semibold text-marca"
+            >Imprimir la cuenta</BotonImprimir>
+
             <template v-if="puedeCobrar">
             <h3 class="mt-6 mb-2.5 text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">
               ¿Con qué pagó?

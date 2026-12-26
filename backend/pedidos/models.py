@@ -1,5 +1,5 @@
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from django.utils.crypto import get_random_string
 
@@ -82,6 +82,21 @@ class Mesa(models.Model):
     )
     orden = models.IntegerField(default=0)
 
+    # El mesero de ESTA visita (SPEC-028, D). Es lo que hace que el cliente
+    # llame siempre a la misma persona y no a quien pase. Se liga con lo
+    # primero que ocurra (`pedidos.mesero_mesa.ligar_mesa`) y se suelta al
+    # liberar la mesa, al cobrarla o cuando esa persona cierra su turno.
+    mesero = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, related_name="mesas_a_cargo",
+        null=True, blank=True,
+    )
+    # Si el cliente puede mandar pedidos directo a cocina desde esta mesa
+    # (SPEC-028, C). Lo enciende un mesero que está viendo a la gente sentada:
+    # esa es la garantía que reemplaza a la confirmación (ADR-002). Por eso no
+    # sobrevive a la visita: el QR de la mesa es fijo y una foto serviría para
+    # pedir desde afuera.
+    pedido_habilitado = models.BooleanField(default=False)
+
     class Meta:
         ordering = ["nombre"]
 
@@ -93,10 +108,33 @@ class Mesa(models.Model):
         Unico camino para mover el estado. No valida transiciones a
         proposito: el mesero puede pasar de cualquier estado a cualquier
         otro (SPEC-012, "el mesero manda"). Lo que si hace es sellar cuando.
+
+        Dejarla LIBRE termina la visita (SPEC-028): los que lleguen despues
+        no heredan ni el mesero ni el permiso de pedir de los anteriores.
         """
         self.estado = nuevo
         self.estado_desde = timezone.now()
-        self.save(update_fields=["estado", "estado_desde"])
+        with transaction.atomic():
+            self.save(update_fields=["estado", "estado_desde"])
+            if nuevo == self.LIBRE:
+                self.terminar_visita()
+                self.cerrar_llamados()
+
+    def terminar_visita(self):
+        """Suelta al mesero y cierra el pedido directo. No toca el estado."""
+        self.mesero = None
+        self.pedido_habilitado = False
+        self.save(update_fields=["mesero", "pedido_habilitado"])
+
+    def cerrar_llamados(self, por=None, **filtros):
+        """
+        Da por atendidos los llamados vivos de la mesa. Sin esto, uno que
+        nadie marcó seguiría sonando en los teléfonos después de que la gente
+        se fue: el aviso se repite hasta que alguien responde.
+        """
+        return self.llamados.filter(estado__in=Llamado.VIVOS, **filtros).update(
+            estado=Llamado.ATENDIDO, atendido_por=por, atendido_en=timezone.now(),
+        )
 
 
 class Pedido(models.Model):
@@ -283,7 +321,19 @@ class Notificacion(models.Model):
 
     Decisión (2026-08-24): una notificación POR CADA comanda lista, no una
     sola al final del pedido completo — ver Preguntas Abiertas.
+
+    Desde SPEC-028 también avisa que una mesa habilitada «ya pidió a cocina»:
+    ese aviso es del pedido entero, así que no tiene comanda.
     """
+
+    COMANDA_LISTA = "comanda_lista"
+    PEDIDO_DIRECTO = "pedido_directo"
+    TIPOS = [
+        (COMANDA_LISTA, "Comanda lista"),
+        (PEDIDO_DIRECTO, "La mesa pidió directo a cocina"),
+    ]
+
+    tipo = models.CharField(max_length=20, choices=TIPOS, default=COMANDA_LISTA)
 
     mesero = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notificaciones",
@@ -291,6 +341,7 @@ class Notificacion(models.Model):
     pedido = models.ForeignKey(Pedido, on_delete=models.CASCADE, related_name="notificaciones")
     comanda = models.ForeignKey(
         "estaciones.Comanda", on_delete=models.CASCADE, related_name="notificaciones",
+        null=True, blank=True,
     )
     mensaje = models.CharField(max_length=140)
     leida = models.BooleanField(default=False)
@@ -317,9 +368,16 @@ class Llamado(models.Model):
     MOTIVOS = [(ATENCION, "Llamar al mesero"), (CUENTA, "Pedir la cuenta")]
 
     PENDIENTE = "pendiente"
+    # Alguien dijo «voy en camino» (SPEC-028): el cliente ya lo sabe y deja de
+    # sonar, pero sigue vivo hasta «ya los atendí».
+    EN_CAMINO = "en_camino"
     ATENDIDO = "atendido"
     CANCELADO = "cancelado"
-    ESTADOS = [(PENDIENTE, "Pendiente"), (ATENDIDO, "Atendido"), (CANCELADO, "Cancelado")]
+    ESTADOS = [
+        (PENDIENTE, "Pendiente"), (EN_CAMINO, "En camino"),
+        (ATENDIDO, "Atendido"), (CANCELADO, "Cancelado"),
+    ]
+    VIVOS = (PENDIENTE, EN_CAMINO)
 
     mesa = models.ForeignKey(Mesa, on_delete=models.CASCADE, related_name="llamados")
     # El pedido abierto que decidió el destinatario, si lo había. Queda como
@@ -328,13 +386,29 @@ class Llamado(models.Model):
         Pedido, on_delete=models.SET_NULL, related_name="llamados", null=True, blank=True,
     )
     motivo = models.CharField(max_length=10, choices=MOTIVOS, default=ATENCION)
-    # Vacío = cualquiera con el permiso `servicio.llamados`.
+    # A quién le suena ahora (SPEC-028: a UNO, no a todos). Vacío = no hay a
+    # quién pasárselo y lo tiene caja.
     destinatario = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, related_name="llamados_recibidos",
         null=True, blank=True,
     )
     estado = models.CharField(max_length=10, choices=ESTADOS, default=PENDIENTE)
     creado = models.DateTimeField(auto_now_add=True)
+
+    # Los tres relojes del escalado (SPEC-028). Se guardan porque no hay tareas
+    # de fondo: quien consulta compara contra ellos y, con la fila bloqueada,
+    # decide si toca repetir el aviso o pasarlo a otro.
+    asignado_en = models.DateTimeField(null=True, blank=True)
+    avisado_en = models.DateTimeField(null=True, blank=True)
+    # Desde cuándo está avisada caja. Vacío = no se ha avisado; sirve además
+    # para no avisarle dos veces por la misma demora.
+    a_caja_en = models.DateTimeField(null=True, blank=True)
+
+    en_camino_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, related_name="llamados_en_camino",
+        null=True, blank=True,
+    )
+    en_camino_en = models.DateTimeField(null=True, blank=True)
     atendido_por = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, related_name="llamados_atendidos",
         null=True, blank=True,
@@ -347,6 +421,33 @@ class Llamado(models.Model):
 
     def __str__(self):
         return f"{self.mesa} · {self.get_motivo_display()} · {self.estado}"
+
+
+class AsignacionLlamado(models.Model):
+    """
+    A quién le ha sonado cada llamado (SPEC-028). Una fila por persona.
+
+    Hace dos trabajos: no volver a pasarle el mismo llamado a quien ya lo dejó
+    pasar, y saber quién lleva más tiempo sin recibir uno, que es el desempate
+    del reparto. El `destinatario` del llamado no sirve para eso porque solo
+    recuerda al último.
+    """
+
+    llamado = models.ForeignKey(Llamado, on_delete=models.CASCADE, related_name="asignaciones")
+    mesero = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="asignaciones_llamado",
+    )
+    creada = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = "asignación de llamado"
+        verbose_name_plural = "asignaciones de llamado"
+        constraints = [
+            models.UniqueConstraint(fields=["llamado", "mesero"], name="una_asignacion_por_mesero"),
+        ]
+
+    def __str__(self):
+        return f"{self.llamado} → {self.mesero}"
 
 
 class SuscripcionPush(models.Model):

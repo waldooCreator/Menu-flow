@@ -166,6 +166,7 @@ const router = createRouter({
         seccionAjustes("menu", () => import("../views/admin/AdminMenu.vue")),
         seccionAjustes("zonas", () => import("../views/admin/ajustes/AjustesZonas.vue")),
         seccionAjustes("estaciones", () => import("../views/admin/AdminEstaciones.vue")),
+        seccionAjustes("impresoras", () => import("../views/admin/ajustes/AjustesImpresoras.vue")),
         seccionAjustes("identidad", parametros, { vistaPrevia: true }),
         seccionAjustes("portada", parametros, { vistaPrevia: true }),
         seccionAjustes("textos", parametros),
@@ -211,6 +212,11 @@ export function inicioDe(permisos) {
  * a su pantalla de entrada. El backend aplica lo mismo en la API — esto es
  * la mitad visible.
  */
+// Los permisos guardados envejecen: el administrador cambia un rol, o una
+// versión nueva trae una pantalla más. Se piden de nuevo una vez por visita,
+// sin hacer esperar; si no hay señal, sigue valiendo lo guardado.
+let perfilRepasado = false;
+
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
   const protegida = to.matched.some((r) => r.meta.permiso || r.meta.sesion);
@@ -227,7 +233,10 @@ router.beforeEach(async (to) => {
       auth.cerrarSesion();
       return to.name === "admin-login" ? undefined : { name: "admin-login" };
     }
+  } else if (!perfilRepasado) {
+    auth.refrescarPerfil().catch(() => {});
   }
+  perfilRepasado = true;
 
   const inicio = inicioDe(auth.permisos);
 

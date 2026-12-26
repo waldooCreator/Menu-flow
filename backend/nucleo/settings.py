@@ -77,6 +77,7 @@ INSTALLED_APPS = [
     "pedidos",
     "ventas",
     "clientes",
+    "impresion",
 ]
 
 MIDDLEWARE = [
@@ -171,6 +172,11 @@ MODELO_3D_CANDADO = _ruta_env("MODELO_3D_CANDADO", "privado/procesar_modelos_3d.
 # Una subida de más de 2,5 MB pasa por un temporal. Vacío = el del sistema; en producción, una
 # carpeta en disco (en este Fedora /tmp es memoria, tmpfs).
 FILE_UPLOAD_TEMP_DIR = os.environ.get("FILE_UPLOAD_TEMP_DIR", "").strip() or None
+
+# --- Impresoras (SPEC-028) ----------------------------------------------------
+# De dónde se descarga el programa que imprime en el local: la carpeta del
+# repositorio. Relativa a backend/ o absoluta, como las de los modelos 3D.
+PUENTE_IMPRESION_DIR = _ruta_env("PUENTE_IMPRESION_DIR", "../puente-impresion")
 
 # --- Avisos Web Push (SPEC-027) ---------------------------------------------
 # Llaves VAPID de este servidor: se generan una vez con

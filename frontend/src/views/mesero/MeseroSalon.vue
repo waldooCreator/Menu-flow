@@ -18,6 +18,10 @@
  * estados NO se guardan en la mesa: salen de su llamado pendiente, así que
  * se apagan solos al atenderlo y nunca pisan libre/apartada/ocupada.
  *
+ * SPEC-028: cada mesa tiene su mesero (se ve en la ficha y se puede tomar la
+ * de otro), el llamado pasa por «Voy en camino» antes de «Ya los atendí», y
+ * con el pedido directo encendido se habilita aquí la mesa que va a pedir sola.
+ *
  * Se diseña primero para teléfono (360–430 px) y tablet: fichas compactas,
  * hoja de acciones abajo, al alcance del pulgar. En PC la rejilla se abre a
  * lo ancho.
@@ -26,13 +30,17 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
   listarSalon, cambiarEstadoMesa, listarPedidosActivos, cambiarDestino, entregarPedido,
-  atenderLlamado,
+  habilitarPedidoDirecto, tomarMesa,
 } from "../../api/pedidos";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import AvisosTelefono from "../../components/AvisosTelefono.vue";
 import { useAuthStore } from "../../stores/auth";
 import { bloquearScroll, liberarScroll } from "../../lib/bloqueoScroll";
+import {
+  llamados as misLlamados, irEnCamino, cerrarLlamado, esperando, esMiLlamado, loLlevo,
+  soyYo, emitir,
+} from "../../lib/llamados";
 import { formatearMoneda } from "../../lib/tema";
 
 const router = useRouter();
@@ -40,6 +48,8 @@ const auth = useAuthStore();
 const moneda = { format: formatearMoneda };
 const zonas = ref([]); // [{ id, nombre, mesas: [...] }]
 const domicilios = ref([]);
+// Si el local usa el pedido directo desde la mesa (SPEC-028 §C, en Ajustes).
+const pedidoDirecto = ref(false);
 const cargando = ref(true);
 // Se guarda el CÓDIGO y no el objeto: el sondeo reemplaza las mesas cada
 // pocos segundos y la hoja abierta tiene que mostrar la versión fresca.
@@ -66,6 +76,8 @@ const puedeCobrar = computed(() => auth.puede("caja.cobrar"));
 // Quien solo vigila el salón ve los llamados, pero atenderlos es de quien sirve.
 const puedeAtender = computed(() => auth.puede("servicio.llamados"));
 const puedeVerCuentas = computed(() => auth.puede("servicio.pedidos", "caja.cobrar"));
+// Tomar una mesa y dejarla pedir sola es de quien toma pedidos.
+const puedePedidos = computed(() => auth.puede("servicio.pedidos"));
 
 /* --- Estados ------------------------------------------------------------- */
 
@@ -99,12 +111,19 @@ const ESTILOS = {
     ficha: "bg-white text-alerta ring-2 ring-alerta",
     punto: "bg-alerta",
   },
+  // Alguien ya respondió: deja de ser rojo, que es para lo que nadie ha visto.
+  encamino: {
+    etiqueta: "En camino", singular: "en camino", plural: "en camino",
+    ficha: "bg-emerald-50 text-emerald-900 ring-2 ring-emerald-700",
+    punto: "bg-emerald-700",
+  },
 };
 
 const estilo = (estado) => ESTILOS[estado] ?? ESTILOS.libre;
 
-/** Lo que se ve: el llamado pendiente manda sobre el estado guardado. */
+/** Lo que se ve: el llamado sin cerrar manda sobre el estado guardado. */
 function estadoVisible(m) {
+  if (m.llamado && !esperando(m.llamado)) return "encamino";
   if (m.llamado) return m.llamado.motivo === "cuenta" ? "cuenta" : "llamando";
   return m.estado;
 }
@@ -115,7 +134,7 @@ function nombreCorto(nombre) {
 }
 
 const resumen = computed(() => {
-  const c = { libre: 0, apartada: 0, ocupada: 0, cuenta: 0, llamando: 0 };
+  const c = { libre: 0, apartada: 0, ocupada: 0, cuenta: 0, llamando: 0, encamino: 0 };
   for (const m of mesas.value) {
     // Libres/apartadas/ocupadas cuentan lo físico (la pregunta de lejos es
     // «¿cuántas libres?»); los llamados se cuentan aparte, encima.
@@ -162,6 +181,16 @@ const zonasVisibles = computed(() => {
   return elegida ? [elegida] : zonas.value;
 });
 
+/** Todo lo que la ficha dice por escrito, para el lector de pantalla. */
+function descripcionDe(m) {
+  return [
+    m.nombre,
+    estilo(estadoVisible(m)).etiqueta,
+    m.mesero && (soyYo(m.mesero) ? "la atiendes tú" : `la atiende ${m.mesero.nombre}`),
+    m.pedido_habilitado && "puede pedir desde su celular",
+  ].filter(Boolean).join(", ");
+}
+
 function libresDe(zona) {
   return zona.mesas.filter((m) => m.estado === "libre").length;
 }
@@ -201,14 +230,18 @@ function pieDe(m) {
 // Mientras una acción del mesero va por la red, el sondeo no pisa la
 // pantalla: traería el estado de ANTES y la ficha parpadearía hacia atrás.
 let enVuelo = 0;
+// Sube al empezar y al terminar cada acción: una consulta que salió antes y
+// llega después de que la acción terminó también trae lo de antes.
+let version = 0;
 // Llamados ya atendidos desde esta pantalla: una consulta que salió antes de
 // atenderlos los traería de vuelta por un instante.
 const atendidos = new Set();
 
 async function cargar() {
+  const v = version;
   try {
     const salon = await listarSalon();
-    if (enVuelo > 0) return;
+    if (enVuelo > 0 || v !== version) return;
     // Sin `zonas` (API anterior a SPEC-027) todo cabe en una sola zona.
     const nuevas = salon.zonas ?? [{ id: 0, nombre: "Salón", mesas: salon.mesas }];
     for (const z of nuevas) {
@@ -216,6 +249,7 @@ async function cargar() {
     }
     zonas.value = nuevas;
     domicilios.value = salon.domicilios;
+    pedidoDirecto.value = !!salon.pedido_directo;
   } catch {
     // El salón que ya está pintado sigue sirviendo si una consulta falla.
   } finally {
@@ -227,60 +261,122 @@ function alVolver() {
   if (!document.hidden) cargar();
 }
 
-/* --- Llamados (SPEC-027 §4) ------------------------------------------------ */
+/** Una acción sobre una mesa: aparta el sondeo mientras va y recarga al volver. */
+async function conAccion(tarea) {
+  enVuelo += 1;
+  version += 1;
+  try {
+    return await tarea();
+  } finally {
+    enVuelo -= 1;
+    version += 1;
+    cargar();
+  }
+}
 
+/* --- Llamados (SPEC-027 §4, SPEC-028 B) -------------------------------------- */
+
+// Primero lo que nadie ha visto, del que más lleva esperando al más nuevo;
+// después los que ya tienen a alguien en camino.
 const llamados = computed(() =>
   mesas.value
     .filter((m) => m.llamado)
-    .sort((a, b) => new Date(a.llamado.creado) - new Date(b.llamado.creado)),
+    .sort((a, b) =>
+      esperando(b.llamado) - esperando(a.llamado)
+      || new Date(a.llamado.creado) - new Date(b.llamado.creado)),
 );
 
+// El salón trae los llamados de TODAS las mesas; cuáles son míos lo dice la
+// lista de llamados del aviso flotante, que se consulta cada 3 s.
+const mio = (m) => misLlamados.value.find((l) => l.id === m.llamado?.id);
+const loLlevoYo = (m) => !!mio(m) && loLlevo(mio(m));
+const meLlama = (m) => !!mio(m) && esMiLlamado(mio(m));
+
 function tituloLlamado(m) {
-  return m.llamado.motivo === "cuenta" ? `${m.nombre} pide la cuenta` : `${m.nombre} te está llamando`;
+  if (!esperando(m.llamado)) {
+    if (loLlevoYo(m)) return `Vas en camino a ${m.nombre}`;
+    return `${m.llamado.destinatario_nombre || "Alguien"} va en camino a ${m.nombre}`;
+  }
+  if (m.llamado.motivo === "cuenta") return `${m.nombre} pide la cuenta`;
+  return meLlama(m) ? `${m.nombre} te está llamando` : `${m.nombre} está llamando`;
+}
+
+function paraQuien(m) {
+  if (!esperando(m.llamado)) return m.llamado.motivo === "cuenta" ? "pidió la cuenta" : "el cliente ya lo sabe";
+  if (meLlama(m)) return "para ti";
+  return m.llamado.destinatario_nombre ? `para ${m.llamado.destinatario_nombre}` : "sin mesero disponible";
 }
 
 function detalleLlamado(m) {
-  const para = m.llamado.destinatario_nombre ? `para ${m.llamado.destinatario_nombre}` : "cualquier mesero";
-  return `${m.zona_nombre} · ${para} · ${haceCuanto(m.llamado.creado)}`;
+  return `${m.zona_nombre} · ${paraQuien(m)} · ${haceCuanto(m.llamado.creado)}`;
 }
 
 /**
- * «Voy para allá» / «Atendido». Optimista como todo lo demás: el aviso se va
- * ya. Si otro mesero llegó primero (409) también se va — la mesa ya está
- * atendida, que es lo que importa.
+ * «Voy en camino» y «Ya los atendí». Optimista como todo lo demás: la pantalla
+ * cambia ya. Si otro mesero llegó primero (409) se avisa y se recarga — la
+ * mesa ya tiene quien la atienda, que es lo que importa.
  */
-async function atender(m) {
+function responder(m, accion) {
   const llamado = m.llamado;
   if (!llamado) return;
-  m.llamado = null;
-  atendidos.add(llamado.id);
-  enVuelo += 1;
-  try {
-    await atenderLlamado(llamado.id);
-    avisarAtendido(llamado.id);
-  } catch (e) {
-    if (e.response?.status === 409) avisarAtendido(llamado.id);
-    else {
-      atendidos.delete(llamado.id);
-      m.llamado = llamado;
+  return conAccion(async () => {
+    const r = await accion({
+      ...llamado, mesa_codigo: m.codigo, mesa_nombre: m.nombre, zona_nombre: m.zona_nombre,
+    });
+    if (r.ok) return;
+    if (!r.conflicto) m.llamado = llamado;
+    avisar(r.conflicto ? `${m.nombre}: ${r.mensaje}` : r.mensaje, r.conflicto ? "bien" : "mal");
+  });
+}
+
+/** Aviso corto arriba de la pantalla; lo pinta AvisoLlamados, en el marco. */
+function avisar(texto, tipo = "mal") {
+  emitir("menuflow:aviso", { texto, tipo });
+}
+
+// La alerta (AvisoLlamados) y este salón responden con las mismas funciones:
+// responder en uno cambia el otro sin esperar al siguiente sondeo, y un
+// llamado nuevo recarga el salón de inmediato.
+function alCambiarLlamado({ detail: { id, estado } }) {
+  version += 1;
+  if (estado === "atendido") atendidos.add(id);
+  else atendidos.delete(id);
+  const mesa = mesas.value.find((m) => m.llamado?.id === id);
+  if (mesa) mesa.llamado = estado === "atendido" ? null : { ...mesa.llamado, estado };
+  // Volvió atrás (no hubo red) y ya se había quitado: se pide otra vez.
+  else if (estado !== "atendido") cargar();
+}
+
+/* --- Mesero de la mesa y pedido directo (SPEC-028, C y D) ----------------------- */
+
+/**
+ * Habilitar deja que la mesa mande su pedido a cocina desde su celular. El
+ * backend la liga a quien la habilita y cierra su llamado: si el mesero ya
+ * está ahí, no tiene que atenderlo aparte.
+ */
+function cambiarPedidoDirecto(m, habilitado) {
+  const antes = { pedido_habilitado: m.pedido_habilitado, llamado: m.llamado };
+  m.pedido_habilitado = habilitado;
+  if (habilitado) m.llamado = null;
+  return conAccion(async () => {
+    try {
+      await habilitarPedidoDirecto(m.codigo, habilitado);
+    } catch (e) {
+      Object.assign(m, antes);
+      avisar(e.response?.data?.detalle || `No se pudo cambiar ${m.nombre}. Revisa la conexión e inténtalo de nuevo.`);
     }
-  } finally {
-    enVuelo -= 1;
-  }
+  });
 }
 
-// El aviso flotante (AvisoLlamados) y este salón se cuentan lo que pasa:
-// atender en uno apaga el otro sin esperar al siguiente sondeo, y un llamado
-// nuevo recarga el salón de inmediato.
-function avisarAtendido(id) {
-  window.dispatchEvent(new CustomEvent("menuflow:llamado-atendido", { detail: { id } }));
-}
-
-function alAtenderFuera(evento) {
-  atendidos.add(evento.detail?.id);
-  for (const m of mesas.value) {
-    if (m.llamado?.id === evento.detail?.id) m.llamado = null;
-  }
+function tomar(m) {
+  return conAccion(async () => {
+    try {
+      await tomarMesa(m.codigo);
+      avisar(`${m.nombre} ahora es tuya`, "bien");
+    } catch (e) {
+      avisar(e.response?.data?.detalle || `No se pudo tomar ${m.nombre}. Revisa la conexión e inténtalo de nuevo.`);
+    }
+  });
 }
 
 /* --- Domicilios ------------------------------------------------------------- */
@@ -373,16 +469,23 @@ async function aplicar(codigo, estado, { ofrecerDeshacer = true } = {}) {
   mesa.estado_desde = new Date().toISOString();
 
   enVuelo += 1;
+  version += 1;
   try {
     const actualizada = await cambiarEstadoMesa(codigo, estado);
     // Solo lo que esta llamada sabe; el llamado y la cuenta los trae el salón.
     mesa.estado = actualizada?.estado ?? estado;
     mesa.estado_desde = actualizada?.estado_desde ?? mesa.estado_desde;
+    // Liberar suelta al mesero y cierra el pedido desde la mesa (SPEC-028 C6).
+    if (estado === "libre") {
+      mesa.mesero = null;
+      mesa.pedido_habilitado = false;
+    }
     if (ofrecerDeshacer) ofrecerRevertir(mesa, anterior);
   } catch {
     mesa.estado = anterior;
   } finally {
     enVuelo -= 1;
+    version += 1;
   }
 }
 
@@ -441,7 +544,8 @@ onMounted(() => {
   document.addEventListener("visibilitychange", alVolver);
   document.addEventListener("keydown", alTeclado);
   window.addEventListener("menuflow:llamado-nuevo", cargar);
-  window.addEventListener("menuflow:llamado-atendido", alAtenderFuera);
+  window.addEventListener("menuflow:salon-cambio", cargar);
+  window.addEventListener("menuflow:llamado", alCambiarLlamado);
 });
 onUnmounted(() => {
   clearInterval(reloj);
@@ -450,7 +554,8 @@ onUnmounted(() => {
   document.removeEventListener("visibilitychange", alVolver);
   document.removeEventListener("keydown", alTeclado);
   window.removeEventListener("menuflow:llamado-nuevo", cargar);
-  window.removeEventListener("menuflow:llamado-atendido", alAtenderFuera);
+  window.removeEventListener("menuflow:salon-cambio", cargar);
+  window.removeEventListener("menuflow:llamado", alCambiarLlamado);
   if (bloqueada) liberarScroll();
 });
 </script>
@@ -522,10 +627,17 @@ onUnmounted(() => {
       >
         <div
           v-for="m in llamados" :key="m.llamado.id"
-          class="flex flex-wrap items-center gap-3 rounded-[18px] bg-white p-3.5 shadow-[0_0_0_2px_#B00020,0_8px_24px_rgba(176,0,32,.12)] sm:gap-3.5 sm:px-4"
+          class="flex flex-wrap items-center gap-3 rounded-[18px] bg-white p-3.5 sm:gap-3.5 sm:px-4"
+          :class="esperando(m.llamado)
+            ? 'shadow-[0_0_0_2px_#B00020,0_8px_24px_rgba(176,0,32,.12)]'
+            : 'shadow-[0_0_0_1.5px_#047857]'"
         >
-          <span class="grid size-10 flex-none place-items-center rounded-xl bg-alerta text-white" aria-hidden="true">
-            <svg v-if="m.llamado.motivo === 'cuenta'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" /></svg>
+          <span
+            class="grid size-10 flex-none place-items-center rounded-xl text-white"
+            :class="esperando(m.llamado) ? 'bg-alerta' : 'bg-emerald-700'" aria-hidden="true"
+          >
+            <svg v-if="!esperando(m.llamado)" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6" /></svg>
+            <svg v-else-if="m.llamado.motivo === 'cuenta'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" /></svg>
             <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
           </span>
           <span class="min-w-0 flex-1 basis-40">
@@ -533,10 +645,15 @@ onUnmounted(() => {
             <span class="mt-0.5 block text-[14px] text-panel-tinta/65">{{ detalleLlamado(m) }}</span>
           </span>
           <button
-            v-if="puedeAtender"
-            @click="atender(m)"
+            v-if="puedeAtender && esperando(m.llamado)"
+            @click="responder(m, irEnCamino)"
             class="pulsa min-h-11 w-full flex-none cursor-pointer rounded-xl bg-alerta px-5 font-extrabold text-white sm:w-auto"
-          >Voy para allá</button>
+          >Voy en camino</button>
+          <button
+            v-else-if="puedeAtender && loLlevoYo(m)"
+            @click="responder(m, cerrarLlamado)"
+            class="pulsa min-h-11 w-full flex-none cursor-pointer rounded-xl bg-panel-marca px-5 font-extrabold text-white sm:w-auto"
+          >Ya los atendí</button>
         </div>
       </TransitionGroup>
 
@@ -556,7 +673,7 @@ onUnmounted(() => {
           <button
             v-for="m in z.mesas" :key="m.codigo"
             @click="codigoAbierto = m.codigo"
-            :aria-label="`${m.nombre}, ${estilo(estadoVisible(m)).etiqueta}`"
+            :aria-label="descripcionDe(m)"
             class="ficha pulsa cursor-pointer"
             :class="[estilo(estadoVisible(m)).ficha, { llama: estadoVisible(m) === 'llamando' }]"
           >
@@ -565,6 +682,16 @@ onUnmounted(() => {
               <span class="size-2 flex-none rounded-full" :class="estilo(estadoVisible(m)).punto"></span>
               {{ estilo(estadoVisible(m)).etiqueta }}
             </span>
+            <!-- De quién es la mesa: se lee al pasar, sin abrirla -->
+            <span v-if="m.mesero" class="flex max-w-full items-center gap-1 text-[13px] leading-tight font-bold">
+              <svg class="flex-none" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4.5 20.5c1-4 4-6 7.5-6s6.5 2 7.5 6" /></svg>
+              <span class="truncate">{{ soyYo(m.mesero) ? "Tú" : m.mesero.nombre }}</span>
+            </span>
+            <!-- Mesa habilitada: lo dice con palabras; el borde solo la acompaña -->
+            <span
+              v-if="m.pedido_habilitado"
+              class="max-w-full rounded-full px-2 py-[3px] text-[12px] leading-tight font-extrabold ring-[1.5px] ring-current ring-inset"
+            >Puede pedir</span>
             <span v-if="pieDe(m)" class="mt-auto text-[12px] font-semibold opacity-70">{{ pieDe(m) }}</span>
           </button>
         </div>
@@ -663,25 +790,67 @@ onUnmounted(() => {
           <template v-if="mesaAbierta.cuenta_total > 0"> · va {{ moneda.format(mesaAbierta.cuenta_total) }}</template>
         </p>
 
-        <!-- El llamado de la mesa, si lo hay: atenderlo es un toque -->
-        <div
-          v-if="mesaAbierta.llamado"
-          class="mb-3 flex flex-wrap items-center gap-3 rounded-2xl bg-alerta/6 p-3.5 ring-2 ring-alerta"
-        >
-          <span class="min-w-0 flex-1 basis-40">
-            <span class="block font-extrabold text-alerta">
-              {{ mesaAbierta.llamado.motivo === "cuenta" ? "Pide la cuenta" : "Está llamando" }}
-            </span>
-            <span class="block text-[13px] text-panel-tinta/65">
-              {{ mesaAbierta.llamado.destinatario_nombre ? `Para ${mesaAbierta.llamado.destinatario_nombre}` : "Para cualquier mesero" }}
-              · {{ haceCuanto(mesaAbierta.llamado.creado) }}
-            </span>
+        <!-- De quién es la mesa y, si es de otro, cómo pasarla a mi nombre -->
+        <div class="mb-3 flex min-h-[52px] flex-wrap items-center gap-x-3 gap-y-1 rounded-[14px] bg-black/4 py-1 pr-1 pl-4">
+          <span class="min-w-0 flex-1 basis-36 py-1.5 text-[15px] leading-snug font-bold text-panel-tinta">
+            <template v-if="!mesaAbierta.mesero">Todavía sin mesero</template>
+            <template v-else-if="soyYo(mesaAbierta.mesero)">La atiendes tú</template>
+            <template v-else>La atiende {{ mesaAbierta.mesero.nombre }}</template>
           </span>
           <button
-            v-if="puedeAtender"
-            @click="atender(mesaAbierta)"
-            class="pulsa min-h-11 flex-none cursor-pointer rounded-xl bg-alerta px-5 font-extrabold text-white"
-          >Atendido</button>
+            v-if="puedePedidos && mesaAbierta.mesero && !soyYo(mesaAbierta.mesero)"
+            @click="tomar(mesaAbierta)"
+            class="pulsa min-h-11 flex-none cursor-pointer rounded-[11px] bg-white px-4 text-[14px] font-extrabold text-panel-marca shadow-[0_1px_3px_rgba(0,0,0,.14)]"
+          >Tomar esta mesa</button>
+        </div>
+
+        <!-- El llamado de la mesa, si lo hay: responderlo es un toque -->
+        <div
+          v-if="mesaAbierta.llamado"
+          class="mb-3 rounded-2xl p-3.5 ring-2"
+          :class="esperando(mesaAbierta.llamado) ? 'bg-alerta/6 ring-alerta' : 'bg-emerald-50 ring-emerald-700'"
+        >
+          <span
+            class="block text-[17px] leading-tight font-extrabold"
+            :class="esperando(mesaAbierta.llamado) ? 'text-alerta' : 'text-emerald-900'"
+          >{{ tituloLlamado(mesaAbierta) }}</span>
+          <span class="mt-0.5 block text-[14px] text-panel-tinta/70 first-letter:uppercase">
+            {{ paraQuien(mesaAbierta) }} · {{ haceCuanto(mesaAbierta.llamado.creado) }}
+          </span>
+          <div
+            v-if="puedeAtender && (esperando(mesaAbierta.llamado) || loLlevoYo(mesaAbierta))"
+            class="mt-3 flex flex-wrap gap-2"
+          >
+            <button
+              v-if="esperando(mesaAbierta.llamado)"
+              @click="responder(mesaAbierta, irEnCamino)"
+              class="pulsa min-h-12 flex-1 basis-36 cursor-pointer rounded-xl bg-alerta px-4 text-[15px] font-extrabold text-white"
+            >Voy en camino</button>
+            <button
+              @click="responder(mesaAbierta, cerrarLlamado)"
+              class="pulsa min-h-12 flex-1 basis-36 cursor-pointer rounded-xl px-4 text-[15px] font-extrabold"
+              :class="esperando(mesaAbierta.llamado) ? 'bg-white text-panel-tinta ring-1 ring-black/15' : 'bg-panel-marca text-white'"
+            >Ya los atendí</button>
+          </div>
+        </div>
+
+        <!-- Pedido directo (SPEC-028 §C): solo si el local lo tiene encendido -->
+        <div v-if="pedidoDirecto && puedePedidos" class="mb-3">
+          <button
+            v-if="!mesaAbierta.pedido_habilitado"
+            @click="cambiarPedidoDirecto(mesaAbierta, true)"
+            class="pulsa min-h-[56px] w-full cursor-pointer rounded-[14px] bg-emerald-50 px-4 py-2.5 text-[16px] leading-tight font-extrabold text-panel-marca ring-2 ring-panel-marca ring-inset"
+          >Habilitar mesa para hacer pedido automático</button>
+          <div v-else class="rounded-2xl bg-emerald-50 p-3.5 ring-1 ring-emerald-700/40">
+            <p role="status" class="text-[15px] leading-snug font-extrabold text-emerald-900">Esta mesa puede pedir desde su celular</p>
+            <p class="mt-0.5 text-[14px] leading-snug text-panel-tinta/75">
+              El pedido llega directo a cocina y te avisamos. Se cierra solo al cobrar o liberar la mesa.
+            </p>
+            <button
+              @click="cambiarPedidoDirecto(mesaAbierta, false)"
+              class="pulsa mt-3 min-h-11 w-full cursor-pointer rounded-xl bg-white px-4 text-[15px] font-extrabold text-panel-tinta ring-1 ring-black/15"
+            >Quitar pedido automático</button>
+          </div>
         </div>
 
         <div v-if="puedeCambiar" class="mb-2.5 grid grid-cols-3 gap-2">

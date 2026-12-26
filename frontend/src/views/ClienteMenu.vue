@@ -14,6 +14,7 @@ import { obtenerConfiguracionPublica } from "../api/configuracion";
 import { listarCategorias, listarPlatos, listarObservacionesRapidas } from "../api/menu";
 import { validarMesa } from "../api/pedidos";
 import { useCarritoStore } from "../stores/carrito";
+import { useMesaVivaStore } from "../stores/mesaViva";
 import { aplicarTemaCliente, formatearMoneda } from "../lib/tema";
 import { useHeroParallax } from "../lib/useHeroParallax";
 import { prepararEntradaLateral } from "../lib/useEntradaLateral";
@@ -28,6 +29,7 @@ import { consultaSinHoja } from "../lib/enlacePlato";
 const route = useRoute();
 const router = useRouter();
 const carrito = useCarritoStore();
+const vivo = useMesaVivaStore();
 
 const config = ref({});
 const categorias = ref([]);
@@ -156,6 +158,24 @@ function avisar(texto) {
   avisoHoja.value = texto;
   temporizadorAviso = setTimeout(() => { avisoHoja.value = ""; }, 6000);
 }
+
+/**
+ * El mesero acaba de habilitar la mesa (SPEC-028 §C). Con el carrito abierto
+ * lo dice el carrito; si ya venía habilitada al entrar, lo dice la barra.
+ */
+watch(() => ({ ...vivo.directo }), (ahora, antes) => {
+  if (!antes.sabido || carritoAbierto.value) return;
+  if (ahora.habilitado && !antes.habilitado) {
+    avisar(carrito.totalUnidades
+      ? "¡Listo! Su mesa ya puede pedir. Abra «Ver pedido» y envíelo a cocina."
+      : "¡Listo! Su mesa ya puede pedir. Escoja sus platos y envíelos a cocina.");
+  }
+});
+
+// Cerró el carrito mientras se enviaba: el resultado no puede quedarse sin decir.
+watch(() => carrito.ultimoPedido, (pedido) => {
+  if (pedido && !carritoAbierto.value) avisar("Su pedido ya está en cocina.");
+});
 
 /** La página queda en la tarjeta del plato; sin animación con prefers-reduced-motion. */
 function mostrarTarjeta(id) {

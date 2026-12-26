@@ -17,6 +17,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { cerrarTurno } from "../../api/caja";
 import { formatearMoneda } from "../../lib/tema";
+import BotonImprimir from "../BotonImprimir.vue";
 import CampoMonto from "./CampoMonto.vue";
 import PasosAsistente from "./PasosAsistente.vue";
 
@@ -151,6 +152,7 @@ async function continuar() {
         : null,
     );
     exito.value = {
+      turnoId: turno.value.id,
       titulo: `Turno de ${nombreCorto.value} cerrado · ${resultado.value.texto.toLowerCase()}`,
       lineas: cierraCajon.value
         ? [`En el cajón quedan ${formatearMoneda(base.value)} de base para mañana.`,
@@ -180,9 +182,14 @@ async function continuar() {
     >
       <p class="text-[20px] font-extrabold">{{ exito.titulo }}</p>
       <p v-for="l in exito.lineas" :key="l" class="mt-1.5">{{ l }}</p>
+      <!-- El papel del cierre (SPEC-028): el turno ya quedó cerrado, salga o no. -->
+      <BotonImprimir
+        papel="cierre_turno" :id="exito.turnoId"
+        class="mt-5 min-h-12 rounded-2xl border border-marca/30 bg-white px-5 font-bold text-marca"
+      >Imprimir el cierre</BotonImprimir>
       <button
         v-if="turnos.length" type="button" @click="exito = null"
-        class="mt-5 min-h-12 cursor-pointer rounded-2xl bg-marca px-5 font-bold text-white"
+        class="mt-3 min-h-12 cursor-pointer rounded-2xl bg-marca px-5 font-bold text-white"
       >Cerrar otro turno</button>
     </div>
 

@@ -15,6 +15,15 @@ class Estacion(models.Model):
         help_text="A dónde caen las categorías sin estación asignada (SPEC-005)",
     )
 
+    # Cada estación escoge pantalla, papel o los dos (SPEC-028, A). Sin
+    # pantalla, sus comandas no salen en el tablero ni frenan la entrega,
+    # salvo que el papel no haya salido: ver `estaciones/papel.py`.
+    impresora = models.ForeignKey(
+        "impresion.Impresora", on_delete=models.SET_NULL, related_name="estaciones",
+        null=True, blank=True,
+    )
+    usa_pantalla = models.BooleanField(default=True)
+
     class Meta:
         ordering = ["orden", "nombre"]
 

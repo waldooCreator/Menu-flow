@@ -1,25 +1,29 @@
 <script setup>
 /**
- * Barra inferior del cliente (SPEC-027 §3 y §4): dónde está y, si está en
- * una mesa, cómo llamar al mesero.
+ * Barra inferior del cliente (SPEC-027 §3 y §4, SPEC-028 B y C): dónde está
+ * y, si está en una mesa, cómo llamar al mesero.
  *
  * - Entró por el QR de una mesa: «Mesa 7 · Primer piso» y el botón «Llamar
  *   al mesero», que abre una hoja con «Llamar al mesero» y «Pedir la cuenta».
- *   Después del toque la barra dice en qué va: «Avisamos a tu mesero» (o «al
- *   personal», si la mesa todavía no tiene mesero) y, cuando alguien lo
- *   atiende, «Ya viene».
+ *   Después del toque la barra dice en qué va: «Avisamos a su mesero» (o «al
+ *   personal», si no hay mesero con turno) y, cuando responde, «Su mesero va
+ *   en camino». Al atenderla vuelve a ofrecer llamar.
+ * - Con el pedido directo encendido (SPEC-028 §C) dice además si la mesa ya
+ *   puede pedir sola o si hay que llamar al mesero para eso.
  * - Entró por el enlace general: «Domicilio», sin botón — no hay mesero a
  *   quien llamar.
  *
  * Fija, translúcida y siempre visible: el menú pasa por debajo. La página
- * reserva su alto abajo para que no tape nada.
+ * reserva su alto abajo para que no tape nada. Por estar siempre, es quien
+ * enciende y apaga la consulta del estado de la mesa (`stores/mesaViva`).
  */
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useCarritoStore } from "../stores/carrito";
-import { llamarMesero, estadoLlamado } from "../api/pedidos";
+import { useMesaVivaStore } from "../stores/mesaViva";
 import { bloquearScroll, liberarScroll } from "../lib/bloqueoScroll";
 
 const carrito = useCarritoStore();
+const vivo = useMesaVivaStore();
 
 const esMesa = computed(() => !!carrito.mesaCodigo);
 const lugar = computed(() =>
@@ -27,122 +31,38 @@ const lugar = computed(() =>
 );
 
 const hojaAbierta = ref(false);
-const llamado = ref(null); // { id, motivo, estado, creado, atendido_en, a_tu_mesero }
-const enviando = ref(null); // el motivo que va por la red
-const error = ref("");
+const fase = computed(() => vivo.fase);
 
-// «Ya viene» se muestra un rato y luego la barra vuelve a ofrecer llamar:
-// la mesa puede necesitar algo otra vez más tarde.
-const MOSTRAR_YA_VIENE_MS = 90_000;
-
-const fase = computed(() => {
-  const l = llamado.value;
-  if (!l) return "nada";
-  if (l.estado === "pendiente") return "pendiente";
-  if (l.estado === "atendido" && l.atendido_en
-      && Date.now() - new Date(l.atendido_en).getTime() < MOSTRAR_YA_VIENE_MS) return "atendido";
-  return "nada";
+/** Debajo del nombre de la mesa: lo que está pasando ahora, si pasa algo. */
+const subtitulo = computed(() => {
+  if (fase.value !== "nada") return vivo.textoFase;
+  if (!vivo.directo.activo) return "";
+  return vivo.directo.habilitado ? "Ya puede pedir desde aquí" : "Llame al mesero para pedir";
 });
 
-const textoAviso = computed(() =>
-  llamado.value?.a_tu_mesero ? "Avisamos a tu mesero" : "Avisamos al personal",
+const textoMotivo = computed(() => {
+  const cuenta = vivo.llamado?.motivo === "cuenta";
+  if (fase.value === "en_camino") return cuenta ? "Le lleva la cuenta a su mesa." : "Ya sabe que lo necesita.";
+  return cuenta ? "Le traen la cuenta en un momento." : "Alguien viene a su mesa en un momento.";
+});
+
+const paraQueLlamar = computed(() =>
+  vivo.directo.activo && !vivo.directo.habilitado
+    ? "Para que le habilite el pedido o lo que necesite"
+    : "Para pedir algo más o lo que necesite",
 );
-const textoMotivo = computed(() =>
-  llamado.value?.motivo === "cuenta" ? "Te traen la cuenta en un momento." : "Alguien viene a tu mesa en un momento.",
-);
 
-/* --- Llamar ---------------------------------------------------------------------- */
+watch(() => carrito.mesaCodigo, () => vivo.cambiarDeMesa());
 
-async function llamar(motivo) {
-  if (enviando.value) return;
-  error.value = "";
-  enviando.value = motivo;
-  try {
-    llamado.value = await llamarMesero(carrito.mesaCodigo, motivo);
-    vigilar();
-  } catch (e) {
-    const status = e.response?.status;
-    if (status === 429) {
-      const s = e.response.data?.reintentar_en;
-      error.value = s
-        ? `Ya avisamos hace un momento. Si nadie ha venido, vuelve a intentarlo en ${s} segundos.`
-        : "Ya avisamos hace un momento. Si nadie ha venido, vuelve a intentarlo en unos segundos.";
-    } else if (status === 404) {
-      error.value = "No pudimos avisar desde esta mesa. Hazle una seña a cualquier persona del personal.";
-    } else {
-      error.value = "No pudimos avisar. Revisa tu conexión e inténtalo de nuevo.";
-    }
-  } finally {
-    enviando.value = null;
-  }
-}
-
-/* --- Seguir el llamado hasta «Ya viene» -------------------------------------- */
-
-let sondeo = null;
-let temporizadorFin = null;
-
-async function consultar() {
-  if (!carrito.mesaCodigo || document.hidden) return;
-  try {
-    const l = await estadoLlamado(carrito.mesaCodigo);
-    llamado.value = l;
-    if (!l || l.estado !== "pendiente") {
-      detener();
-      programarFin();
-    }
-  } catch {
-    // Se reintenta en la siguiente vuelta; la barra conserva lo último sabido.
-  }
-}
-
-function vigilar() {
-  detener();
-  sondeo = setInterval(consultar, 4000);
-}
-
-function detener() {
-  clearInterval(sondeo);
-  sondeo = null;
-}
-
-/** Cuando «Ya viene» caduca, la barra vuelve sola a «Llamar al mesero». */
-function programarFin() {
-  clearTimeout(temporizadorFin);
-  const l = llamado.value;
-  if (l?.estado !== "atendido" || !l.atendido_en) return;
-  const resta = MOSTRAR_YA_VIENE_MS - (Date.now() - new Date(l.atendido_en).getTime());
-  if (resta > 0) temporizadorFin = setTimeout(() => (llamado.value = null), resta);
-}
-
-/** Al volver a la pestaña se pregunta de una: pudo haber llegado el mesero. */
-function alVolver() {
-  if (!document.hidden && sondeo) consultar();
-}
-
-/**
- * Al entrar (o recargar) se pregunta si la mesa ya tenía un llamado en curso:
- * quien recargó la página no tiene por qué volver a llamar.
- */
-async function retomar() {
-  detener();
-  llamado.value = null;
-  if (!carrito.mesaCodigo) return;
-  try {
-    llamado.value = await estadoLlamado(carrito.mesaCodigo);
-    if (llamado.value?.estado === "pendiente") vigilar();
-    else programarFin();
-  } catch {
-    // Sin estado previo: la barra ofrece llamar, que es lo seguro.
-  }
-}
-
-watch(() => carrito.mesaCodigo, retomar);
+// El mesero ya atendió: la hoja que decía «va en camino» no tiene más que decir.
+watch(fase, (ahora) => {
+  if (ahora === "nada" && hojaAbierta.value) cerrarHoja();
+});
 
 /* --- Hoja -------------------------------------------------------------------------- */
 
 function abrirHoja() {
-  error.value = "";
+  vivo.errorLlamado = "";
   hojaAbierta.value = true;
 }
 
@@ -157,15 +77,12 @@ function alTeclado(e) {
 }
 
 onMounted(() => {
-  retomar();
-  document.addEventListener("visibilitychange", alVolver);
+  vivo.encender();
   document.addEventListener("keydown", alTeclado);
 });
 
 onUnmounted(() => {
-  detener();
-  clearTimeout(temporizadorFin);
-  document.removeEventListener("visibilitychange", alVolver);
+  vivo.apagar();
   document.removeEventListener("keydown", alTeclado);
   if (hojaAbierta.value) liberarScroll();
 });
@@ -175,7 +92,7 @@ onUnmounted(() => {
   <!-- ===== La barra ===== -->
   <div
     class="vidrio fixed inset-x-0 bottom-0 z-40 border-t border-white/60 shadow-[0_-6px_24px_rgba(0,0,0,.08)]"
-    :aria-label="esMesa ? 'Tu mesa' : 'Pedido a domicilio'"
+    :aria-label="esMesa ? 'Su mesa' : 'Pedido a domicilio'"
     role="region"
   >
     <div class="mx-auto flex min-h-16 max-w-[1185px] items-center gap-3 px-4 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:px-6">
@@ -194,8 +111,9 @@ onUnmounted(() => {
       <p class="min-w-0 flex-1 leading-tight text-marca">
         <template v-if="esMesa">
           <strong class="block truncate text-[15px] font-semibold">{{ lugar }}</strong>
-          <span v-if="fase === 'pendiente'" class="block truncate text-[12.5px] text-marca/70">{{ textoAviso }}</span>
-          <span v-else-if="fase === 'atendido'" class="block truncate text-[12.5px] text-marca/70">Ya viene</span>
+          <!-- Dos renglones si hace falta: en 360 px el botón deja poco ancho,
+               y «Llame al mesero para…» cortado no dice nada. -->
+          <span v-if="subtitulo" role="status" class="line-clamp-2 text-[12.5px] leading-tight text-marca/80">{{ subtitulo }}</span>
         </template>
         <template v-else>
           <strong class="block truncate text-[15px] font-semibold">Domicilio</strong>
@@ -214,9 +132,9 @@ onUnmounted(() => {
           <span class="punto-vivo size-2.5 rounded-full bg-acento ring-1 ring-marca/40" aria-hidden="true"></span>
           Avisado
         </template>
-        <template v-else-if="fase === 'atendido'">
+        <template v-else-if="fase === 'en_camino'">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>
-          Ya viene
+          En camino
         </template>
         <template v-else>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
@@ -239,57 +157,69 @@ onUnmounted(() => {
       <div class="mx-auto mb-4 h-[5px] w-10 rounded-full bg-marca/20" aria-hidden="true"></div>
 
       <!-- Ya avisado: en qué va -->
-      <div v-if="fase !== 'nada'" class="py-2 text-center" role="status">
-        <span
-          class="mx-auto mb-4 grid size-16 place-items-center rounded-full"
-          :class="fase === 'atendido' ? 'bg-marca text-lienzo' : 'bg-acento text-tinta'"
-          aria-hidden="true"
-        >
-          <svg v-if="fase === 'atendido'" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7" /></svg>
-          <svg v-else class="campana" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
-        </span>
-        <h2 id="hoja-mesero-titulo" class="font-display text-[30px] leading-tight font-light">
-          {{ fase === "atendido" ? "Ya viene" : textoAviso }}
-        </h2>
-        <p class="mx-auto mt-2 max-w-80 text-[15px] leading-snug text-marca/70">
-          {{ fase === "atendido" ? "Tu mesero va para tu mesa." : textoMotivo }}
-        </p>
+      <div v-if="fase !== 'nada'" class="py-2 text-center">
+        <div role="status">
+          <span
+            class="mx-auto mb-4 grid size-16 place-items-center rounded-full"
+            :class="fase === 'en_camino' ? 'bg-marca text-lienzo' : 'bg-acento text-tinta'"
+            aria-hidden="true"
+          >
+            <svg v-if="fase === 'en_camino'" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7" /></svg>
+            <svg v-else class="campana" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
+          </span>
+          <h2 id="hoja-mesero-titulo" class="font-display text-[30px] leading-tight font-light">{{ vivo.textoFase }}</h2>
+          <p class="mx-auto mt-2 max-w-80 text-[15px] leading-snug text-marca/75">{{ textoMotivo }}</p>
+        </div>
         <button
           @click="cerrarHoja"
           class="pulsa mt-6 min-h-13 w-full cursor-pointer rounded-full bg-marca text-[13px] font-semibold tracking-[0.06em] text-lienzo uppercase"
         >Listo</button>
+
+        <!-- El mesero puede olvidar marcar «Ya los atendí»: la mesa no puede
+             quedarse sin cómo volver a llamar ni pedir la cuenta. -->
+        <div v-if="fase === 'en_camino'" class="mt-3 grid grid-cols-2 gap-2">
+          <button
+            @click="vivo.llamar('atencion')" :disabled="!!vivo.llamando"
+            class="pulsa min-h-12 cursor-pointer rounded-full px-2 text-[14px] font-semibold ring-1 ring-marca/30 disabled:opacity-60"
+          >{{ vivo.llamando === "atencion" ? "Avisando…" : "Volver a llamar" }}</button>
+          <button
+            @click="vivo.llamar('cuenta')" :disabled="!!vivo.llamando"
+            class="pulsa min-h-12 cursor-pointer rounded-full px-2 text-[14px] font-semibold ring-1 ring-marca/30 disabled:opacity-60"
+          >{{ vivo.llamando === "cuenta" ? "Avisando…" : "Pedir la cuenta" }}</button>
+        </div>
+        <p v-if="vivo.errorLlamado" class="mt-3 text-[14px] leading-snug font-semibold text-marca" role="alert">{{ vivo.errorLlamado }}</p>
       </div>
 
       <!-- Todavía no: las dos opciones -->
       <div v-else>
-        <h2 id="hoja-mesero-titulo" class="font-display text-[30px] leading-tight font-light">¿Qué necesitas?</h2>
-        <p class="mt-1 mb-5 text-[14px] text-marca/65">{{ lugar }}</p>
+        <h2 id="hoja-mesero-titulo" class="font-display text-[30px] leading-tight font-light">¿Qué necesita?</h2>
+        <p class="mt-1 mb-5 text-[14px] text-marca/70">{{ lugar }}</p>
 
         <div class="grid gap-2.5">
           <button
-            @click="llamar('atencion')" :disabled="!!enviando"
-            class="pulsa flex min-h-16 w-full cursor-pointer items-center gap-3.5 rounded-[18px] bg-marca px-5 text-left text-lienzo disabled:opacity-60"
+            @click="vivo.llamar('atencion')" :disabled="!!vivo.llamando"
+            class="pulsa flex min-h-16 w-full cursor-pointer items-center gap-3.5 rounded-[18px] bg-marca px-5 py-2.5 text-left text-lienzo disabled:opacity-60"
           >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
+            <svg class="flex-none" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
             <span class="flex-1">
-              <span class="block text-[16px] font-semibold">{{ enviando === "atencion" ? "Avisando…" : "Llamar al mesero" }}</span>
-              <span class="block text-[13px] opacity-75">Para pedir algo más o lo que necesites</span>
+              <span class="block text-[16px] font-semibold">{{ vivo.llamando === "atencion" ? "Avisando…" : "Llamar al mesero" }}</span>
+              <span class="block text-[13px] opacity-80">{{ paraQueLlamar }}</span>
             </span>
           </button>
           <button
-            @click="llamar('cuenta')" :disabled="!!enviando"
-            class="pulsa flex min-h-16 w-full cursor-pointer items-center gap-3.5 rounded-[18px] border-2 border-marca px-5 text-left disabled:opacity-60"
+            @click="vivo.llamar('cuenta')" :disabled="!!vivo.llamando"
+            class="pulsa flex min-h-16 w-full cursor-pointer items-center gap-3.5 rounded-[18px] border-2 border-marca px-5 py-2.5 text-left disabled:opacity-60"
           >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" /></svg>
+            <svg class="flex-none" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" /></svg>
             <span class="flex-1">
-              <span class="block text-[16px] font-semibold">{{ enviando === "cuenta" ? "Avisando…" : "Pedir la cuenta" }}</span>
-              <span class="block text-[13px] opacity-70">Te la traen a la mesa</span>
+              <span class="block text-[16px] font-semibold">{{ vivo.llamando === "cuenta" ? "Avisando…" : "Pedir la cuenta" }}</span>
+              <span class="block text-[13px] opacity-75">Se la traen a la mesa</span>
             </span>
           </button>
         </div>
 
-        <p v-if="error" class="mt-4 rounded-2xl bg-alerta/8 px-4 py-3 text-[14px] leading-snug font-semibold text-alerta" role="alert">
-          {{ error }}
+        <p v-if="vivo.errorLlamado" class="mt-4 rounded-2xl bg-alerta/8 px-4 py-3 text-[14px] leading-snug font-semibold text-alerta" role="alert">
+          {{ vivo.errorLlamado }}
         </p>
 
         <button

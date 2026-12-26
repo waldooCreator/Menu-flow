@@ -471,7 +471,16 @@ def cerrar_turno(turno, efectivo_contado, observacion="", autor=None,
                 f"No puedes dejar {pesos(base_dejada)} de base si contaste "
                 f"{pesos(efectivo_contado)}.")
 
+    from pedidos.models import Mesa
+
     with transaction.atomic():
+        # SPEC-028: sus mesas se bloquean ANTES que el turno y la caja, en el
+        # mismo orden que al cobrar (mesa → cuenta → caja → turno). Al revés,
+        # un cobro y un cierre simultáneos se esperarían el uno al otro.
+        mesas = list(
+            Mesa.objects.select_for_update().filter(mesero=turno.responsable_id).order_by("pk")
+        )
+
         # Mismo patrón que en las cuentas. Aquí no se duplica dinero, pero un
         # doble cierre pisaría el efectivo contado del primero con el del
         # segundo y el cuadre diría otra cosa que la que se contó.
@@ -492,6 +501,11 @@ def cerrar_turno(turno, efectivo_contado, observacion="", autor=None,
         turno.save(update_fields=["estado", "cerrado_en", "efectivo_contado",
                                   "base_dejada", "observacion_cierre",
                                   "cerrado_por"])
+
+        # Quien se va suelta sus mesas (SPEC-028, D3): el siguiente llamado va
+        # a alguien que sí está. Solo se suelta a la persona: si la mesa podía
+        # pedir directo, sigue pudiendo, y la recibe otro mesero en turno.
+        Mesa.objects.filter(pk__in=[m.pk for m in mesas]).update(mesero=None)
     return turno
 
 
@@ -622,7 +636,16 @@ def cerrar_cuenta(cuenta, usuario, medio_pago_id, aplica_propina=None, liberar_m
     if medio is None:
         raise OperacionInvalida("Indica con qué medio de pago se cobró.")
 
+    from pedidos.models import Llamado, Mesa
+
     with transaction.atomic():
+        # La mesa primero, igual que al entrar un pedido (SPEC-028). Desde que
+        # el cliente puede pedir directo, «enviar a cocina» y «cobrar» pueden
+        # coincidir: con la mesa bloqueada, o el pedido entra antes y se cobra,
+        # o entra después y ya no está habilitada. Nunca servido y sin cobrar.
+        if cuenta.mesa_id:
+            Mesa.objects.select_for_update().get(pk=cuenta.mesa_id)
+
         # La cuenta se RELEE bloqueada, y el estado se comprueba AQUÍ dentro.
         #
         # Comprobarlo antes de la transacción, sobre el objeto que llegó de la
@@ -689,10 +712,15 @@ def cerrar_cuenta(cuenta, usuario, medio_pago_id, aplica_propina=None, liberar_m
             cuenta=cuenta,
         )
 
-        if liberar_mesa and cuenta.mesa_id:
-            from pedidos.models import Mesa
-
-            cuenta.mesa.cambiar_estado(Mesa.LIBRE)
+        if cuenta.mesa_id:
+            if liberar_mesa:
+                cuenta.mesa.cambiar_estado(Mesa.LIBRE)
+            else:
+                # Pago anticipado: siguen sentados, pero esta visita ya se
+                # cobró (SPEC-028). No hay «otra cuenta abierta» que mirar: la
+                # base solo deja una por mesa. Si pidieron la cuenta, ya está.
+                cuenta.mesa.terminar_visita()
+                cuenta.mesa.cerrar_llamados(por=usuario, motivo=Llamado.CUENTA)
 
     return cuenta
 

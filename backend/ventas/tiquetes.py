@@ -59,10 +59,15 @@ def ventas_filtradas(parametros, incluir_anuladas=True):
     return qs
 
 
-def configuracion_tiquete(request):
+def configuracion_tiquete(request=None):
+    """
+    El encabezado del tiquete. Sin `request` (SPEC-028: el recibo que sale
+    solo al cobrar no nace de una petición) el logo queda con su ruta tal
+    cual: las impresoras de tiquetes solo reciben texto.
+    """
     cfg = obtener_configuracion()
     logo = cfg.get("logo-tiquete", "")
-    if logo.startswith(settings.MEDIA_URL):
+    if request is not None and logo.startswith(settings.MEDIA_URL):
         logo = request.build_absolute_uri(logo)
     return {
         "nombre": cfg.get("nombre-restaurante", ""),
@@ -77,7 +82,7 @@ def configuracion_tiquete(request):
     }
 
 
-def datos_tiquete(cuenta, request):
+def datos_tiquete(cuenta, request=None):
     cuenta = Cuenta.objects.select_related(
         "mesa", "medio_pago", "cerrada_por", "anulada_por",
     ).prefetch_related("pedidos__detalles").get(pk=cuenta.pk)

@@ -12,9 +12,16 @@ from nucleo.roles import RolViewSet
 from pedidos.admin_mesas import MesaAdminViewSet
 from pedidos.llamados import (
     AtenderLlamadoView,
+    EnCaminoLlamadoView,
     EstadoLlamadoView,
     LlamadosPendientesView,
     LlamarMeseroView,
+)
+from pedidos.pedido_directo import (
+    EstadoPedidoDirectoView,
+    HabilitarPedidoView,
+    PedirDirectoView,
+    TomarMesaView,
 )
 from pedidos.push import ClavePublicaPushView, DesuscribirPushView, ProbarPushView, SuscribirPushView
 from pedidos.zonas import ZonaViewSet
@@ -110,7 +117,14 @@ urlpatterns = [
     path("mesas/<str:codigo>/llamar/", LlamarMeseroView.as_view(), name="mesa-llamar"),
     path("mesas/<str:codigo>/llamado/", EstadoLlamadoView.as_view(), name="mesa-llamado"),
     path("llamados/", LlamadosPendientesView.as_view(), name="llamado-listar"),
+    path("llamados/<int:pk>/en-camino/", EnCaminoLlamadoView.as_view(), name="llamado-en-camino"),
     path("llamados/<int:pk>/atender/", AtenderLlamadoView.as_view(), name="llamado-atender"),
+    # Pedido directo desde la mesa y mesero de la mesa (SPEC-028): los dos
+    # primeros son del cliente (públicos), los otros dos del salón.
+    path("mesas/<str:codigo>/pedido-directo/", EstadoPedidoDirectoView.as_view(), name="mesa-pedido-directo"),
+    path("mesas/<str:codigo>/pedir/", PedirDirectoView.as_view(), name="mesa-pedir"),
+    path("mesas/<str:codigo>/habilitar-pedido/", HabilitarPedidoView.as_view(), name="mesa-habilitar-pedido"),
+    path("mesas/<str:codigo>/tomar/", TomarMesaView.as_view(), name="mesa-tomar"),
     # Avisos al teléfono, Web Push (SPEC-027)
     path("push/clave-publica/", ClavePublicaPushView.as_view(), name="push-clave-publica"),
     path("push/suscribir/", SuscribirPushView.as_view(), name="push-suscribir"),
@@ -167,5 +181,7 @@ urlpatterns = [
     path("pedidos/<int:pk>/items/observacion/", CambiarObservacionView.as_view(), name="pedido-item-observacion"),
     # Varios cambios en una sola transaccion (el boton "Aplicar cambios")
     path("pedidos/<int:pk>/editar/", EditarPedidoLoteView.as_view(), name="pedido-editar-lote"),
+    # Impresoras y el programa que imprime en el local (SPEC-028, A)
+    path("", include("impresion.urls")),
     path("", include(router.urls)),
 ]

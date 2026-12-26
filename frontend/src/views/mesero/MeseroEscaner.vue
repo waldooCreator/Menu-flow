@@ -359,6 +359,11 @@ function reiniciar() {
         </ul>
       </div>
 
+      <!-- Puede ser una alergia: el mesero lo confirma con el cliente al frente. -->
+      <p v-if="pedido.comentario" class="mt-4 rounded-xl bg-amber-100 px-4 py-3 text-[15px] leading-snug font-bold break-words text-amber-900">
+        <span class="block text-[12px] font-semibold">El cliente dice</span>{{ pedido.comentario }}
+      </p>
+
       <ul class="my-4">
         <li
           v-for="it in pedido.items" :key="it.plato_id"

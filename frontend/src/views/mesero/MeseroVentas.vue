@@ -17,6 +17,7 @@ import {
   obtenerTiquete, obtenerTiquetes,
 } from "../../api/cuentas";
 import { listarCajas } from "../../api/caja";
+import { imprimir } from "../../api/impresion";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import { formatearMoneda } from "../../lib/tema";
@@ -60,6 +61,9 @@ const seleccionadas = ref(new Set());
 const tiquetes = ref([]);
 const tiqueteAbierto = ref(false);
 const cargandoTiquete = ref(false);
+const idsTiquetes = ref([]);       // las ventas de los tiquetes abiertos
+const imprimiendo = ref(false);
+const avisoImpresion = ref(null);  // { texto, error }
 const agrupacion = ref("medio_pago");
 const consolidado = ref(null);
 const cargandoConsolidado = ref(false);
@@ -174,6 +178,8 @@ async function abrirTiquetes(ids) {
   if (!ids.length) return;
   cargandoTiquete.value = true;
   tiqueteAbierto.value = true;
+  idsTiquetes.value = ids;
+  avisoImpresion.value = null;
   try {
     const respuesta = ids.length === 1
       ? { tiquetes: [await obtenerTiquete(ids[0])] }
@@ -188,7 +194,42 @@ async function abrirTiquetes(ids) {
   }
 }
 
-function imprimirTiquetes() {
+/**
+ * Primero, la impresora de caja (SPEC-028): el tiquete sale marcado «COPIA».
+ * Si no se puede —no hay impresora de caja, o el servidor no responde—, se
+ * abre la impresión del navegador, como siempre: quien tocó «Imprimir»
+ * quiere el papel, no una explicación.
+ */
+async function imprimirTiquetes() {
+  if (imprimiendo.value) return;
+  imprimiendo.value = true;
+  avisoImpresion.value = null;
+  const ids = [...idsTiquetes.value];
+  let enviados = 0;
+  for (const id of ids) {
+    try {
+      await imprimir("recibo", id);
+      enviados++;
+    } catch {
+      // Si ni el primero salió, no hay impresora de caja que valga. Si ya
+      // salieron otros, falla solo este (una venta anulada, por ejemplo).
+      if (!enviados) break;
+    }
+  }
+  imprimiendo.value = false;
+  if (!enviados) {
+    imprimirAqui();
+  } else if (enviados < ids.length) {
+    avisoImpresion.value = { texto: `Se enviaron ${enviados} de ${ids.length} a la impresora de caja. Los demás no salieron.`, error: true };
+  } else {
+    avisoImpresion.value = {
+      texto: ids.length === 1 ? "Enviado a la impresora de caja." : `${ids.length} tiquetes enviados a la impresora de caja.`,
+    };
+  }
+}
+
+/** La impresión del navegador, en la impresora de este equipo. */
+function imprimirAqui() {
   window.print();
 }
 
@@ -689,8 +730,19 @@ onMounted(async () => {
             <p v-if="t.estado === 'anulada'" class="mt-2 rounded-lg bg-alerta/10 px-3 py-2 text-center text-[12px] font-semibold text-alerta">ANULADO: {{ t.motivo_anulacion }}</p>
           </article>
         </div>
+        <div class="no-imprimir" role="status">
+          <p
+            v-if="avisoImpresion" class="mt-4 rounded-xl px-3.5 py-2.5 text-[13px] font-semibold"
+            :class="avisoImpresion.error ? 'bg-alerta/10 text-alerta' : 'bg-emerald-50 text-emerald-800'"
+          >{{ avisoImpresion.texto }}</p>
+          <!-- Se envió, pero la impresora puede estar apagada: queda la otra salida. -->
+          <button
+            v-if="avisoImpresion" type="button" @click="imprimirAqui"
+            class="mt-1 min-h-11 cursor-pointer px-1 text-[13px] font-semibold text-marca underline"
+          >¿No salió? Imprimir desde este equipo</button>
+        </div>
         <div v-if="!cargandoTiquete" class="no-imprimir mt-4 flex gap-2">
-          <button @click="imprimirTiquetes" class="min-h-11 flex-1 cursor-pointer rounded-xl bg-marca px-4 text-[13px] font-semibold text-lienzo">Imprimir</button>
+          <button @click="imprimirTiquetes" :disabled="imprimiendo" class="min-h-11 flex-1 cursor-pointer rounded-xl bg-marca px-4 text-[13px] font-semibold text-lienzo disabled:opacity-60">{{ imprimiendo ? "Enviando…" : "Imprimir" }}</button>
           <button @click="descargarTiquetes" class="min-h-11 flex-1 cursor-pointer rounded-xl border border-marca/20 px-4 text-[13px] font-semibold text-marca">Descargar</button>
         </div>
       </div>

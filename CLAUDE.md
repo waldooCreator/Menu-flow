@@ -80,8 +80,9 @@ Restaurant/
 - **Los pedidos no se borran**, se anulan con motivo y responsable.
 - **El precio se congela en la venta.** El detalle guarda precio y nombre del momento en
   que se vendió, no una referencia al menú.
-- **Sin impresión de comandas.** Las comandas de cocina van por mensajes dentro de la
-  aplicación; los tiquetes de venta son imprimibles según SPEC-016.
+- **La impresión es opcional (SPEC-028).** Cada estación escoge pantalla, papel o los dos.
+  Un fallo de impresora nunca tumba un pedido, un cobro ni un cierre: la comanda vuelve a
+  la pantalla.
 - **Código moderno, siempre.** Usa las mejores prácticas y las técnicas actuales de cada
   lenguaje del proyecto — nunca formas antiguas ni patrones heredados. En concreto:
   - **Python/Django:** `select_related`/`prefetch_related` en vez de consultas en bucle,

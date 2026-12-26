@@ -2,6 +2,10 @@
 Criterios de SPEC-027 (secciones 1, 4 y 5): zonas del salón, llamado al
 mesero y avisos Web Push. Reutiliza la base de `pedidos.tests` para pedir por
 el camino real (firmar el QR y confirmarlo).
+
+SPEC-028 cambió a quién le suena un llamado: «sin destinatario» dejó de ser
+«cualquiera del personal» y pasó a ser «caja». Las pruebas que afirmaban lo
+viejo se actualizaron aquí; las de lo nuevo están en `tests_spec028`.
 """
 
 from datetime import timedelta
@@ -14,7 +18,8 @@ from pedidos.llamados import destinatarios_push
 from pedidos.models import Llamado, Mesa, SuscripcionPush, Zona
 from pedidos.push import enviar_a_usuarios
 from pedidos.tests import Base
-from ventas.models import Cuenta, Turno
+from ventas.models import Turno
+from ventas.operaciones import cerrar_cuenta
 
 LLAVES = {
     "VAPID_PUBLIC_KEY": "BMGHA6JX9cpC71kRZgqOIg-nO4QXRnSNTyGbfkoa44h9rySylCJPW6iPZmoqwc-e1viJlYd93lGSfzzTCcD_sIg",
@@ -92,11 +97,12 @@ class LlamadoAlMesero(Base):
         from rest_framework.test import APIClient
         return APIClient().post(f"/api/mesas/{mesa.codigo}/llamar/", {"motivo": motivo}, format="json")
 
-    def test_sin_pedido_va_a_cualquiera(self):
+    def test_sin_pedido_y_sin_nadie_en_turno_va_a_caja(self):
         r = self.llamar(self.m1)
         self.assertEqual(r.status_code, 201, r.content)
         ll = Llamado.objects.get()
         self.assertIsNone(ll.destinatario)
+        self.assertIsNotNone(ll.a_caja_en)
         self.assertIsNone(ll.pedido)
 
     def test_con_pedido_y_turno_abierto_va_al_mesero_del_pedido(self):
@@ -110,19 +116,25 @@ class LlamadoAlMesero(Base):
         self.assertEqual(len(self.api(self.mesero).get("/api/llamados/").json()), 1)
         self.assertEqual(self.api(self.otro_mesero).get("/api/llamados/").json(), [])
 
-    def test_mesero_sin_turno_pasa_a_cualquiera(self):
+    def test_mesero_sin_turno_pasa_al_que_si_esta(self):
         self.pedir(self.m1)
         Turno.objects.create(responsable=self.mesero, estado=Turno.CERRADO)
+        Turno.objects.create(responsable=self.otro_mesero)
         self.llamar(self.m1)
-        self.assertIsNone(Llamado.objects.get().destinatario)
+        self.assertEqual(Llamado.objects.get().destinatario, self.otro_mesero)
         self.assertEqual(len(self.api(self.otro_mesero).get("/api/llamados/").json()), 1)
+        self.assertEqual(self.api(self.mesero).get("/api/llamados/").json(), [])
 
     def test_cuenta_cobrada_ya_no_es_pedido_abierto(self):
         pedido = self.pedir(self.m1)
         Turno.objects.create(responsable=self.mesero)
-        Cuenta.objects.filter(pk=pedido.cuenta_id).update(estado=Cuenta.CERRADA)
+        Turno.objects.create(responsable=self.otro_mesero)
+        cerrar_cuenta(pedido.cuenta, self.cajero, medio_pago_id=self.efectivo.id)
         self.llamar(self.m1)
-        self.assertIsNone(Llamado.objects.get().destinatario)
+        ll = Llamado.objects.get()
+        self.assertIsNone(ll.pedido)
+        # Ya no es «su» mesa: le toca al que menos pedidos lleva hoy.
+        self.assertEqual(ll.destinatario, self.otro_mesero)
 
     def test_idempotente_mientras_esta_pendiente(self):
         r1 = self.llamar(self.m1)
@@ -164,12 +176,9 @@ class LlamadoAlMesero(Base):
     def test_cocina_no_ve_llamados(self):
         self.assertEqual(self.api(self.cocinero).get("/api/llamados/").status_code, 403)
 
-    def test_push_al_destinatario_o_a_los_que_tienen_permiso(self):
-        for u in (self.mesero, self.otro_mesero, self.cocinero):
-            SuscripcionPush.objects.create(usuario=u, endpoint=f"https://push.test/{u.username}",
-                                           p256dh="p", auth="a")
-        para_cualquiera = Llamado.objects.create(mesa=self.m1)
-        self.assertEqual(set(destinatarios_push(para_cualquiera)), {self.mesero.id, self.otro_mesero.id})
+    def test_push_al_destinatario_o_a_caja(self):
+        sin_nadie = Llamado.objects.create(mesa=self.m1)
+        self.assertEqual(destinatarios_push(sin_nadie), [self.cajero.id])
         para_uno = Llamado.objects.create(mesa=self.m2, destinatario=self.mesero)
         self.assertEqual(destinatarios_push(para_uno), [self.mesero.id])
 
@@ -218,12 +227,14 @@ class Push(Base):
     @override_settings(**LLAVES)
     def test_llamado_dispara_el_envio_en_segundo_plano(self):
         self.suscribir(self.otro_mesero)
+        Turno.objects.create(responsable=self.otro_mesero)
         with mock.patch("pedidos.push.threading.Thread") as hilo:
             from rest_framework.test import APIClient
             APIClient().post(f"/api/mesas/{self.m1.codigo}/llamar/", {"motivo": "cuenta"}, format="json")
         usuarios, datos = hilo.call_args.kwargs["args"]
         self.assertEqual(usuarios, [self.otro_mesero.id])
-        self.assertEqual(datos["cuerpo"], "Pide la cuenta")
+        self.assertEqual(datos["titulo"], "Te solicitan en la Mesa 1")
+        self.assertTrue(datos["cuerpo"].startswith("Pide la cuenta"))
         hilo.return_value.start.assert_called_once()
 
     def test_suscribir_y_desuscribir(self):

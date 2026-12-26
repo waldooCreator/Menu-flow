@@ -14,6 +14,7 @@ from nucleo.pruebas import con_rol
 from nucleo.roles import asegurar_rol_de_fabrica
 
 migracion_roles = importlib.import_module("nucleo.migrations.0002_roles_de_fabrica")
+migracion_impresoras = importlib.import_module("nucleo.migrations.0003_permiso_impresoras")
 
 
 def api(usuario=None):
@@ -55,7 +56,8 @@ class PerfilPersonalTests(TransactionTestCase):
         con_rol(self.cajero, "cajero")
         perfil = api(self.cajero).get("/api/auth/perfil/").json()
         self.assertEqual(
-            set(perfil), {"usuario", "rol", "rol_nombre", "roles", "permisos", "puede_cobrar"})
+            set(perfil), {
+                "id", "usuario", "rol", "rol_nombre", "roles", "permisos", "puede_cobrar"})
         self.assertEqual(
             perfil["permisos"], [c for c in CODIGOS if c.startswith(("servicio.", "caja."))])
 
@@ -136,6 +138,8 @@ class CatalogoTests(TestCase):
             "caja.turnos", "caja.cobrar", "caja.libro", "caja.clientes",
             "cocina.tablero",
             "admin.sitio", "admin.menu", "admin.mesas", "admin.estaciones",
+            # SPEC-028
+            "admin.impresoras",
             "admin.personal", "admin.cobro", "admin.turnos",
         ])
         prefijo = {"Servicio": "servicio.", "Caja": "caja.", "Cocina": "cocina.",
@@ -168,6 +172,9 @@ class MigracionRolesTests(TestCase):
                 clave="meseros-pueden-cobrar", etiqueta="x", grupo=Parametro.GRUPO_COBRO,
                 tipo=Parametro.BOOLEANO, valor=valor_parametro)
         migracion_roles.crear_roles(registro, None)
+        # SPEC-028 agregó un permiso después: se corren las dos, como en una
+        # base que se migra de cero.
+        migracion_impresoras.dar_permiso(registro, None)
         return {r.grupo.name: r.permisos for r in Rol.objects.select_related("grupo")}
 
     def test_parametro_en_si(self):
@@ -234,6 +241,8 @@ MATRIZ = [
     ("get", "/api/comandas/", COCINA),
     ("get", "/api/estaciones/", COCINA),
     ("post", "/api/estaciones/", ADMIN),
+    ("get", "/api/impresoras/", ADMIN),
+    ("get", "/api/impresion/lugares/", ADMIN),
     ("get", "/api/turnos/", ADMIN),
     ("get", "/api/configuracion/", ADMIN),
     ("get", "/api/usuarios/", ADMIN),

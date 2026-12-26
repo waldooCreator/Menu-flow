@@ -35,7 +35,7 @@ class QRInvalido(Exception):
 
 
 def firmar_pedido(mesa_codigo, nombre_cliente, items, es_domicilio=False,
-                 telefono="", direccion=""):
+                 telefono="", direccion="", comentario=""):
     """
     items: [{"plato_id": int, "cantidad": int, "observacion": str}]
 
@@ -53,6 +53,9 @@ def firmar_pedido(mesa_codigo, nombre_cliente, items, es_domicilio=False,
 
     Solo se incluyen en domicilios, y solo si existen: un QR de mesa sigue
     pesando exactamente lo mismo que antes.
+
+    El comentario general viaja como «n» (nota), también solo si existe: es
+    donde el cliente avisa una alergia, y tiene que llegar a cocina.
     """
     payload = {
         "v": 1,
@@ -66,6 +69,8 @@ def firmar_pedido(mesa_codigo, nombre_cliente, items, es_domicilio=False,
             payload["t"] = telefono
         if direccion:
             payload["a"] = direccion
+    if comentario:
+        payload["n"] = comentario
     return signing.dumps(payload, salt=SALT, compress=True)
 
 
@@ -108,5 +113,7 @@ def verificar_pedido(texto_firmado):
         # se piden en pantalla como excepcion, no como norma.
         "telefono": payload.get("t") or "",
         "direccion": payload.get("a") or "",
+        # Los QR emitidos antes del 2026-12-26 no traen comentario.
+        "comentario": payload.get("n") or "",
         "items": items_resueltos,
     }

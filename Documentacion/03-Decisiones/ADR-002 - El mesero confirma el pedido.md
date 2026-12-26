@@ -61,7 +61,33 @@ proyecto y con [[SPEC-008 - Contabilidad y Auditoria]].
 - Un paso mas en el flujo; el pedido no llega instantaneamente a la estacion
 - Se aparta del estandar del mercado, asi que no hay tantas referencias para copiar
 
+## Revisión 2026-12-26 — pedido directo desde la mesa (SPEC-028)
+
+La decisión **sigue siendo la de fábrica**: sin tocar nada, todo pedido pasa por la
+confirmación de un mesero. Se agrega una segunda puerta, opcional y apagada al instalar
+(`pedido-directo-en-mesa`), que un restaurante puede encender.
+
+**La garantía cambia de momento, no desaparece.** Antes un mesero validaba *cada pedido*;
+en pedido directo un mesero **habilita la mesa**: ve a la gente sentada y desde ahí responde
+por ella. Contra los dos fraudes de arriba:
+
+1. **Pedido fantasma.** `POST /api/mesas/<codigo>/pedir/` es público, pero el servidor lo
+   rechaza (403) si el modo está apagado o la mesa no está habilitada. La habilitación dura
+   una visita: se cierra al cobrar, al liberar la mesa o a mano. El QR de la mesa es fijo,
+   así que mientras siga habilitada una foto sí serviría para pedir desde afuera: es el
+   riesgo que se acepta al encender el modo.
+2. **Pedir e irse.** El pedido queda a nombre del mesero de la mesa, que recibe un aviso con
+   cada envío. `Pedido.mesero` sigue siendo obligatorio. Si quien la habilitó cerró turno,
+   responde el mesero en turno con menos pedidos del día; si no hay nadie en turno, **no se
+   recibe el pedido**.
+
+Las dos puertas crean el pedido con la misma función (`pedidos/creacion.py`). Los que entran
+directo se reconocen por el prefijo `d-` en `Pedido.codigo_qr`. El domicilio no cambia:
+siempre lo confirma un mesero.
+
 ## Enlaces
+
+- [[SPEC-028 - Impresoras, mesero de la mesa y pedido directo]]
 
 - [[SPEC-004 - Modulo Mesero]]
 - [[SPEC-002 - QR de Pedido]]

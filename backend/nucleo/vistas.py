@@ -31,6 +31,9 @@ class PerfilView(APIView):
             )
             rol = roles[0] if roles else "sin-rol"
         return Response({
+            # Para reconocer lo propio (su mesa, su llamado): el nombre no
+            # sirve, porque se muestra el completo y no el de usuario.
+            "id": u.id,
             "usuario": u.username,
             "rol": rol,
             "rol_nombre": ETIQUETAS_DE_FABRICA.get(rol, rol if roles else "Sin rol"),

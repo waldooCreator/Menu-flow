@@ -37,6 +37,8 @@ CATALOGO = (
      "Crear, mover y desactivar zonas y mesas, e imprimir sus códigos QR."),
     ("admin.estaciones", "Administración", "Estaciones de cocina",
      "Crear y editar las estaciones (cocina, bar, postres…) a las que llegan las comandas."),
+    ("admin.impresoras", "Administración", "Impresoras",
+     "Agregar y probar impresoras, decir en cuál sale cada papel y conectar el computador que imprime."),
     ("admin.personal", "Administración", "Personal, roles y permisos",
      "Crear usuarios, cambiarles el rol o la clave, y decidir qué puede hacer cada rol."),
     ("admin.cobro", "Administración", "Medios de pago y gastos",

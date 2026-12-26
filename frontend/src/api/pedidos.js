@@ -36,7 +36,7 @@ export function cambiarEstadoMesa(codigo, estado) {
  * el sistema no la pide.
  */
 export function firmarPedido(mesaCodigo, nombreCliente, items, esDomicilio = false,
-                             telefono = "", direccion = "") {
+                             telefono = "", direccion = "", comentario = "") {
   return cliente
     .post("/pedidos/firmar/", {
       mesa: mesaCodigo,
@@ -46,6 +46,7 @@ export function firmarPedido(mesaCodigo, nombreCliente, items, esDomicilio = fal
       // Solo viajan en domicilios (SPEC-019): un QR de mesa pesa igual que antes.
       telefono,
       direccion,
+      comentario,
     })
     .then((r) => r.data.texto);
 }
@@ -140,7 +141,8 @@ export function editarPedidoLote(pedidoId, operaciones) {
 /**
  * Público — el cliente llama desde el QR de su mesa. `motivo` es
  * "atencion" o "cuenta". Idempotente: si ya hay uno pendiente devuelve ese.
- * Responde `{id, motivo, estado, creado, atendido_en, a_tu_mesero}`; un 429
+ * Responde `{id, motivo, estado, creado, atendido_en, a_tu_mesero}`, con
+ * `estado` = pendiente → en_camino → atendido (SPEC-028); un 429
  * trae `{detalle, reintentar_en}` (segundos) y llega como error de axios.
  */
 export function llamarMesero(codigo, motivo = "atencion") {
@@ -152,12 +154,57 @@ export function estadoLlamado(codigo) {
   return cliente.get(`/mesas/${codigo}/llamado/`).then((r) => r.data.llamado);
 }
 
-/** Personal — los llamados pendientes para mí o para cualquiera, el más viejo primero. */
+/**
+ * Personal — los dirigidos a mí, los que no tienen destinatario y los que yo
+ * llevo en camino, el más viejo primero. Cada uno trae `estado`, `para_mi` y `mio`.
+ */
 export function listarLlamados() {
   return cliente.get("/llamados/").then((r) => r.data);
 }
 
-/** Personal — «Voy para allá». Un 409 quiere decir que otro ya lo atendió. */
+/** Personal — «Ya los atendí»: cierra el llamado. Un 409 quiere decir que lo tiene otro o ya se cerró. */
 export function atenderLlamado(id) {
   return cliente.post(`/llamados/${id}/atender/`).then((r) => r.data);
+}
+
+/* --- Mesero de la mesa y pedido directo (SPEC-028, secciones B, C y D) ---- */
+
+/**
+ * Personal — «Voy en camino»: el cliente lo ve en su teléfono y la mesa queda
+ * ligada a quien responde. Un 409 quiere decir que otro ya va o ya la atendió.
+ * «Ya los atendí» es `atenderLlamado`, de arriba.
+ */
+export function marcarEnCamino(id) {
+  return cliente.post(`/llamados/${id}/en-camino/`).then((r) => r.data);
+}
+
+/** Público — `{activo, habilitado}`: si el local usa el modo y si esta mesa ya puede pedir. */
+export function estadoPedidoDirecto(codigo) {
+  return cliente.get(`/mesas/${codigo}/pedido-directo/`).then((r) => r.data);
+}
+
+/**
+ * Personal — deja (o deja de dejar) que la mesa pida sola. Liga la mesa a
+ * quien la habilita y cierra su llamado. 409 si el modo está apagado en Ajustes.
+ */
+export function habilitarPedidoDirecto(codigo, habilitado) {
+  return cliente.post(`/mesas/${codigo}/habilitar-pedido/`, { habilitado }).then((r) => r.data);
+}
+
+/** Personal — la mesa pasa a ser mía aunque la atendiera otro. */
+export function tomarMesa(codigo) {
+  return cliente.post(`/mesas/${codigo}/tomar/`).then((r) => r.data);
+}
+
+/**
+ * Público — «Enviar a cocina» desde la mesa habilitada. `clave` identifica el
+ * intento: repetirlo con la misma devuelve el mismo pedido, no crea otro.
+ *
+ * Con tiempo límite: sin él, una red a medias deja el botón en «Enviando…»
+ * para siempre, y con la `clave` reintentar no cuesta nada.
+ */
+export function pedirDesdeMesa(codigo, { clave, nombreCliente = "", comentario = "", items }) {
+  return cliente
+    .post(`/mesas/${codigo}/pedir/`, { clave, nombre_cliente: nombreCliente, comentario, items }, { timeout: 20000 })
+    .then((r) => r.data);
 }

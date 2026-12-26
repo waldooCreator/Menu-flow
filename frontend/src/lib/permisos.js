@@ -18,6 +18,7 @@ export const PERMISOS_AJUSTES = {
   menu: "admin.menu",
   zonas: "admin.mesas",
   estaciones: "admin.estaciones",
+  impresoras: "admin.impresoras",
   identidad: "admin.sitio",
   portada: "admin.sitio",
   textos: "admin.sitio",

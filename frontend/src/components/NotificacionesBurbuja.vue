@@ -1,11 +1,25 @@
+<script>
+// Las que ya salieron como aviso corto. Del módulo: esta burbuja se vuelve a
+// montar en cada pantalla y repetiría el mismo aviso en cada navegación.
+const avisadas = new Set();
+// Al abrir la app no se anuncia lo que pasó hace rato: eso está en la lista.
+const RECIENTE_MS = 3 * 60_000;
+</script>
+
 <script setup>
 /**
  * Centro de notificaciones del mesero (SPEC-006): burbuja con contador.
  * Consulta periódica (polling) — el transporte en tiempo real (Django
  * Channels) sigue pendiente, ver Preguntas Abiertas.
+ *
+ * SPEC-028 C5: cuando una mesa habilitada pide sola llega una de tipo
+ * `pedido_directo`, «Mesa 7 ya pidió a cocina». Nadie le tomó ese pedido, así
+ * que además sale como aviso corto con sonido (lo pinta `AvisoLlamados`).
  */
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { listarNotificaciones, marcarNotificacionLeida, entregarPedido } from "../api/pedidos";
+import { emitir } from "../lib/llamados";
+import { tonoSuave } from "../lib/sonido";
 
 const notificaciones = ref([]);
 const abierta = ref(false);
@@ -25,12 +39,39 @@ const porPedido = computed(() => {
   return [...mapa.values()];
 });
 
+const esPedidoDirecto = (n) => n.tipo === "pedido_directo";
+
+/**
+ * Con solo el aviso de que la mesa pidió, la comida apenas entró a cocina:
+ * ofrecer «Finalizar» ahí invitaría a cerrar un pedido que nadie ha llevado.
+ */
+function porEntregar(grupo) {
+  if (["entregado", "anulado"].includes(grupo.estado)) return false;
+  return grupo.estado === "listo" || grupo.items.some((n) => !esPedidoDirecto(n));
+}
+
+function anunciarPedidosDirectos() {
+  const nuevas = notificaciones.value.filter((n) =>
+    esPedidoDirecto(n) && !n.leida && !avisadas.has(n.id)
+    && Date.now() - new Date(n.creada).getTime() < RECIENTE_MS);
+  if (!nuevas.length) return;
+  for (const n of nuevas) {
+    avisadas.add(n.id);
+    emitir("menuflow:aviso", { texto: n.mensaje, tipo: "bien" });
+  }
+  tonoSuave();
+  // La mesa quedó ocupada y con cuenta: el salón se pone al día ya.
+  emitir("menuflow:salon-cambio");
+}
+
 async function cargar() {
   try {
     notificaciones.value = await listarNotificaciones();
   } catch {
     // el interceptor de cliente.js ya cierra sesión si el token expiró
+    return;
   }
+  anunciarPedidosDirectos();
 }
 
 async function alternar() {
@@ -112,10 +153,13 @@ onUnmounted(() => {
           <span class="font-medium text-tinta/50">· {{ grupo.estado }}</span>
         </p>
         <ul class="mb-2.5 text-[13px] text-tinta/70">
-          <li v-for="it in grupo.items" :key="it.id" class="py-0.5">{{ it.mensaje }}</li>
+          <li
+            v-for="it in grupo.items" :key="it.id" class="py-0.5"
+            :class="{ 'font-bold text-tinta': esPedidoDirecto(it) }"
+          >{{ it.mensaje }}</li>
         </ul>
         <button
-          v-if="!['entregado', 'anulado'].includes(grupo.estado)"
+          v-if="porEntregar(grupo)"
           @click="entregar(grupo.pedidoId)"
           :disabled="entregando === grupo.pedidoId"
           class="w-full cursor-pointer rounded-full bg-marca py-2.5 text-xs font-bold tracking-[0.06em] text-lienzo uppercase transition-opacity hover:opacity-90 disabled:opacity-60"

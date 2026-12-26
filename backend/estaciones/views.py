@@ -6,7 +6,9 @@ from rest_framework.response import Response
 from nucleo.permisos import LecturaYEscritura, TienePermiso
 from pedidos.models import Notificacion, Pedido
 
+from .estado import recalcular_estado_pedido
 from .models import Comanda, Estacion
+from .papel import en_pantalla
 from .serializers import ComandaSerializer, EstacionSerializer
 
 
@@ -26,30 +28,6 @@ class EstacionViewSet(viewsets.ModelViewSet):
         lectura=("cocina.tablero", "admin.estaciones", "admin.menu"),
         escritura=("admin.estaciones",),
     )]
-
-
-def _recalcular_estado_pedido(pedido):
-    """
-    El estado del pedido se DERIVA del de sus comandas — nunca se elige a
-    mano, salvo "entregado" (acción del mesero) y "anulado".
-    """
-    if pedido.estado in (Pedido.ENTREGADO, Pedido.ANULADO):
-        return
-
-    estados = list(pedido.comandas.values_list("estado", flat=True))
-    if not estados:
-        return
-
-    if all(e == Comanda.LISTA for e in estados):
-        nuevo = Pedido.LISTO
-    elif any(e in (Comanda.EN_PREPARACION, Comanda.LISTA) for e in estados):
-        nuevo = Pedido.EN_PREPARACION
-    else:
-        nuevo = Pedido.PENDIENTE
-
-    if nuevo != pedido.estado:
-        pedido.estado = nuevo
-        pedido.save(update_fields=["estado"])
 
 
 class ComandaViewSet(viewsets.ReadOnlyModelViewSet):
@@ -73,6 +51,10 @@ class ComandaViewSet(viewsets.ReadOnlyModelViewSet):
         # (SPEC-023, sección 7).
         if params.get("activas"):
             qs = qs.exclude(pedido__estado__in=[Pedido.ENTREGADO, Pedido.ANULADO])
+        # Solo la lista: si una comanda pasa a papel mientras alguien la tiene
+        # abierta en pantalla, su botón debe seguir funcionando y no dar 404.
+        if self.action == "list":
+            qs = en_pantalla(qs)
         return qs
 
     def _bloquear(self):
@@ -106,7 +88,7 @@ class ComandaViewSet(viewsets.ReadOnlyModelViewSet):
                            else "Otra persona ya empezó a preparar esta comanda.")
                 return Response({"detalle": detalle}, status=status.HTTP_409_CONFLICT)
             comanda.marcar_en_preparacion()
-            _recalcular_estado_pedido(comanda.pedido)
+            recalcular_estado_pedido(comanda.pedido)
         return Response(ComandaSerializer(comanda).data)
 
     @action(detail=True, methods=["post"])
@@ -144,5 +126,5 @@ class ComandaViewSet(viewsets.ReadOnlyModelViewSet):
                 mensaje=f"{comanda.estacion.nombre} — {comanda.pedido.destino} está lista",
             )
 
-            _recalcular_estado_pedido(comanda.pedido)
+            recalcular_estado_pedido(comanda.pedido)
         return Response(ComandaSerializer(comanda).data)

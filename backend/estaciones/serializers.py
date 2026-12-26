@@ -6,7 +6,10 @@ from .models import Comanda, Estacion
 class EstacionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Estacion
-        fields = ["id", "nombre", "orden", "por_defecto"]
+        fields = ["id", "nombre", "orden", "por_defecto", "impresora", "usa_pantalla"]
+        # Se cambian desde Impresoras y las dos juntas (SPEC-028): quitar la
+        # pantalla sin tener papel dejaría a la estación a ciegas.
+        read_only_fields = ["impresora", "usa_pantalla"]
 
 
 class DetalleComandaSerializer(serializers.Serializer):
@@ -31,6 +34,9 @@ class ComandaSerializer(serializers.ModelSerializer):
     # El tablero oculta las comandas de pedidos ya entregados: sin esto, la
     # columna "Listas" acumularía historia para siempre.
     pedido_estado = serializers.CharField(source="pedido.estado", read_only=True)
+    # Lo que el cliente dijo de todo el pedido (una alergia): va a cada
+    # estación, porque ninguna sabe a cuál de sus platos le toca.
+    comentario = serializers.CharField(source="pedido.comentario", read_only=True)
     detalles = DetalleComandaSerializer(many=True, read_only=True)
     novedades = serializers.SerializerMethodField()
     # Con estaciones unificadas el tablero junta todas: la tarjeta dice de
@@ -54,7 +60,7 @@ class ComandaSerializer(serializers.ModelSerializer):
     class Meta:
         model = Comanda
         fields = [
-            "id", "pedido", "pedido_estado", "mesa", "destino", "estacion",
+            "id", "pedido", "pedido_estado", "comentario", "mesa", "destino", "estacion",
             "estacion_nombre", "estacion_por_defecto", "estado",
             "creada", "en_preparacion_desde", "lista_desde", "detalles", "novedades",
         ]

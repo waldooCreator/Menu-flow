@@ -255,6 +255,7 @@ onUnmounted(() => clearInterval(temporizador));
               <template v-if="p.nombre_cliente"> · {{ p.nombre_cliente }}</template>
               <span v-if="p.cobrada" class="ml-1 rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800">Pagado</span>
             </p>
+            <p v-if="p.comentario" class="mt-1.5 text-[14px] leading-snug font-semibold break-words text-amber-800">El cliente dice: {{ p.comentario }}</p>
           </div>
           <span class="shrink-0 font-semibold text-marca">{{ moneda.format(p.total) }}</span>
         </div>

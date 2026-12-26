@@ -5,14 +5,21 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from clientes.operaciones import reconocer_o_crear
-from estaciones.ruteo import rutear_pedido
 from ventas.operaciones import cuenta_para
 from menu.models import Plato
-from menu.promociones import desglose_para_congelar, motivo_no_disponible, se_puede_vender
+from menu.promociones import motivo_no_disponible, se_puede_vender
 from nucleo.permisos import TienePermiso
 
+from .creacion import (
+    MAX_COMENTARIO,
+    PedidoMalFormado,
+    bloquear_platos,
+    crear_pedido,
+    no_vendibles,
+    texto_limpio,
+)
 from .firma import QRInvalido, codigo_anti_duplicado, firmar_pedido, verificar_pedido
-from .models import DetallePedido, Mesa, Notificacion, Pedido
+from .models import Mesa, Notificacion, Pedido
 from .novedades import (
     NovedadInvalida,
     agregar_item,
@@ -73,14 +80,16 @@ class SalonView(APIView):
         from ventas.operaciones import calcular_totales
 
         from .llamados import serializar_para_salon
+        from .mesero_mesa import mesero_json
         from .models import Llamado, Zona
+        from .pedido_directo import modo_encendido
 
-        mesas = list(Mesa.objects.filter(activa=True).select_related("zona"))
-        # El llamado pendiente de cada mesa (SPEC-027), en una sola consulta.
+        mesas = list(Mesa.objects.filter(activa=True).select_related("zona", "mesero"))
+        # El llamado vivo (pendiente o en camino) de cada mesa (SPEC-027), en una sola consulta.
         # Si hubiera más de uno, gana el más viejo: es el que más espera.
         llamados = {}
         for ll in (
-            Llamado.objects.filter(estado=Llamado.PENDIENTE, mesa__activa=True)
+            Llamado.objects.filter(estado__in=Llamado.VIVOS, mesa__activa=True)
             .select_related("destinatario").order_by("-creado")
         ):
             llamados[ll.mesa_id] = ll
@@ -120,6 +129,9 @@ class SalonView(APIView):
                 "zona_nombre": m.zona.nombre,
                 "orden": m.orden,
                 "llamado": serializar_para_salon(llamados[m.id]) if m.id in llamados else None,
+                # Quién la atiende y si el cliente puede pedir solo (SPEC-028).
+                "mesero": mesero_json(m.mesero),
+                "pedido_habilitado": m.pedido_habilitado,
             }
 
         por_id = {m.id: mesa_json(m) for m in mesas}
@@ -139,6 +151,9 @@ class SalonView(APIView):
         return Response({
             "mesas": [por_id[m.id] for m in mesas],
             "zonas": zonas,
+            # Si el restaurante usa el pedido directo: sin esto el salón no
+            # sabría si ofrecer «Habilitar mesa» (SPEC-028).
+            "pedido_directo": modo_encendido(),
             "domicilios": [
                 {
                     "pedido_id": p.id,
@@ -233,11 +248,18 @@ class FirmarPedidoView(APIView):
         if mesa_codigo and not Mesa.objects.filter(codigo=mesa_codigo, activa=True).exists():
             return Response({"detalle": "La mesa no es válida."}, status=400)
 
+        try:
+            comentario = texto_limpio(
+                request.data.get("comentario"), MAX_COMENTARIO, "El comentario")
+        except PedidoMalFormado as e:
+            return Response({"detalle": str(e)}, status=400)
+
         texto = firmar_pedido(
             mesa_codigo, request.data.get("cliente", ""), items,
             es_domicilio=es_domicilio,
             telefono=request.data.get("telefono", "") if es_domicilio else "",
             direccion=request.data.get("direccion", "") if es_domicilio else "",
+            comentario=comentario,
         )
         return Response({"texto": texto})
 
@@ -307,6 +329,7 @@ class VerificarPedidoView(APIView):
             "nombre_cliente": resuelto["nombre_cliente"],
             "telefono": resuelto.get("telefono", ""),
             "direccion": resuelto.get("direccion", ""),
+            "comentario": resuelto["comentario"],
             # Si ese telefono ya compro antes, la pantalla lo dice ANTES de
             # confirmar: es lo que convierte un digito mal escrito en un error
             # visible en vez de un cliente duplicado en silencio (SPEC-019).
@@ -334,7 +357,9 @@ class ConfirmarPedidoView(APIView):
     """
     POST /api/pedidos/confirmar/ — SOLO el mesero autenticado puede
     confirmar (ADR-002): es la salvaguarda contra el pedido fantasma y el
-    "pedir e irse". Aquí, y solo aquí, se crea el Pedido en base de datos.
+    "pedir e irse". La otra puerta es la mesa que un mesero habilitó para
+    pedir directo (SPEC-028, `pedidos.pedido_directo`); las dos crean el
+    Pedido con la misma función (`pedidos.creacion`).
     """
 
     permission_classes = [TienePermiso("servicio.pedidos")]
@@ -388,7 +413,7 @@ class ConfirmarPedidoView(APIView):
                 # entrando en paralelo. Solo se serializa lo que de verdad
                 # compite por el mismo recurso.
                 if mesa is not None:
-                    Mesa.objects.select_for_update().get(pk=mesa.pk)
+                    mesa = Mesa.objects.select_for_update().get(pk=mesa.pk)
 
                 # Ojo: `select_for_update` sobre una consulta que NO encuentra
                 # filas no bloquea nada — no hay qué bloquear todavía. Con la
@@ -404,34 +429,25 @@ class ConfirmarPedidoView(APIView):
                 # base, dentro de la misma transacción y antes de crear cuenta,
                 # pedido o comanda. Firmar el QR solo prueba que no fue alterado;
                 # no prueba que el menú siga igual cinco minutos después.
-                ids_platos = sorted({item["plato"].id for item in resuelto["items"]})
-                platos_bloqueados = {
-                    plato.id: plato
-                    # `of=("self",)`: el orden del plato cruza con su categoría,
-                    # nula en una promoción (SPEC-023); se bloquea solo el plato.
-                    for plato in Plato.objects.select_for_update(of=("self",)).filter(
-                        id__in=ids_platos,
-                    ).order_by("id")
-                }
+                platos = bloquear_platos(item["plato"].id for item in resuelto["items"])
                 for item in resuelto["items"]:
-                    plato = platos_bloqueados[item["plato"].id]
-                    # SPEC-023: una promoción que venció entre que el cliente
-                    # armó el carrito y el mesero confirma se rechaza igual que
-                    # un plato agotado. Se revisa aquí, con la hora de ahora.
-                    if not se_puede_vender(plato):
-                        return Response(
-                            {
-                                "detalle": (
-                                    f"{motivo_no_disponible(plato)} "
-                                    "Pídele al cliente que elija otra cosa."
-                                ),
-                                "plato_agotado": plato.id,
-                            },
-                            status=409,
-                        )
                     # Usa la instancia bloqueada y actual, no la que se resolvió
                     # antes de entrar a la transacción.
-                    item["plato"] = plato
+                    item["plato"] = platos[item["plato"].id]
+                # SPEC-023: una promoción que venció entre que el cliente armó el
+                # carrito y el mesero confirma se rechaza igual que un agotado.
+                agotados = no_vendibles(item["plato"] for item in resuelto["items"])
+                if agotados:
+                    return Response(
+                        {
+                            "detalle": (
+                                f"{motivo_no_disponible(agotados[0])} "
+                                "Pídele al cliente que elija otra cosa."
+                            ),
+                            "plato_agotado": agotados[0].id,
+                        },
+                        status=409,
+                    )
 
                 # La cuenta se abre sola con el primer pedido de la mesa, y los
                 # siguientes se suman a ella (SPEC-013). No se abre a mano: un
@@ -461,36 +477,16 @@ class ConfirmarPedidoView(APIView):
                         cuenta.costo_envio = costo_envio
                         cuenta.save(update_fields=["costo_envio"])
 
-                pedido = Pedido.objects.create(
+                pedido = crear_pedido(
                     mesa=mesa,
-                    es_domicilio=es_domicilio,
                     cuenta=cuenta,
                     mesero=request.user,
                     nombre_cliente=resuelto["nombre_cliente"],
-                    codigo_qr=codigo_qr,
+                    codigo=codigo_qr,
+                    items=resuelto["items"],
+                    es_domicilio=es_domicilio,
+                    comentario=resuelto["comentario"],
                 )
-                for it in resuelto["items"]:
-                    DetallePedido.objects.create(
-                        pedido=pedido,
-                        plato=it["plato"],
-                        nombre_congelado=it["plato"].nombre,
-                        precio_congelado=it["plato"].precio,
-                        desglose_congelado=desglose_para_congelar(it["plato"]),
-                        cantidad=it["cantidad"],
-                        observacion=it["observacion"],
-                    )
-
-                # Distribuye el pedido en comandas por estación (SPEC-005).
-                # Dentro de la misma transacción: si el ruteo falla (p.ej. no
-                # hay ninguna estación configurada), el pedido no queda a medias.
-                rutear_pedido(pedido)
-
-                # Confirmar un pedido es el ÚNICO evento que ocupa una mesa
-                # (SPEC-012). Ni escanear el QR de la mesa ni generar el QR del
-                # pedido la cambian: hasta que el mesero no lee ese QR, no hay
-                # pedido y la mesa sigue como esté.
-                if mesa is not None:
-                    mesa.cambiar_estado(Mesa.OCUPADA)
         except IntegrityError:
             # Último respaldo para el domicilio simultáneo, que no tiene mesa
             # que bloquear: el `unique` de codigo_qr lo frena en la base. Sin
@@ -544,6 +540,7 @@ def _serializar_pedido(pedido):
         # sigue aquí hasta que alguien lo marque entregado.
         "cobrada": bool(pedido.cuenta_id and pedido.cuenta.estado == "cerrada"),
         "nombre_cliente": pedido.nombre_cliente,
+        "comentario": pedido.comentario,
         "creado": pedido.creado,
         "total": sum(d.precio_congelado * d.cantidad for d in pedido.detalles.all()),
         "detalles": [
@@ -749,6 +746,7 @@ class NotificacionesView(APIView):
             {
                 "id": n.id,
                 "pedido_id": n.pedido_id,
+                "tipo": n.tipo,
                 "mensaje": n.mensaje,
                 "leida": n.leida,
                 "creada": n.creada,
