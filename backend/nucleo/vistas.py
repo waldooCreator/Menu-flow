@@ -35,6 +35,7 @@ class PerfilView(APIView):
             # sirve, porque se muestra el completo y no el de usuario.
             "id": u.id,
             "usuario": u.username,
+            "nombre": u.get_full_name().strip() or u.username,
             "rol": rol,
             "rol_nombre": ETIQUETAS_DE_FABRICA.get(rol, rol if roles else "Sin rol"),
             "roles": roles,

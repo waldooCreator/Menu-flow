@@ -44,12 +44,18 @@ class UsuarioSerializer(serializers.ModelSerializer):
     rol_actual = serializers.SerializerMethodField()
     rol_id = serializers.SerializerMethodField()
     rol_nombre = serializers.SerializerMethodField()
+    # Cómo se llama la persona («Ana Pérez»): es lo que ven el salón, los
+    # papeles y los turnos. Opcional; sin él se muestra el usuario.
+    nombre = serializers.CharField(required=False, allow_blank=True, max_length=150)
     # Solo al crear. Nunca viaja de vuelta.
     password = serializers.CharField(write_only=True, min_length=6, max_length=128)
 
     class Meta:
         model = User
-        fields = ["id", "username", "password", "rol", "rol_actual", "rol_id", "rol_nombre", "is_active"]
+        fields = ["id", "username", "nombre", "password", "rol", "rol_actual", "rol_id", "rol_nombre", "is_active"]
+
+    def to_representation(self, obj):
+        return {**super().to_representation(obj), "nombre": obj.get_full_name().strip()}
 
     def get_rol_actual(self, obj):
         return _rol_de(obj)
@@ -78,13 +84,17 @@ class UsuarioSerializer(serializers.ModelSerializer):
         usuario = User.objects.create_user(
             username=datos["username"], password=password,
             is_active=datos.get("is_active", True),
+            first_name=datos.get("nombre", ""),
         )
         usuario.groups.add(grupo)
         return usuario
 
     def update(self, usuario, datos):
-        # Al editar solo cambian rol y activo; la clave tiene acción propia.
+        # Al editar cambian nombre, rol y activo; la clave tiene acción propia.
         datos.pop("password", None)
+        if "nombre" in datos:
+            # Va entero en un campo: partirlo en nombre y apellido es adivinar.
+            usuario.first_name, usuario.last_name = datos.pop("nombre"), ""
         grupo = datos.pop("rol", None)
         if grupo is not None:
             usuario.groups.set([grupo])

@@ -57,7 +57,7 @@ class PerfilPersonalTests(TransactionTestCase):
         perfil = api(self.cajero).get("/api/auth/perfil/").json()
         self.assertEqual(
             set(perfil), {
-                "id", "usuario", "rol", "rol_nombre", "roles", "permisos", "puede_cobrar"})
+                "id", "usuario", "nombre", "rol", "rol_nombre", "roles", "permisos", "puede_cobrar"})
         self.assertEqual(
             perfil["permisos"], [c for c in CODIGOS if c.startswith(("servicio.", "caja."))])
 
@@ -422,6 +422,18 @@ class RolesCrudTests(TestCase):
         r = self.c.post("/api/usuarios/",
                         {"username": "u3", "password": "secreta1", "rol": "admin"}, format="json")
         self.assertEqual(r.status_code, 201)
+
+    def test_el_nombre_de_la_persona_se_guarda_y_se_corrige(self):
+        r = self.c.post("/api/usuarios/", {
+            "username": "ana.p", "password": "clave123", "rol": "mesero",
+            "nombre": "Ana Pérez"}, format="json")
+        self.assertEqual((r.status_code, r.json()["nombre"]), (201, "Ana Pérez"))
+        ruta = f"/api/usuarios/{r.json()['id']}/"
+        self.assertEqual(
+            self.c.patch(ruta, {"nombre": "Ana María"}, format="json").json()["nombre"], "Ana María")
+        # Sin nombre se ve el usuario, y cambiar otra cosa no lo borra.
+        self.c.patch(ruta, {"is_active": False}, format="json")
+        self.assertEqual(self.c.get(ruta).json()["nombre"], "Ana María")
 
 
 class UltimoAdministradorTests(TestCase):
