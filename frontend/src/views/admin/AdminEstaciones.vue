@@ -2,13 +2,15 @@
 /**
  * Estaciones de preparación (SPEC-005/007): crear una estación nueva es una
  * fila, no código — esta pantalla es donde esa promesa se cumple para el
- * administrador. Las categorías se asignan a estación desde la pestaña Menú.
+ * administrador. Las categorías se asignan a estación desde la sección Menú.
+ *
+ * SPEC-027: es la sección «Estaciones» de Ajustes.
  */
 import { computed, onMounted, ref } from "vue";
 import { listarEstaciones, guardarEstacion, eliminarEstacion } from "../../api/estaciones";
 import { obtenerConfiguracionPublica } from "../../api/configuracion";
-import MarcoInterno from "../../components/MarcoInterno.vue";
-import AdminPestanas from "../../components/AdminPestanas.vue";
+import AjustesGrupo from "../../components/ajustes/AjustesGrupo.vue";
+import AjustesAviso from "../../components/ajustes/AjustesAviso.vue";
 
 const estaciones = ref([]);
 const cargando = ref(true);
@@ -41,7 +43,7 @@ async function crear() {
     await guardarEstacion(null, { nombre, orden: estaciones.value.length });
     nuevoNombre.value = "";
     await cargar();
-    avisar(`Estación «${nombre}» creada — asígnale categorías desde Menú`);
+    avisar(`Estación «${nombre}» creada — asígnele categorías desde Menú`);
   } catch (e) {
     avisar(e.response?.data?.nombre?.[0] || "No se pudo crear.", true);
   }
@@ -73,7 +75,7 @@ async function borrar(est) {
     avisar(`«${est.nombre}» eliminada`);
   } catch {
     // PROTECT: tiene comandas históricas. El historial no se toca.
-    avisar(`«${est.nombre}» tiene comandas registradas y no se puede eliminar. Mueve sus categorías a otra estación.`, true);
+    avisar(`«${est.nombre}» tiene comandas registradas y no se puede eliminar. Mueva sus categorías a otra estación.`, true);
   }
 }
 
@@ -81,78 +83,70 @@ onMounted(cargar);
 </script>
 
 <template>
-  <MarcoInterno titulo="Estaciones" ancho="max-w-2xl">
-    <AdminPestanas />
+  <div class="flex flex-col gap-8">
+    <AjustesAviso :mensaje="mensaje" />
 
-    <Transition
-      enter-from-class="opacity-0 -translate-y-1" leave-to-class="opacity-0"
-      enter-active-class="transition duration-200" leave-active-class="transition duration-200"
-    >
-      <p
-        v-if="mensaje"
-        class="mb-4 rounded-lg px-3.5 py-2.5 text-sm font-semibold"
-        :class="mensaje.error ? 'bg-alerta/8 text-alerta' : 'bg-panel-marca/8 text-panel-marca'"
-      >{{ mensaje.texto }}</p>
-    </Transition>
-
-    <p v-if="cargando" class="py-8 text-panel-tinta/50">Cargando…</p>
+    <div v-if="cargando" class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando">
+      <div v-for="n in 2" :key="n" class="h-16 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
+    </div>
 
     <template v-else>
-      <div class="mb-4 rounded-xl border border-panel-borde bg-panel-alt/60 px-4 py-3 text-[13px] leading-snug">
-        <p v-if="unificadas">
-          <strong>Estaciones unificadas.</strong> Todo llega a <strong>{{ porDefecto }}</strong>,
-          y el tablero de cocina muestra las comandas de todas las estaciones juntas.
-        </p>
-        <p v-else>
-          <strong>Estaciones separadas.</strong> Cada plato llega a la estación de su categoría
-          (se asigna en la pestaña Menú), y cada estación ve solo lo suyo.
-        </p>
-        <p class="mt-1 text-panel-tinta/60">
-          Se cambia en <RouterLink :to="{ name: 'admin-configuracion' }" class="font-semibold text-panel-marca underline">Configuración → Operación → Unificar estaciones</RouterLink>.
-        </p>
-      </div>
-
-      <div class="overflow-hidden rounded-xl border border-panel-borde bg-white">
-        <div class="divide-y divide-panel-borde">
-          <div v-for="e in estaciones" :key="e.id" class="flex flex-wrap items-center gap-3 px-4 py-3">
-            <input
-              v-model="e.nombre" type="text" maxlength="60" @change="renombrar(e)"
-              class="min-w-0 basis-full rounded-lg border border-transparent px-2 py-1.5 text-[14px] font-semibold outline-none hover:border-panel-borde sm:flex-1 sm:basis-auto focus:border-panel-marca"
-            />
-
-            <button
-              v-if="e.por_defecto"
-              class="rounded-full bg-panel-marca/10 px-3 py-1.5 text-[11px] font-bold tracking-wide text-panel-marca uppercase"
-            >Por defecto</button>
-            <button
-              v-else @click="marcarPorDefecto(e)"
-              class="cursor-pointer rounded-full border border-panel-borde px-3 py-1.5 text-[11px] font-semibold tracking-wide text-panel-tinta/50 uppercase hover:border-panel-marca"
-            >Hacer por defecto</button>
-
-            <button
-              @click="borrar(e)" aria-label="Eliminar estación"
-              class="grid min-h-11 min-w-11 cursor-pointer place-items-center text-panel-tinta/35 hover:text-alerta"
-            >✕</button>
-          </div>
+      <!-- En qué modo está el restaurante (SPEC-023 §7) -->
+      <div class="flex items-start gap-3 rounded-grupo bg-white p-4 shadow-grupo sm:p-5">
+        <span class="grid size-[30px] shrink-0 place-items-center rounded-lg bg-[#FFF1D6] text-[#8A5A00]" aria-hidden="true">
+          <svg class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 8v.01M11 12h1v5h1M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" /></svg>
+        </span>
+        <div class="min-w-0 text-[15px] leading-normal">
+          <p v-if="unificadas">
+            <strong>Estaciones unificadas.</strong> Todo llega a <strong>{{ porDefecto }}</strong>,
+            y el tablero de cocina muestra las comandas de todas las estaciones juntas.
+          </p>
+          <p v-else>
+            <strong>Estaciones separadas.</strong> Cada plato llega a la estación de su categoría
+            (se asigna en <RouterLink :to="{ name: 'admin-menu' }" class="font-bold text-panel-marca underline">Menú</RouterLink>),
+            y cada estación ve solo lo suyo.
+          </p>
+          <p class="mt-1 text-[14px] text-ajustes-texto-3">
+            Se cambia en <RouterLink :to="{ name: 'admin-operacion' }" class="font-bold text-panel-marca underline">Operación → Unificar estaciones</RouterLink>.
+          </p>
         </div>
       </div>
 
-      <p class="mt-2 text-[12px] text-panel-tinta/45">
-        La estación <b>por defecto</b> recibe las categorías que no tienen estación asignada.
-        Qué categoría va a qué estación se decide en la pestaña <b>Menú</b>.
-      </p>
+      <AjustesGrupo
+        titulo="Estaciones de preparación"
+        ayuda="La estación por defecto recibe las categorías que no tienen estación asignada. Toque un nombre para cambiarlo."
+      >
+        <div v-for="e in estaciones" :key="e.id" class="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-5">
+          <input
+            v-model="e.nombre" type="text" maxlength="60" @change="renombrar(e)"
+            :aria-label="`Nombre de la estación ${e.nombre}`"
+            class="aj-campo min-w-0 flex-1 basis-48 border-transparent bg-transparent px-2 text-[16px] font-bold hover:border-ajustes-campo-borde focus:border-panel-marca focus:bg-white"
+          />
+          <span
+            v-if="e.por_defecto"
+            class="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-ajustes-suave px-3 text-[13px] font-bold text-panel-marca"
+          >
+            <svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>
+            Por defecto
+          </span>
+          <button v-else type="button" class="aj-boton-claro px-3 text-[14px] text-panel-marca" @click="marcarPorDefecto(e)">Hacer por defecto</button>
+          <button
+            type="button" @click="borrar(e)" :aria-label="`Eliminar la estación ${e.nombre}`"
+            class="aj-pulsa grid size-11 place-items-center rounded-full text-ajustes-texto-3 hover:bg-alerta/10 hover:text-alerta"
+          >
+            <svg class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
+          </button>
+        </div>
+        <p v-if="!estaciones.length" class="px-5 py-4 text-[15px] text-ajustes-texto-2">Todavía no hay estaciones.</p>
+      </AjustesGrupo>
 
-      <div class="mt-4 flex gap-2">
+      <form class="flex max-w-xl gap-2" @submit.prevent="crear">
         <input
-          v-model="nuevoNombre" type="text" maxlength="60"
-          placeholder="Nueva estación (p.ej. Parrilla, Bebidas)…" @keyup.enter="crear"
-          class="flex-1 rounded-lg border border-panel-borde bg-white px-3 py-2.5 text-sm outline-none focus:border-panel-marca"
+          v-model="nuevoNombre" type="text" maxlength="60" aria-label="Nueva estación"
+          placeholder="Nueva estación (Parrilla, Bebidas…)" class="aj-campo min-w-0 flex-1 bg-white"
         />
-        <button
-          @click="crear"
-          class="cursor-pointer rounded-lg bg-panel-marca px-4 py-2.5 text-[13px] font-semibold text-white"
-        >Crear</button>
-      </div>
+        <button type="submit" class="aj-boton" :disabled="!nuevoNombre.trim()">+ Crear</button>
+      </form>
     </template>
-  </MarcoInterno>
+  </div>
 </template>

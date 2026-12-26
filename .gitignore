@@ -28,3 +28,7 @@ Thumbs.db
 
 # Local de Claude Code
 .claude/settings.local.json
+
+# Copias del .env: llevan claves igual que el original
+.env.*
+!.env.example

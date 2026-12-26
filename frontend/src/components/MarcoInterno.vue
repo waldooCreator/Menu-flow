@@ -7,11 +7,16 @@ import { obtenerPerfil } from "../api/auth";
 import { obtenerConfiguracionPublica } from "../api/configuracion";
 import { aplicarTemaCliente } from "../lib/tema";
 import { gruposVisibles } from "../lib/navegacion";
+import { inicioDe } from "../router";
 import BarraLateral from "./BarraLateral.vue";
+import AvisoLlamados from "./AvisoLlamados.vue";
 
 defineProps({
   titulo: { type: String, required: true },
   ancho: { type: String, default: "max-w-3xl" },
+  // Ajustes (SPEC-027) usa todo el ancho y pone su propio título en su
+  // columna de secciones: sin margen, sin ancho máximo y sin el <h1>.
+  completo: { type: Boolean, default: false },
 });
 
 const auth = useAuthStore();
@@ -20,17 +25,16 @@ const nombre = ref("");
 const barraPlegada = ref(localStorage.getItem("terra_nav_plegada") === "1");
 const menuMovilAbierto = ref(false);
 
-const grupos = computed(() => gruposVisibles({
-  rol: auth.rol,
-  roles: auth.roles,
-  puede_cobrar: auth.puedeCobrar,
-}));
+const grupos = computed(() => gruposVisibles(auth.permisos));
 
+/**
+ * El grupo que arranca abierto: el de la pantalla de entrada de cada quien
+ * (SPEC-027 §2), así lo primero que ve en la barra es lo que más usa.
+ */
 const grupoPrincipal = computed(() => {
-  if (auth.roles.includes("cocina") && !auth.roles.some((rol) => ["admin", "mesero", "cajero"].includes(rol))) return "cocina";
-  if (auth.roles.includes("admin")) return "ajustes";
-  if (auth.roles.includes("cajero") || auth.puedeCobrar) return "caja";
-  return "servicio";
+  const inicio = inicioDe(auth.permisos);
+  return grupos.value.find((g) => g.destinos.some((d) => d.ruta === inicio))?.id
+    ?? grupos.value[0]?.id ?? "servicio";
 });
 
 onMounted(async () => {
@@ -96,11 +100,24 @@ function salir() {
     </header>
 
     <main
+      v-if="completo"
+      class="min-w-0 lg:ml-[72px]"
+      :class="{ 'lg:ml-[280px]': !barraPlegada }"
+    >
+      <slot />
+    </main>
+    <main
+      v-else
       class="mx-auto min-w-0 px-5 py-8 lg:ml-[72px]"
       :class="[ancho, { 'lg:ml-[280px]': !barraPlegada }]"
     >
       <h1 class="mb-7 font-display text-4xl font-light text-marca">{{ titulo }}</h1>
       <slot />
     </main>
+
+    <!-- Llamados de las mesas (SPEC-027 §4): aquí y no en cada vista, para
+         que el mesero se entere esté en la pantalla que esté. Quien no tiene
+         el permiso recibe 403 una vez y el aviso deja de preguntar. -->
+    <AvisoLlamados />
   </div>
 </template>

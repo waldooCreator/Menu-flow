@@ -31,6 +31,7 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.test import APIClient
 
 from configuracion.models import Parametro
+from nucleo.pruebas import con_rol
 
 from . import modelos_3d
 from .modelos_3d import (
@@ -1166,7 +1167,7 @@ class BaseApi(BaseProcesamiento):
         super().setUp()
         cache.clear()
         self.addCleanup(cache.clear)
-        self.admin = User.objects.create_user("spec026_admin", password="x", is_staff=True)
+        self.admin = con_rol(User.objects.create_user("spec026_admin", password="x"), "admin")
         self.roles = {}
         for rol in ("mesero", "cajero", "cocina"):
             usuario = User.objects.create_user(f"spec026_{rol}", password="x")

@@ -47,7 +47,9 @@ const montoAdmin = ref(null);
 const motivoAdmin = ref("");
 
 const moneda = formatearMoneda;
-const esAdmin = computed(() => auth.rol === "admin");
+// Fijar el saldo de arranque y ajustar una caja: lo mismo que pide el
+// backend (`admin.cobro`), no el nombre del rol (SPEC-027 §2).
+const esAdmin = computed(() => auth.puede("admin.cobro"));
 
 const cajas = computed(() => datos.value?.cajas ?? []);
 const saldoDeLaCaja = computed(

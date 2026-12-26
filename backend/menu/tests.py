@@ -21,6 +21,7 @@ from ventas.operaciones import cerrar_cuenta
 
 from . import promociones as promo
 from .models import Categoria, ComponentePromocion, Plato
+from nucleo.pruebas import con_rol
 
 
 class DisponibilidadPlatoTests(TransactionTestCase):
@@ -35,9 +36,9 @@ class DisponibilidadPlatoTests(TransactionTestCase):
         self.otro_cocina.groups.add(cocina_grupo)
         self.mesero = User.objects.create_user("mesero_disponibilidad", password="x")
         self.mesero.groups.add(mesero_grupo)
-        self.admin = User.objects.create_user(
-            "admin_disponibilidad", password="x", is_staff=True,
-        )
+        self.admin = con_rol(User.objects.create_user(
+            "admin_disponibilidad", password="x",
+        ), "admin")
 
         estacion = Estacion.objects.create(nombre="Cocina disponibilidad", por_defecto=True)
         categoria = Categoria.objects.create(
@@ -287,7 +288,7 @@ class BasePromociones(TransactionTestCase):
         cache.clear()
         self.addCleanup(cache.clear)
 
-        self.admin = User.objects.create_user("admin_promo", password="x", is_staff=True)
+        self.admin = con_rol(User.objects.create_user("admin_promo", password="x"), "admin")
         self.mesero = User.objects.create_user("mesero_promo", password="x")
         self.mesero.groups.add(Group.objects.get_or_create(name="mesero")[0])
 

@@ -18,7 +18,7 @@ No toca las ventas historicas ni la configuracion.
 
 import uuid
 
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
@@ -27,7 +27,8 @@ from clientes.models import Cliente
 from clientes.operaciones import reconocer_o_crear
 from estaciones.models import Comanda
 from menu.models import Plato
-from pedidos.models import Mesa, Pedido
+from nucleo.roles import asegurar_rol_de_fabrica
+from pedidos.models import Mesa, Pedido, Zona
 from ventas.models import Caja, Cuenta, MovimientoCaja, Turno
 from ventas.operaciones import abrir_turno, cerrar_cuenta, cerrar_turno
 
@@ -50,6 +51,10 @@ CLIENTES = [
     ("3009998877", "Ana Sofia Contreras de la Espriella",
      "Conjunto Residencial Palmeras del Norte, torre 3 apto 302", "Alergica al mani."),
 ]
+
+# Zonas del salón (SPEC-027): un local de verdad tiene pisos y terraza, y el
+# salón agrupado solo se puede auditar si hay más de una zona.
+ZONAS = ["Primer piso", "Segundo piso", "Terraza"]
 
 MESAS_CON_CUENTA = [
     ("Ana Maria Restrepo Gutierrez", [(0, 2, "sin cebolla, por favor"), (1, 1, "")]),
@@ -74,6 +79,7 @@ class Command(BaseCommand):
             self.stderr.write("Faltan platos o mesas. Corre antes cargar_menu_demo y cargar_mesas_demo.")
             return
 
+        self._zonas()
         self._clientes()
         self._cuentas_abiertas(platos, mesas)
         self._comandas(platos, mesas)
@@ -95,6 +101,30 @@ class Command(BaseCommand):
             Turno.objects.filter(observacion_apertura__contains=MARCA).delete()
             Cliente.objects.filter(telefono__in=[c[0] for c in CLIENTES]).delete()
         self.stdout.write("Datos de demostracion anteriores borrados.")
+
+    def _zonas(self):
+        """
+        Crea las zonas de muestra y reparte en ellas las mesas que siguen en
+        «Salón principal» (la zona que dejó la migración). Las mesas que
+        alguien ya puso en otra zona no se tocan.
+        """
+        zonas = [
+            Zona.objects.get_or_create(nombre=nombre, defaults={"orden": i})[0]
+            for i, nombre in enumerate(ZONAS)
+        ]
+        sueltas = list(
+            Mesa.objects.filter(zona__nombre=Zona.NOMBRE_POR_DEFECTO).order_by("orden", "nombre")
+        )
+        # En bloques, no salteadas: la Mesa 1 y la 2 quedan en el mismo piso.
+        por_zona = -(-len(sueltas) // len(zonas)) if sueltas else 0
+        for i, mesa in enumerate(sueltas):
+            mesa.zona = zonas[i // por_zona]
+            mesa.orden = i % por_zona
+            mesa.save(update_fields=["zona", "orden"])
+        principal = Zona.objects.filter(nombre=Zona.NOMBRE_POR_DEFECTO).first()
+        if principal and not principal.mesas.exists():
+            principal.delete()
+        self.stdout.write(f"Zonas: {', '.join(z.nombre for z in zonas)}")
 
     def _clientes(self):
         for telefono, nombre, direccion, observaciones in CLIENTES:
@@ -176,7 +206,7 @@ class Command(BaseCommand):
         if u:
             return u
         u = User.objects.create_user(f"{rol}_demo", password="demo12345")
-        u.groups.add(Group.objects.get_or_create(name=rol)[0])
+        u.groups.add(asegurar_rol_de_fabrica(rol))
         return u
 
     def _resumen(self):

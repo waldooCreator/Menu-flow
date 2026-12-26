@@ -255,8 +255,9 @@ onUnmounted(() => { document.body.style.overflow = ""; });
       <!-- Cabecera -->
       <header class="flex shrink-0 items-start justify-between gap-4 border-b border-marca/15 px-5 pt-5 pb-4 sm:px-7 sm:pt-6.5 sm:pb-5">
         <div>
-          <p v-if="carrito.mesaNombre" class="mb-1.5 text-[11px] font-semibold tracking-[0.16em] text-marca/60 uppercase">
-            {{ carrito.mesaNombre }}
+          <!-- Mesa o domicilio: el cliente sabe desde el título a dónde va su pedido. -->
+          <p class="mb-1.5 text-[11px] font-semibold tracking-[0.16em] text-marca/60 uppercase">
+            {{ carrito.mesaNombre || "Domicilio" }}
           </p>
           <h2 class="font-display text-[28px] leading-none font-light text-marca sm:text-[34px]">Tu pedido</h2>
         </div>
@@ -497,34 +498,39 @@ onUnmounted(() => { document.body.style.overflow = ""; });
           <b class="text-[25px] font-medium text-marca sm:text-[28px]">{{ moneda.format(carrito.totalPrecio) }}</b>
         </div>
 
-        <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <button
-            @click="elegirModo('lugar')" :disabled="generando || tieneAgotados"
-            class="flex min-h-14 cursor-pointer items-center justify-center gap-2.5 rounded-full bg-marca text-[13px] font-semibold tracking-[0.06em] text-lienzo uppercase transition-transform active:scale-[0.985] disabled:opacity-40"
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-              <path d="M12 21s-7-6.1-7-11a7 7 0 0114 0c0 4.9-7 11-7 11z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" />
-              <circle cx="12" cy="10" r="2.4" stroke="currentColor" stroke-width="2" fill="none" />
-            </svg>
-            {{ generando && modo === "lugar" ? "Generando…" : "Estoy en el lugar" }}
-          </button>
+        <!-- Ya no se pregunta «en el local o a distancia» (SPEC-027 §3): lo
+             dice por dónde entró. Por el QR de una mesa → el código para el
+             mesero, de un toque. Por el enlace general → domicilio: primero
+             los datos de entrega, luego el código y WhatsApp. -->
+        <button
+          v-if="carrito.mesaCodigo"
+          @click="elegirModo('lugar')" :disabled="generando || tieneAgotados"
+          class="flex min-h-14 w-full cursor-pointer items-center justify-center gap-2.5 rounded-full bg-marca text-[13px] font-semibold tracking-[0.06em] text-lienzo uppercase transition-transform active:scale-[0.985] disabled:opacity-40"
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path d="M12 21s-7-6.1-7-11a7 7 0 0114 0c0 4.9-7 11-7 11z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" />
+            <circle cx="12" cy="10" r="2.4" stroke="currentColor" stroke-width="2" fill="none" />
+          </svg>
+          {{ generando ? "Generando…" : "Generar el código" }}
+        </button>
 
-          <button
-            @click="elegirModo('distancia')" :disabled="generando || tieneAgotados"
-            class="flex min-h-14 cursor-pointer items-center justify-center gap-2.5 rounded-full border-2 border-marca text-[13px] font-semibold tracking-[0.06em] text-marca uppercase transition-transform active:scale-[0.985] disabled:opacity-40"
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-              <path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" />
-              <circle cx="7" cy="18" r="1.6" stroke="currentColor" stroke-width="2" fill="none" />
-              <circle cx="17" cy="18" r="1.6" stroke="currentColor" stroke-width="2" fill="none" />
-            </svg>
-            {{ generando && modo === "distancia" ? "Generando…" : "A distancia" }}
-          </button>
-        </div>
+        <button
+          v-else
+          @click="elegirModo('distancia')" :disabled="generando || tieneAgotados"
+          class="flex min-h-14 w-full cursor-pointer items-center justify-center gap-2.5 rounded-full bg-marca text-[13px] font-semibold tracking-[0.06em] text-lienzo uppercase transition-transform active:scale-[0.985] disabled:opacity-40"
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" />
+            <circle cx="7" cy="18" r="1.6" stroke="currentColor" stroke-width="2" fill="none" />
+            <circle cx="17" cy="18" r="1.6" stroke="currentColor" stroke-width="2" fill="none" />
+          </svg>
+          {{ generando ? "Generando…" : "Continuar con la entrega" }}
+        </button>
 
         <p class="mt-3 text-center text-[12.5px] leading-snug text-marca/65">
-          En el lugar, tu mesero escanea el código. A distancia, lo envías por WhatsApp
-          para confirmar tu domicilio.
+          {{ carrito.mesaCodigo
+            ? "Tu mesero escanea el código en la mesa y tu pedido pasa a la cocina."
+            : "Te pedimos los datos de entrega y luego envías el código por WhatsApp para confirmar tu domicilio." }}
         </p>
       </footer>
     </div>

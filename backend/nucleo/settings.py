@@ -67,6 +67,10 @@ INSTALLED_APPS = [
     "rest_framework.authtoken",
     "django_filters",
     "corsheaders",
+    # El paquete del proyecto también es app desde SPEC-027: aquí vive el
+    # modelo `Rol`, junto a `permisos.py` y la gestión de usuarios, que ya
+    # estaban en `nucleo` porque los usan todas las apps por igual.
+    "nucleo",
     "configuracion",
     "menu",
     "estaciones",
@@ -114,6 +118,9 @@ DATABASES = {
         "PASSWORD": os.environ.get("DB_PASSWORD", ""),
         "HOST": os.environ.get("DB_HOST", "localhost"),
         "PORT": os.environ.get("DB_PORT", "5433"),
+        # Dos corridas de pruebas a la vez (agentes en paralelo) necesitan
+        # bases de prueba distintas: DB_TEST_NAME=test_terra_b
+        "TEST": {"NAME": os.environ.get("DB_TEST_NAME") or None},
     }
 }
 
@@ -164,6 +171,15 @@ MODELO_3D_CANDADO = _ruta_env("MODELO_3D_CANDADO", "privado/procesar_modelos_3d.
 # Una subida de más de 2,5 MB pasa por un temporal. Vacío = el del sistema; en producción, una
 # carpeta en disco (en este Fedora /tmp es memoria, tmpfs).
 FILE_UPLOAD_TEMP_DIR = os.environ.get("FILE_UPLOAD_TEMP_DIR", "").strip() or None
+
+# --- Avisos Web Push (SPEC-027) ---------------------------------------------
+# Llaves VAPID de este servidor: se generan una vez con
+# `python manage.py generar_llaves_push` y van en el .env de cada instancia
+# (cada restaurante, las suyas). Vacías = sin avisos al teléfono, sin errores.
+VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
+VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+# A quién contacta el servicio de push si este servidor abusa: mailto: o https:.
+VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "").strip() or "mailto:admin@terra.local"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

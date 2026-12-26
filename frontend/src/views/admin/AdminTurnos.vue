@@ -13,11 +13,13 @@
  *
  * Todo se filtra en el servidor (SPEC-024, regla 1). Antes llegaban los
  * últimos 100 y se filtraban aquí: el turno 101 no se podía ver nunca.
+ *
+ * SPEC-027: es la sección «Turnos» de Ajustes. En lo angosto cada turno es
+ * una tarjeta; en lo ancho, la tabla.
  */
 import { computed, onMounted, ref, watch } from "vue";
 import { listarTurnos } from "../../api/caja";
-import MarcoInterno from "../../components/MarcoInterno.vue";
-import AdminPestanas from "../../components/AdminPestanas.vue";
+import AjustesGrupo from "../../components/ajustes/AjustesGrupo.vue";
 import { formatearMoneda } from "../../lib/tema";
 
 const turnos = ref([]);
@@ -108,80 +110,79 @@ onMounted(cargar);
 </script>
 
 <template>
-  <MarcoInterno titulo="Turnos" ancho="max-w-5xl">
-    <AdminPestanas />
-
-    <p v-if="error" class="mb-4 rounded-lg bg-alerta/8 px-3.5 py-2.5 text-sm font-semibold text-alerta">{{ error }}</p>
+  <div class="@container flex flex-col gap-6">
+    <p v-if="error" role="alert" class="rounded-grupo bg-white p-4 text-[15px] font-bold text-alerta shadow-grupo">{{ error }}</p>
 
     <!-- ===== Filtros (SPEC-024) ===== -->
-    <div class="mb-4 rounded-xl border border-panel-borde bg-white p-3.5">
-      <div class="grid grid-cols-2 gap-2.5 md:grid-cols-4">
-        <label class="text-[11px] font-semibold tracking-[0.08em] text-panel-tinta/55 uppercase">
-          Desde
-          <input v-model="desde" type="date" class="mt-1 min-h-11 w-full rounded-lg border border-panel-borde px-2.5 text-[13px] font-normal tracking-normal text-panel-tinta normal-case outline-none focus:border-panel-marca" />
-        </label>
-        <label class="text-[11px] font-semibold tracking-[0.08em] text-panel-tinta/55 uppercase">
-          Hasta
-          <input v-model="hasta" type="date" class="mt-1 min-h-11 w-full rounded-lg border border-panel-borde px-2.5 text-[13px] font-normal tracking-normal text-panel-tinta normal-case outline-none focus:border-panel-marca" />
-        </label>
-        <label class="text-[11px] font-semibold tracking-[0.08em] text-panel-tinta/55 uppercase">
-          A nombre de
-          <select v-model="responsable" class="mt-1 min-h-11 w-full cursor-pointer rounded-lg border border-panel-borde bg-white px-2.5 text-[13px] font-normal tracking-normal text-panel-tinta normal-case">
-            <option value="">Cualquiera</option>
-            <option v-for="p in personas.responsables" :key="p.id" :value="p.id">{{ p.username }}</option>
-          </select>
-        </label>
-        <label class="text-[11px] font-semibold tracking-[0.08em] text-panel-tinta/55 uppercase">
-          Cerrado por
-          <select v-model="cerradoPor" class="mt-1 min-h-11 w-full cursor-pointer rounded-lg border border-panel-borde bg-white px-2.5 text-[13px] font-normal tracking-normal text-panel-tinta normal-case">
-            <option value="">Cualquiera</option>
-            <option v-for="p in personas.cerradores" :key="p.id" :value="p.id">{{ p.username }}</option>
-          </select>
-        </label>
-        <label class="text-[11px] font-semibold tracking-[0.08em] text-panel-tinta/55 uppercase">
-          Estado
-          <select v-model="estado" class="mt-1 min-h-11 w-full cursor-pointer rounded-lg border border-panel-borde bg-white px-2.5 text-[13px] font-normal tracking-normal text-panel-tinta normal-case">
-            <option value="">Todos</option>
-            <option value="abierto">Abiertos</option>
-            <option value="cerrado">Cerrados</option>
-          </select>
-        </label>
-        <label class="text-[11px] font-semibold tracking-[0.08em] text-panel-tinta/55 uppercase">
-          Diferencia de
-          <input
-            v-model="diferenciaMin" type="number" min="0" inputmode="numeric" placeholder="$ o más"
-            class="mt-1 min-h-11 w-full rounded-lg border border-panel-borde px-2.5 text-[13px] font-normal tracking-normal text-panel-tinta normal-case outline-none focus:border-panel-marca"
-          />
-        </label>
-        <label class="col-span-2 text-[11px] font-semibold tracking-[0.08em] text-panel-tinta/55 uppercase">
-          Ordenar
-          <select v-model="orden" class="mt-1 min-h-11 w-full cursor-pointer rounded-lg border border-panel-borde bg-white px-2.5 text-[13px] font-normal tracking-normal text-panel-tinta normal-case">
-            <option value="recientes">Más recientes primero</option>
-            <option value="faltante">Mayor faltante primero</option>
-            <option value="sobrante">Mayor sobrante primero</option>
-          </select>
-        </label>
-      </div>
+    <AjustesGrupo titulo="Buscar turnos">
+      <div class="p-4 sm:p-5">
+        <div class="grid grid-cols-1 gap-3 @sm:grid-cols-2 @3xl:grid-cols-4">
+          <label class="text-[13px] font-bold text-ajustes-texto-3">
+            Desde
+            <input v-model="desde" type="date" class="aj-campo mt-1 text-panel-tinta" />
+          </label>
+          <label class="text-[13px] font-bold text-ajustes-texto-3">
+            Hasta
+            <input v-model="hasta" type="date" class="aj-campo mt-1 text-panel-tinta" />
+          </label>
+          <label class="text-[13px] font-bold text-ajustes-texto-3">
+            A nombre de
+            <select v-model="responsable" class="aj-campo mt-1 font-semibold">
+              <option value="">Cualquiera</option>
+              <option v-for="p in personas.responsables" :key="p.id" :value="p.id">{{ p.username }}</option>
+            </select>
+          </label>
+          <label class="text-[13px] font-bold text-ajustes-texto-3">
+            Cerrado por
+            <select v-model="cerradoPor" class="aj-campo mt-1 font-semibold">
+              <option value="">Cualquiera</option>
+              <option v-for="p in personas.cerradores" :key="p.id" :value="p.id">{{ p.username }}</option>
+            </select>
+          </label>
+          <label class="text-[13px] font-bold text-ajustes-texto-3">
+            Estado
+            <select v-model="estado" class="aj-campo mt-1 font-semibold">
+              <option value="">Todos</option>
+              <option value="abierto">Abiertos</option>
+              <option value="cerrado">Cerrados</option>
+            </select>
+          </label>
+          <label class="text-[13px] font-bold text-ajustes-texto-3">
+            Diferencia de
+            <input
+              v-model="diferenciaMin" type="number" min="0" inputmode="numeric" placeholder="$ o más"
+              class="aj-campo mt-1"
+            />
+          </label>
+          <label class="text-[13px] font-bold text-ajustes-texto-3 @sm:col-span-2">
+            Ordenar
+            <select v-model="orden" class="aj-campo mt-1 font-semibold">
+              <option value="recientes">Más recientes primero</option>
+              <option value="faltante">Mayor faltante primero</option>
+              <option value="sobrante">Mayor sobrante primero</option>
+            </select>
+          </label>
+        </div>
 
-      <div class="mt-3 flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Cuadre">
-        <button
-          v-for="[valor, nombre] in CUADRES" :key="valor"
-          role="radio" :aria-checked="cuadre === valor" @click="cuadre = valor"
-          class="min-h-11 cursor-pointer rounded-full border px-4 text-[12.5px] font-semibold"
-          :class="cuadre === valor ? 'border-panel-marca bg-panel-marca text-white' : 'border-panel-borde text-panel-tinta/70 hover:border-panel-marca'"
-        >{{ nombre }}</button>
-        <button
-          v-if="hayFiltros" @click="limpiar"
-          class="ml-auto min-h-11 cursor-pointer rounded-full px-3 text-[12.5px] font-semibold text-panel-tinta/50 hover:text-panel-marca"
-        >Quitar filtros</button>
+        <div class="mt-4 flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Cuadre">
+          <button
+            v-for="[valor, nombre] in CUADRES" :key="valor" type="button"
+            role="radio" :aria-checked="cuadre === valor" @click="cuadre = valor"
+            class="aj-chip"
+            :class="cuadre === valor ? 'bg-panel-marca! text-white' : ''"
+          >{{ nombre }}</button>
+          <button v-if="hayFiltros" type="button" class="aj-boton-claro ml-auto px-3 text-panel-marca" @click="limpiar">Quitar filtros</button>
+        </div>
       </div>
+    </AjustesGrupo>
+
+    <div v-if="cargando" class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando">
+      <div v-for="n in 3" :key="n" class="h-16 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
     </div>
-
-    <p v-if="cargando" class="py-10 text-center text-panel-tinta/50">Cargando…</p>
 
     <template v-else>
       <!-- Resumen del filtro completo, no de lo que se ve (SPEC-024, regla 2) -->
-      <p class="mb-3 text-[13px] leading-relaxed text-panel-tinta/65">
+      <p class="px-1 text-[15px] leading-relaxed text-ajustes-texto-2">
         <strong class="text-panel-tinta">{{ resumen.total }} {{ resumen.total === 1 ? "turno" : "turnos" }}</strong>
         <template v-if="resumen.con_faltante">
           · <strong class="text-alerta">{{ resumen.con_faltante }} con faltante</strong> por {{ moneda.format(resumen.faltante) }}
@@ -191,70 +192,94 @@ onMounted(cargar);
         </template>
       </p>
 
-      <p v-if="!turnos.length" class="py-10 text-center text-[14px] text-panel-tinta/50">
+      <p v-if="!turnos.length" class="rounded-grupo bg-white p-6 text-center text-[15px] text-ajustes-texto-2 shadow-grupo">
         {{ hayFiltros ? "Ningún turno cumple esos filtros." : "Todavía no hay turnos." }}
       </p>
 
-      <div v-else class="overflow-x-auto">
-        <table class="w-full min-w-[46rem] border-collapse text-[13px]">
-          <thead>
-            <tr class="border-b border-panel-borde text-left text-[11px] tracking-[0.10em] text-panel-tinta/55 uppercase">
-              <th class="py-2.5 pr-3 font-semibold">Turno</th>
-              <th class="py-2.5 pr-3 font-semibold">Abierto</th>
-              <th class="py-2.5 pr-3 font-semibold">Cerrado</th>
-              <th class="py-2.5 pr-3 text-right font-semibold">Esperado</th>
-              <th class="py-2.5 pr-3 text-right font-semibold">Contado</th>
-              <th class="py-2.5 text-right font-semibold">Diferencia</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="t in turnos" :key="t.id" class="border-b border-panel-borde/60">
-              <td class="py-3 pr-3">
-                <p class="font-semibold">Turno de {{ t.responsable }} #{{ t.id }}</p>
-                <p v-if="t.cerrado_por" class="text-[11.5px] text-amber-700">
-                  cerrado por {{ t.cerrado_por }}
-                </p>
-                <p v-if="t.observacion_cierre" class="text-[11.5px] text-panel-tinta/50">
-                  {{ t.observacion_cierre }}
-                </p>
-              </td>
-              <td class="py-3 pr-3 text-panel-tinta/70">{{ fecha(t.abierto_en) }}</td>
-              <td class="py-3 pr-3">
-                <span v-if="t.estado === 'abierto'" class="rounded-full bg-emerald-50 px-2.5 py-1 text-[11.5px] font-bold text-emerald-700">
-                  Abierto
-                </span>
-                <span v-else class="text-panel-tinta/70">{{ fecha(t.cerrado_en) }}</span>
-              </td>
-              <td class="py-3 pr-3 text-right tabular-nums">
-                {{ moneda.format(t.cuadre.esperado_efectivo) }}
-              </td>
-              <td class="py-3 pr-3 text-right tabular-nums text-panel-tinta/70">
-                {{ t.cuadre.efectivo_contado === null ? "—" : moneda.format(t.cuadre.efectivo_contado) }}
-              </td>
-              <td class="py-3 text-right tabular-nums font-semibold">
-                <span
-                  v-if="t.cuadre.diferencia !== null"
-                  :class="t.cuadre.diferencia === 0 ? 'text-emerald-700'
-                    : t.cuadre.diferencia > 0 ? 'text-amber-700' : 'text-alerta'"
-                >
-                  {{ t.cuadre.diferencia === 0 ? "Cuadró"
+      <template v-else>
+        <!-- Angosto (celular, tablet con la barra abierta): una tarjeta por
+             turno; una tabla de seis columnas obligaría a desplazarse de lado. -->
+        <ul class="flex flex-col gap-3 @4xl:hidden">
+          <li v-for="t in turnos" :key="t.id" class="rounded-grupo bg-white p-4 shadow-grupo">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <p class="font-extrabold">Turno de {{ t.responsable }} #{{ t.id }}</p>
+                <p class="text-[13px] text-ajustes-texto-3">{{ fecha(t.abierto_en) }}</p>
+              </div>
+              <span v-if="t.estado === 'abierto'" class="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-[12px] font-bold text-emerald-700">Abierto</span>
+            </div>
+            <dl class="mt-3 grid grid-cols-3 gap-2 text-[13px]">
+              <div><dt class="text-ajustes-texto-3">Esperado</dt><dd class="font-bold tabular-nums">{{ moneda.format(t.cuadre.esperado_efectivo) }}</dd></div>
+              <div><dt class="text-ajustes-texto-3">Contado</dt><dd class="font-bold tabular-nums">{{ t.cuadre.efectivo_contado === null ? "—" : moneda.format(t.cuadre.efectivo_contado) }}</dd></div>
+              <div>
+                <dt class="text-ajustes-texto-3">Diferencia</dt>
+                <dd class="font-bold tabular-nums">
+                  <span
+                    v-if="t.cuadre.diferencia !== null"
+                    :class="t.cuadre.diferencia === 0 ? 'text-emerald-700' : t.cuadre.diferencia > 0 ? 'text-amber-700' : 'text-alerta'"
+                  >{{ t.cuadre.diferencia === 0 ? "Cuadró"
                     : t.cuadre.diferencia > 0 ? `Sobró ${moneda.format(t.cuadre.diferencia)}`
-                    : `Faltó ${moneda.format(Math.abs(t.cuadre.diferencia))}` }}
-                </span>
-                <span v-else class="text-panel-tinta/40">—</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+                    : `Faltó ${moneda.format(Math.abs(t.cuadre.diferencia))}` }}</span>
+                  <span v-else class="text-ajustes-texto-3">—</span>
+                </dd>
+              </div>
+            </dl>
+            <p v-if="t.estado !== 'abierto'" class="mt-2 text-[13px] text-ajustes-texto-3">Cerrado {{ fecha(t.cerrado_en) }}</p>
+            <p v-if="t.cerrado_por" class="text-[13px] font-semibold text-amber-700">cerrado por {{ t.cerrado_por }}</p>
+            <p v-if="t.observacion_cierre" class="mt-1 text-[13px] text-ajustes-texto-2">{{ t.observacion_cierre }}</p>
+          </li>
+        </ul>
 
-      <div v-if="hayMas" class="mt-4 text-center">
-        <p class="text-[12.5px] text-panel-tinta/50">Mostrando {{ turnos.length }} de {{ resumen.total }}.</p>
-        <button
-          @click="cargarMas" :disabled="cargandoMas"
-          class="mt-2.5 min-h-11 cursor-pointer rounded-full border border-panel-borde px-5 text-[13px] font-semibold text-panel-marca hover:border-panel-marca disabled:opacity-50"
-        >{{ cargandoMas ? "Cargando…" : `Cargar ${Math.min(25, resumen.total - turnos.length)} más (quedan ${resumen.total - turnos.length})` }}</button>
+        <!-- Ancho: la tabla, dentro de su tarjeta -->
+        <div class="hidden overflow-hidden rounded-grupo bg-white shadow-grupo @4xl:block">
+          <table class="w-full border-collapse text-[14px]">
+            <thead>
+              <tr class="border-b border-ajustes-separador text-left text-[12px] tracking-[0.06em] text-ajustes-texto-3 uppercase">
+                <th class="py-3 pr-3 pl-5 font-bold">Turno</th>
+                <th class="py-3 pr-3 font-bold">Abierto</th>
+                <th class="py-3 pr-3 font-bold">Cerrado</th>
+                <th class="py-3 pr-3 text-right font-bold">Esperado</th>
+                <th class="py-3 pr-3 text-right font-bold">Contado</th>
+                <th class="py-3 pr-5 text-right font-bold">Diferencia</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="t in turnos" :key="t.id" class="border-b border-ajustes-separador last:border-0">
+                <td class="py-3 pr-3 pl-5">
+                  <p class="font-bold">Turno de {{ t.responsable }} #{{ t.id }}</p>
+                  <p v-if="t.cerrado_por" class="text-[12.5px] text-amber-700">cerrado por {{ t.cerrado_por }}</p>
+                  <p v-if="t.observacion_cierre" class="text-[12.5px] text-ajustes-texto-3">{{ t.observacion_cierre }}</p>
+                </td>
+                <td class="py-3 pr-3 text-ajustes-texto-2">{{ fecha(t.abierto_en) }}</td>
+                <td class="py-3 pr-3">
+                  <span v-if="t.estado === 'abierto'" class="rounded-full bg-emerald-50 px-2.5 py-1 text-[12px] font-bold text-emerald-700">Abierto</span>
+                  <span v-else class="text-ajustes-texto-2">{{ fecha(t.cerrado_en) }}</span>
+                </td>
+                <td class="py-3 pr-3 text-right tabular-nums">{{ moneda.format(t.cuadre.esperado_efectivo) }}</td>
+                <td class="py-3 pr-3 text-right tabular-nums text-ajustes-texto-2">
+                  {{ t.cuadre.efectivo_contado === null ? "—" : moneda.format(t.cuadre.efectivo_contado) }}
+                </td>
+                <td class="py-3 pr-5 text-right font-bold tabular-nums">
+                  <span
+                    v-if="t.cuadre.diferencia !== null"
+                    :class="t.cuadre.diferencia === 0 ? 'text-emerald-700' : t.cuadre.diferencia > 0 ? 'text-amber-700' : 'text-alerta'"
+                  >{{ t.cuadre.diferencia === 0 ? "Cuadró"
+                    : t.cuadre.diferencia > 0 ? `Sobró ${moneda.format(t.cuadre.diferencia)}`
+                    : `Faltó ${moneda.format(Math.abs(t.cuadre.diferencia))}` }}</span>
+                  <span v-else class="text-ajustes-texto-3">—</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+
+      <div v-if="hayMas" class="text-center">
+        <p class="text-[14px] text-ajustes-texto-3">Mostrando {{ turnos.length }} de {{ resumen.total }}.</p>
+        <button type="button" class="aj-boton-suave mt-2.5" :disabled="cargandoMas" @click="cargarMas">
+          {{ cargandoMas ? "Cargando…" : `Cargar ${Math.min(25, resumen.total - turnos.length)} más (quedan ${resumen.total - turnos.length})` }}
+        </button>
       </div>
     </template>
-  </MarcoInterno>
+  </div>
 </template>

@@ -13,6 +13,7 @@ import { useRoute } from "vue-router";
 import { listarCategorias, listarPlatos, listarObservacionesRapidas } from "../../api/menu";
 import { firmarPedido, confirmarPedido, listarMesas } from "../../api/pedidos";
 import { listarCajas } from "../../api/caja";
+import { useAuthStore } from "../../stores/auth";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import { formatearMoneda } from "../../lib/tema";
@@ -35,13 +36,14 @@ const enviando = ref(false);
 const error = ref(null);
 const pedidoCreado = ref(null);
 
-// "Cobrar al finalizar" (SPEC-004): el atajo de mostrador. Las cajas solo se
-// cargan si el usuario puede cobrar — si la API responde 403, la opción
-// sencillamente no aparece, sin romper nada.
+// "Cobrar al finalizar" (SPEC-004): el atajo de mostrador. Solo para quien
+// tiene `caja.cobrar` (SPEC-027 §2) — las cajas también las lee quien toma
+// pedidos, así que tenerlas ya no basta — y solo si hay alguna caja.
+const auth = useAuthStore();
 const cajas = ref([]);
 const cobrarAlFinalizar = ref(false);
 const medioPagoElegido = ref(null);
-const puedeCobrar = computed(() => cajas.value.length > 0);
+const puedeCobrar = computed(() => auth.puede("caja.cobrar") && cajas.value.length > 0);
 
 const moneda = { format: formatearMoneda };
 

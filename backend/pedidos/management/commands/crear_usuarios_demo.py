@@ -2,10 +2,15 @@
 Crea los usuarios de rol para la demostración: `mesero` y `cocina`, cada uno
 en su grupo. El superusuario `admin` ya existe (createsuperuser) y pasa por
 todos los permisos.
+
+Desde SPEC-027 cada grupo de fábrica lleva su `Rol` con los permisos: se
+crea si falta, y si ya existe no se toca (manda lo que el restaurante editó).
 """
 
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand
+
+from nucleo.roles import asegurar_rol_de_fabrica
 
 USUARIOS = [
     # usuario, contraseña, grupo
@@ -19,7 +24,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         for nombre, clave, grupo_nombre in USUARIOS:
-            grupo, _ = Group.objects.get_or_create(name=grupo_nombre)
+            grupo = asegurar_rol_de_fabrica(grupo_nombre)
             usuario, creado = User.objects.get_or_create(username=nombre)
             usuario.set_password(clave)
             usuario.is_active = True

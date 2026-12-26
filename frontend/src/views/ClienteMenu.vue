@@ -18,6 +18,7 @@ import { aplicarTemaCliente, formatearMoneda } from "../lib/tema";
 import { useHeroParallax } from "../lib/useHeroParallax";
 import { prepararEntradaLateral } from "../lib/useEntradaLateral";
 import CarritoPanel from "../components/CarritoPanel.vue";
+import BarraMesa from "../components/BarraMesa.vue";
 import DecoracionesFondo from "../components/DecoracionesFondo.vue";
 import MapaUbicacion from "../components/MapaUbicacion.vue";
 import PlatoDetalle from "../components/PlatoDetalle.vue";
@@ -277,11 +278,23 @@ onMounted(async () => {
     else if (cats.length) categoriaActiva.value = String(cats[0].id);
 
     // Entrada por QR de mesa (SPEC-001): si el código no existe, se sigue en
-    // modo sin mesa — no se le muestra un error crudo al cliente.
+    // modo sin mesa — no se le muestra un error crudo al cliente. El QR
+    // escaneado manda sobre la mesa recordada de esta visita (SPEC-027 §3).
     const codigoMesa = route.params.codigo;
     if (codigoMesa) {
       const mesa = await validarMesa(codigoMesa);
-      if (mesa.encontrada) carrito.fijarMesa(mesa.codigo, mesa.nombre);
+      if (mesa.encontrada) carrito.fijarMesa(mesa.codigo, mesa.nombre, mesa.zona_nombre ?? null);
+      else carrito.olvidarMesa();
+    } else if (carrito.mesaCodigo) {
+      // Entró por `/` pero en esta pestaña ya había escaneado una mesa: sigue
+      // en ella. Se revisa por detrás que siga activa (sin hacer esperar al
+      // menú); si la desactivaron o le cambiaron el QR, pasa a domicilio.
+      validarMesa(carrito.mesaCodigo)
+        .then((mesa) => {
+          if (mesa.encontrada) carrito.fijarMesa(mesa.codigo, mesa.nombre, mesa.zona_nombre ?? carrito.mesaZona);
+          else carrito.olvidarMesa();
+        })
+        .catch(() => {});
     }
 
     // Mientras `cargando`, los cambios de dirección no abren ni cierran nada.
@@ -382,7 +395,7 @@ onUnmounted(() => {
 
         <!-- Señal de que hay más contenido abajo -->
         <div
-          class="absolute bottom-8 left-1/2 z-10 -translate-x-1/2 text-white/80 transition-opacity duration-500"
+          class="absolute bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 text-white/80 transition-opacity duration-500"
           :class="flechaOculta ? 'opacity-0' : 'opacity-100'"
           aria-hidden="true"
         >
@@ -624,7 +637,9 @@ onUnmounted(() => {
     </main>
 
     <!-- ===== Encuéntranos ===== -->
-    <section id="encuentranos" class="scroll-mt-[72px] bg-marca px-6 pt-20 pb-11 text-lienzo md:pt-28">
+    <!-- El relleno de abajo suma el alto de la barra de mesa/domicilio
+         (SPEC-027 §3), que es fija: sin él tapaba el pie del sitio. -->
+    <section id="encuentranos" class="scroll-mt-[72px] bg-marca px-6 pt-20 pb-[calc(2.75rem+4.5rem+env(safe-area-inset-bottom))] text-lienzo md:pt-28">
       <div class="mx-auto max-w-[1185px]">
        <p class="mb-5 inline-block rounded-full bg-acento px-4 py-2 text-[11px] font-semibold tracking-[0.18em] text-tinta uppercase">
            {{ config["etiqueta-visitanos"] || "Visítanos" }}
@@ -716,7 +731,9 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <!-- ===== Carrito flotante ===== -->
+    <!-- ===== Carrito flotante =====
+         Va por encima de la barra de mesa/domicilio, que ocupa el borde de
+         abajo (≈4,5 rem más el área segura del iPhone). -->
     <Transition
       enter-from-class="translate-y-6 opacity-0" leave-to-class="translate-y-6 opacity-0"
       enter-active-class="transition duration-300" leave-active-class="transition duration-300"
@@ -724,7 +741,7 @@ onUnmounted(() => {
       <button
         v-if="carrito.totalUnidades > 0 && fueraDelHero"
         @click="carritoAbierto = true"
-        class="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 cursor-pointer items-center gap-2.5 rounded-full bg-marca px-6 py-4 text-[13px] font-medium tracking-[0.10em] text-lienzo uppercase"
+        class="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex -translate-x-1/2 cursor-pointer items-center gap-2.5 rounded-full bg-marca px-6 py-4 text-[13px] font-medium tracking-[0.10em] text-lienzo uppercase shadow-[0_8px_24px_rgba(0,0,0,.18)]"
       >
         Ver pedido
         <span class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-acento px-1.5 text-xs font-bold text-tinta">
@@ -737,7 +754,7 @@ onUnmounted(() => {
          el lector de pantalla anuncie el texto cuando aparece. -->
     <div
       role="status"
-      class="pointer-events-none fixed inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-6"
+      class="pointer-events-none fixed inset-x-0 bottom-[calc(9.5rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-6"
     >
       <Transition
         enter-from-class="translate-y-3 opacity-0" leave-to-class="translate-y-3 opacity-0"
@@ -765,6 +782,10 @@ onUnmounted(() => {
         @refrescar="refrescarDesdeLaHoja"
       />
     </Transition>
+
+    <!-- Dónde está el cliente y cómo llamar al mesero (SPEC-027 §3 y §4).
+         Siempre visible: en mesa ofrece llamar; en domicilio solo lo dice. -->
+    <BarraMesa />
 
     <CarritoPanel
       v-if="carritoAbierto"

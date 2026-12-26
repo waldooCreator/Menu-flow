@@ -16,6 +16,9 @@ import { abrirTurno } from "../../api/caja";
 import { formatearMoneda } from "../../lib/tema";
 import CampoMonto from "./CampoMonto.vue";
 import PasosAsistente from "./PasosAsistente.vue";
+import { useAuthStore } from "../../stores/auth";
+
+const auth = useAuthStore();
 
 const props = defineProps({
   usuarios: { type: Array, required: true },     // [{id, nombre, rol, con_turno, es_yo}]
@@ -131,6 +134,7 @@ function reiniciar() {
       <p class="text-[18px] font-bold">Todavía no hay meseros ni cajeros</p>
       <p class="mt-1 text-tinta/65">Para abrir un turno, primero cree a la persona que va a trabajar.</p>
       <RouterLink
+        v-if="auth.puede('admin.personal')"
         to="/admin/usuarios"
         class="mt-4 inline-flex min-h-12 items-center rounded-2xl bg-marca px-5 font-bold text-white"
       >Crear persona del equipo</RouterLink>

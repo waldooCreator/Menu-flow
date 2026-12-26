@@ -5,9 +5,19 @@ export function obtenerConfiguracionPublica() {
   return cliente.get("/configuracion/publica/").then((r) => r.data);
 }
 
-/** CRUD completo — requiere sesión. Lo usa el panel de administración. */
-export function listarParametros() {
-  return cliente.get("/configuracion/", { params: { page_size: 100 } }).then((r) => r.data.results);
+/**
+ * CRUD completo — requiere sesión. Lo usa el panel de administración.
+ *
+ * Sigue las páginas: el servidor entrega de a 100 y ya van ~90 parámetros.
+ * Con una sola petición, el 101 nunca aparecería en Ajustes (SPEC-027).
+ */
+export async function listarParametros() {
+  const todos = [];
+  for (let pagina = 1; ; pagina++) {
+    const { data } = await cliente.get("/configuracion/", { params: { page_size: 100, page: pagina } });
+    todos.push(...data.results);
+    if (!data.next) return todos;
+  }
 }
 
 export function actualizarParametro(id, cambios) {

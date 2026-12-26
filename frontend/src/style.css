@@ -54,6 +54,35 @@
 
   /* --- Movimiento --- */
   --ease-suave: cubic-bezier(0.22, 0.68, 0, 1);
+
+  /* --- Ajustes estilo Apple (SPEC-027 §7) ---------------------------------
+     Fijos, como el resto de lo interno: el administrador cambia aquí los
+     colores del restaurante, y si la pantalla que los edita se pintara con
+     ellos, un color ilegible dejaría ilegible el lugar donde se corrige. */
+  --color-ajustes-fondo: #F2F2EE;
+  --color-ajustes-lista: #F7F7F4;
+  --color-ajustes-borde: #E4E4DF;
+  --color-ajustes-separador: #ECECE7;
+  --color-ajustes-campo: #FAFAF8;
+  --color-ajustes-campo-borde: #DEDED8;
+  /* El riel apagado del interruptor: 3:1 contra el blanco de la tarjeta. */
+  --color-ajustes-apagado: #949790;
+  --color-ajustes-chip: #F0F0EB;
+  --color-ajustes-suave: #E6EFE9;
+  --color-ajustes-punteado: #9AA59C;
+  /* Los grises de texto dan 4.5:1 o más sobre el blanco y sobre la lista:
+     la ayuda se lee en un celular a pleno sol. */
+  --color-ajustes-texto-2: #5F625C;
+  --color-ajustes-texto-3: #676A63;
+  --color-ajustes-pendiente: #B07D00;
+  --radius-grupo: 16px;
+  --radius-control: 12px;
+  --shadow-grupo: 0 1px 0 rgb(0 0 0 / 0.04), 0 0 0 1px rgb(0 0 0 / 0.05);
+  --shadow-flotante: 0 10px 30px rgb(0 0 0 / 0.14), 0 0 0 1px rgb(0 0 0 / 0.06);
+  --font-ajustes: "Sofia Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Resorte amortiguado, sin rebote visible: llega rápido y se asienta. Con
+     linear() la curva la calcula el navegador y no hace falta JavaScript. */
+  --ease-resorte: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 20.5%, 1.043 24.6%, 1.035 29.3%, 1.007 41.5%, 0.998 51.8%, 1);
 }
 
 /* ==========================================================================
@@ -136,5 +165,181 @@
     opacity: 1 !important;
     transform: none !important;
     filter: none !important;
+  }
+}
+
+/* ==========================================================================
+   Ajustes estilo Apple (SPEC-027 §6 y §7)
+   --------------------------------------------------------------------------
+   Lo que Tailwind no expresa: el resorte en keyframes, el vidrio con su
+   respaldo sólido y la respuesta al presionar. Todo con prefijo `aj-` para
+   que no choque con las clases de la página del cliente.
+   ========================================================================== */
+
+/* Piezas de Ajustes. En la capa de componentes a propósito: una utilidad de
+   Tailwind puesta encima (un ancho, un margen) gana sin pelear. */
+@layer components {
+  /* Respuesta inmediata: todo lo que se presiona cede un poco en 100 ms. */
+  .aj-pulsa,
+  .aj-boton,
+  .aj-boton-suave,
+  .aj-boton-claro,
+  .aj-boton-punteado,
+  .aj-chip {
+    cursor: pointer;
+    transition: transform 100ms ease-out, background-color 150ms, color 150ms, opacity 150ms, box-shadow 150ms, border-color 150ms;
+  }
+  :is(.aj-pulsa, .aj-boton, .aj-boton-suave, .aj-boton-claro, .aj-boton-punteado, .aj-chip):active:not(:disabled):not([aria-disabled="true"]) {
+    transform: scale(0.97);
+  }
+
+  .aj-boton,
+  .aj-boton-suave,
+  .aj-boton-claro,
+  .aj-boton-punteado {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-height: 2.75rem;
+    padding: 0 1.25rem;
+    border-radius: var(--radius-control);
+    font-weight: 800;
+    font-size: 0.9375rem;
+    white-space: nowrap;
+  }
+  .aj-boton { background: var(--color-panel-marca); color: #fff; }
+  .aj-boton:hover { background: #00332B; }
+  .aj-boton-suave { background: var(--color-ajustes-suave); color: var(--color-panel-marca); }
+  .aj-boton-suave:hover { background: #D8E7DD; }
+  .aj-boton-claro { background: transparent; color: var(--color-panel-tinta); font-weight: 700; }
+  .aj-boton-claro:hover { background: rgb(0 0 0 / 0.05); }
+  .aj-boton-punteado {
+    border: 1px dashed var(--color-ajustes-punteado);
+    background: transparent;
+    color: var(--color-panel-marca);
+  }
+  .aj-boton-punteado:hover { background: rgb(0 71 60 / 0.05); }
+  :is(.aj-boton, .aj-boton-suave, .aj-boton-claro, .aj-boton-punteado):disabled { opacity: 0.5; cursor: default; }
+
+  /* Campo de texto, lista o área: 16 px de letra para que el iPhone no
+     haga zoom al tocarlo, y un halo suave de la marca al enfocarlo. */
+  .aj-campo {
+    width: 100%;
+    min-height: 2.75rem;
+    border: 1px solid var(--color-ajustes-campo-borde);
+    border-radius: var(--radius-control);
+    background: var(--color-ajustes-campo);
+    padding: 0 0.875rem;
+    font-size: 1rem;
+    color: var(--color-panel-tinta);
+    outline: none;
+    transition: border-color 150ms, box-shadow 150ms, background-color 150ms;
+  }
+  .aj-campo:focus {
+    border-color: var(--color-panel-marca);
+    background: #fff;
+    box-shadow: 0 0 0 4px rgb(0 71 60 / 0.12);
+  }
+  .aj-campo[aria-invalid="true"] { border-color: var(--color-alerta); }
+  textarea.aj-campo { padding: 0.625rem 0.875rem; line-height: 1.45; resize: vertical; }
+  select.aj-campo { cursor: pointer; }
+
+  /* Ficha redonda (observaciones, categorías): 44 px de alto para el dedo. */
+  .aj-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 2.75rem;
+    padding: 0 0.875rem;
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08);
+    font-weight: 600;
+    font-size: 0.875rem;
+  }
+}
+
+/* El foco del teclado se ve siempre, también sobre el verde de la marca.
+   Solo en lo que no es campo: los campos ya tienen su halo propio. */
+.aj-raiz :is(a, button, summary, [tabindex], input[type="file"], input[type="color"]):focus-visible {
+  outline: 3px solid rgb(0 71 60 / 0.45);
+  outline-offset: 2px;
+}
+
+/* Material translúcido: el contenido pasa por debajo y se adivina. */
+.aj-vidrio {
+  background: rgb(255 255 255 / 0.72);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  border-top: 1px solid rgb(255 255 255 / 0.8);
+}
+
+@keyframes aj-entra {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes aj-sube {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: none; }
+}
+/* En el celular una sección se abre ENCIMA de la lista, desde la derecha,
+   y al volver la lista regresa desde la izquierda: el mismo camino. */
+@keyframes aj-empuja {
+  from { transform: translateX(100%); }
+  to { transform: none; }
+}
+@keyframes aj-regresa {
+  from { opacity: 0.4; transform: translateX(-30%); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes aj-aparece {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.aj-entra { animation: aj-entra 420ms var(--ease-resorte) both; }
+@media (max-width: 47.99rem) {
+  .aj-entra--celular { animation: aj-empuja 420ms var(--ease-resorte) both; }
+  .aj-regresa { animation: aj-regresa 420ms var(--ease-resorte) both; }
+}
+
+/* La barra de guardar sube desde el borde de abajo y se va por ahí mismo. */
+.aj-barra-enter-active { animation: aj-sube 380ms var(--ease-resorte) both; }
+.aj-barra-leave-active { animation: aj-sube 220ms ease-in reverse both; }
+
+/* El diálogo: el velo se funde, la hoja sube desde abajo. */
+.aj-dialogo-enter-active { animation: aj-aparece 200ms ease-out both; }
+.aj-dialogo-enter-active .aj-hoja { animation: aj-sube 380ms var(--ease-resorte) both; }
+.aj-dialogo-leave-active { animation: aj-aparece 160ms ease-in reverse both; }
+.aj-dialogo-leave-active .aj-hoja { animation: aj-sube 160ms ease-in reverse both; }
+
+/* Sin movimiento: fundidos cortos en vez de deslizamientos. Llevan
+   !important y clase propia para ganarle a la regla general de arriba,
+   que apaga TODA animación — aquí sí se quiere un fundido breve, porque
+   un cambio de pantalla instantáneo desorienta. */
+@media (prefers-reduced-motion: reduce) {
+  .aj-entra,
+  .aj-entra--celular,
+  .aj-regresa,
+  .aj-barra-enter-active,
+  .aj-dialogo-enter-active,
+  .aj-dialogo-enter-active .aj-hoja {
+    animation: aj-aparece 160ms ease both !important;
+  }
+  .aj-barra-leave-active,
+  .aj-dialogo-leave-active,
+  .aj-dialogo-leave-active .aj-hoja {
+    animation: aj-aparece 120ms ease reverse both !important;
+  }
+  :is(.aj-pulsa, .aj-boton, .aj-boton-suave, .aj-boton-claro, .aj-boton-punteado, .aj-chip):active { transform: none !important; }
+}
+
+/* Sin transparencias: superficies sólidas. */
+@media (prefers-reduced-transparency: reduce) {
+  .aj-vidrio {
+    background: #fff;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }

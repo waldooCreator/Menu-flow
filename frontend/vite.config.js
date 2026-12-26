@@ -46,10 +46,17 @@ export default defineConfig(({ mode }) => {
       // p.ej. el de `tailscale serve` (fedora.<tailnet>.ts.net) para tener HTTPS
       // en el celular. Van en `.env.development.local`, nunca en el repositorio,
       // y nunca `allowedHosts: true`.
-      allowedHosts: (entorno.HOSTS_PERMITIDOS ?? '')
-        .split(',')
-        .map((h) => h.trim())
-        .filter(Boolean),
+      // SPEC-027 §5: los avisos al teléfono exigen HTTPS, así que `.ts.net`
+      // (cualquier nombre de Tailscale, con el punto inicial) queda permitido
+      // siempre; `localhost` y las IP ya los acepta Vite por su cuenta.
+      allowedHosts: [
+        'localhost',
+        '.ts.net',
+        ...(entorno.HOSTS_PERMITIDOS ?? '')
+          .split(',')
+          .map((h) => h.trim())
+          .filter(Boolean),
+      ],
 
       /**
        * El frontend pide a rutas relativas (`/api`, `/media`) y Vite las

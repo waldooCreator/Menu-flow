@@ -10,13 +10,13 @@ from django.db.models import Max, Sum
 from django.utils import timezone
 
 from configuracion.helpers import obtener_configuracion
+from nucleo.permisos import tiene_permiso, usuarios_con
 
 from .models import Caja, Cuenta, MovimientoCaja, Turno
 
 # Claves de configuración (SPEC-007): nunca porcentajes ni reglas escritos a mano.
 CLAVE_PROPINA = "propina-porcentaje"
 CLAVE_IMPUESTO = "impuesto-porcentaje"
-CLAVE_MESEROS_COBRAN = "meseros-pueden-cobrar"
 
 # La única caja que se cuenta a mano al cerrar turno.
 NOMBRE_EFECTIVO = "Efectivo"
@@ -45,29 +45,14 @@ def _porcentaje(clave):
 
 def puede_cobrar(usuario):
     """
-    El administrador y el cajero siempre. El mesero **solo si el parámetro lo
-    permite** — mixto y configurable: unos restaurantes dejan que el mesero
-    cobre y otros lo reservan a caja.
+    Desde SPEC-027 es el permiso `caja.cobrar` del rol: el administrador y el
+    cajero lo traen de fábrica, y al mesero se le da o se le quita en Roles y
+    permisos (antes era el parámetro «meseros-pueden-cobrar»).
 
     Se comprueba AQUÍ, en el servidor. Esconder el botón no es un permiso: si
     la regla viviera solo en la interfaz, cualquiera con el enlace cobraría.
     """
-    if not (usuario and usuario.is_authenticated):
-        return False
-    if usuario.is_superuser or usuario.is_staff:
-        return True
-
-    roles = set(usuario.groups.values_list("name", flat=True))
-    if "cajero" in roles:
-        return True
-    if "mesero" in roles:
-        # Desde 2026-09-16 es un parámetro sí/no y llega como booleano; se
-        # sigue aceptando el texto por si una base vieja no migró todavía.
-        valor = str(obtener_configuracion().get(CLAVE_MESEROS_COBRAN, "si")).strip().lower()
-        # Arranca encendido: si arrancara apagado, un restaurante recién
-        # instalado no podría cobrar hasta crear un cajero — una trampa.
-        return valor not in ("no", "false", "0", "")
-    return False
+    return tiene_permiso(usuario, "caja.cobrar")
 
 
 # --------------------------------------------------------------------------
@@ -84,12 +69,9 @@ def usuarios_para_turno():
     cajero, activos. No es "quien tiene sesión" — caja abre el turno DE un
     mesero, no necesariamente el propio de quien está frente a la pantalla.
     """
-    from django.contrib.auth.models import User
-    return (
-        User.objects.filter(
-            groups__name__in=["mesero", "cajero"], is_active=True)
-        .distinct().order_by("username")
-    )
+    # SPEC-027: ya no por nombre de grupo («mesero», «cajero») sino por
+    # permiso — quien toma pedidos vende, y una venta necesita turno.
+    return usuarios_con("servicio.pedidos").order_by("username")
 
 
 def turnos_abiertos():

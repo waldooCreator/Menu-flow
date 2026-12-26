@@ -9,7 +9,7 @@ from estaciones.ruteo import rutear_pedido
 from ventas.operaciones import cuenta_para
 from menu.models import Plato
 from menu.promociones import desglose_para_congelar, motivo_no_disponible, se_puede_vender
-from nucleo.permisos import EsMesero
+from nucleo.permisos import TienePermiso
 
 from .firma import QRInvalido, codigo_anti_duplicado, firmar_pedido, verificar_pedido
 from .models import DetallePedido, Mesa, Notificacion, Pedido
@@ -33,10 +33,14 @@ class ValidarMesaView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request, codigo):
-        mesa = Mesa.objects.filter(codigo=codigo, activa=True).first()
+        mesa = Mesa.objects.select_related("zona").filter(codigo=codigo, activa=True).first()
         if mesa is None:
             return Response({"encontrada": False})
-        return Response({"encontrada": True, "codigo": mesa.codigo, "nombre": mesa.nombre})
+        # La zona va en la barra del cliente: «Mesa 12 · Primer piso» (SPEC-027).
+        return Response({
+            "encontrada": True, "codigo": mesa.codigo, "nombre": mesa.nombre,
+            "zona_nombre": mesa.zona.nombre if mesa.zona_id else "",
+        })
 
 
 class ListarMesasView(APIView):
@@ -46,7 +50,7 @@ class ListarMesasView(APIView):
     enlace general y no escaneando el QR pegado en su mesa).
     """
 
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso("servicio.pedidos", "servicio.salon")]
 
     def get(self, request):
         mesas = Mesa.objects.filter(activa=True)
@@ -62,13 +66,24 @@ class SalonView(APIView):
     excluirlo, depende de que no exista la fila.
     """
 
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso("servicio.salon")]
 
     def get(self, request):
         from ventas.models import Cuenta
         from ventas.operaciones import calcular_totales
 
-        mesas = Mesa.objects.filter(activa=True)
+        from .llamados import serializar_para_salon
+        from .models import Llamado, Zona
+
+        mesas = list(Mesa.objects.filter(activa=True).select_related("zona"))
+        # El llamado pendiente de cada mesa (SPEC-027), en una sola consulta.
+        # Si hubiera más de uno, gana el más viejo: es el que más espera.
+        llamados = {}
+        for ll in (
+            Llamado.objects.filter(estado=Llamado.PENDIENTE, mesa__activa=True)
+            .select_related("destinatario").order_by("-creado")
+        ):
+            llamados[ll.mesa_id] = ll
         # La cuenta abierta de cada mesa, para mostrar cuánto va sin entrar
         # (SPEC-013). Una sola consulta, no una por mesa.
         abiertas = {
@@ -91,20 +106,39 @@ class SalonView(APIView):
             .order_by("creado")
         )
 
+        def mesa_json(m):
+            return {
+                "codigo": m.codigo,
+                "nombre": m.nombre,
+                "estado": m.estado,
+                "estado_desde": m.estado_desde,
+                "cuenta_id": abiertas[m.id].id if m.id in abiertas else None,
+                "cuenta_total": (
+                    calcular_totales(abiertas[m.id])["total"] if m.id in abiertas else 0
+                ),
+                "zona_id": m.zona_id,
+                "zona_nombre": m.zona.nombre,
+                "orden": m.orden,
+                "llamado": serializar_para_salon(llamados[m.id]) if m.id in llamados else None,
+            }
+
+        por_id = {m.id: mesa_json(m) for m in mesas}
+        # Zonas activas en orden, cada una con sus mesas activas en orden
+        # (SPEC-027). `mesas` se conserva plana para lo que ya la usa; las
+        # mesas de una zona desactivada siguen en ella pero no en `zonas`.
+        zonas = []
+        for z in Zona.objects.filter(activa=True).order_by("orden", "nombre"):
+            suyas = sorted((m for m in mesas if m.zona_id == z.id), key=lambda m: (m.orden, m.nombre))
+            zonas.append({
+                "id": z.id,
+                "nombre": z.nombre,
+                "orden": z.orden,
+                "mesas": [por_id[m.id] for m in suyas],
+            })
+
         return Response({
-            "mesas": [
-                {
-                    "codigo": m.codigo,
-                    "nombre": m.nombre,
-                    "estado": m.estado,
-                    "estado_desde": m.estado_desde,
-                    "cuenta_id": abiertas[m.id].id if m.id in abiertas else None,
-                    "cuenta_total": (
-                        calcular_totales(abiertas[m.id])["total"] if m.id in abiertas else 0
-                    ),
-                }
-                for m in mesas
-            ],
+            "mesas": [por_id[m.id] for m in mesas],
+            "zonas": zonas,
             "domicilios": [
                 {
                     "pedido_id": p.id,
@@ -136,7 +170,7 @@ class CambiarEstadoMesaView(APIView):
     cliente que empacó su comida y se fue.
     """
 
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso("servicio.salon.cambiar")]
 
     def post(self, request, codigo):
         mesa = Mesa.objects.filter(codigo=codigo, activa=True).first()
@@ -303,7 +337,7 @@ class ConfirmarPedidoView(APIView):
     "pedir e irse". Aquí, y solo aquí, se crea el Pedido en base de datos.
     """
 
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso("servicio.pedidos")]
 
     def post(self, request):
         texto = request.data.get("texto", "")
@@ -543,7 +577,7 @@ class PedidosActivosView(APIView):
     hay dueño de mesa ni de pedido (SPEC-012).
     """
 
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso("servicio.pedidos")]
 
     def get(self, request):
         pedidos = (
@@ -562,7 +596,7 @@ class _AccionSobrePedido(APIView):
     mesero, y devolver el pedido ya actualizado.
     """
 
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso("servicio.pedidos")]
 
     def ejecutar(self, pedido, request):
         raise NotImplementedError
@@ -646,7 +680,7 @@ class EditarPedidoLoteView(APIView):
     uno, como debe ser.
     """
 
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso("servicio.pedidos")]
 
     def post(self, request, pk):
         pedido = Pedido.objects.filter(pk=pk).first()
@@ -705,7 +739,7 @@ class NotificacionesView(APIView):
     no están leídas.
     """
 
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso("servicio.pedidos")]
 
     def get(self, request):
         notifs = Notificacion.objects.filter(mesero=request.user).select_related(
@@ -725,7 +759,7 @@ class NotificacionesView(APIView):
 
 
 class MarcarNotificacionLeidaView(APIView):
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso("servicio.pedidos")]
 
     def post(self, request, pk):
         actualizadas = Notificacion.objects.filter(pk=pk, mesero=request.user).update(leida=True)
@@ -746,7 +780,7 @@ class EntregarPedidoView(APIView):
     quien tomó el pedido.
     """
 
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso("servicio.pedidos")]
 
     def post(self, request, pk):
         pedido = Pedido.objects.filter(pk=pk).first()

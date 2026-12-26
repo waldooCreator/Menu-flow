@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import DetallePedido, Mesa, Pedido
+from .models import DetallePedido, Llamado, Mesa, Pedido, Zona
 
 # Registro mínimo, solo para depuración de bajo nivel (ADR-006): nada del
 # sistema se gestiona desde aquí, es el panel Vue quien lo hace.
@@ -8,7 +8,18 @@ from .models import DetallePedido, Mesa, Pedido
 
 @admin.register(Mesa)
 class MesaAdmin(admin.ModelAdmin):
-    list_display = ("nombre", "codigo", "activa")
+    list_display = ("nombre", "codigo", "zona", "orden", "activa")
+
+
+@admin.register(Zona)
+class ZonaAdmin(admin.ModelAdmin):
+    list_display = ("nombre", "orden", "activa")
+
+
+@admin.register(Llamado)
+class LlamadoAdmin(admin.ModelAdmin):
+    list_display = ("mesa", "motivo", "estado", "destinatario", "creado")
+    list_filter = ("estado", "motivo")
 
 
 class DetalleInline(admin.TabularInline):

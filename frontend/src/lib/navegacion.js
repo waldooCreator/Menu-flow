@@ -1,58 +1,58 @@
-/** Destinos del personal agrupados por tarea (SPEC-021). */
+import { PERMISOS_ADMIN, cumple } from "./permisos";
+
+/**
+ * Destinos del personal agrupados por tarea (SPEC-021). Cada uno dice qué
+ * permiso lo abre (SPEC-027 §2) — el mismo `meta.permiso` de su ruta.
+ */
 export const GRUPOS = [
   {
     id: "servicio",
     titulo: "Servicio",
     destinos: [
-      { ruta: "mesero-escaner", texto: "Recibir pedido", roles: ["admin", "mesero", "cajero"], icono: "qr" },
-      { ruta: "mesero-salon", texto: "Salón", roles: ["admin", "mesero", "cajero"], icono: "salon" },
-      { ruta: "mesero-pedidos", texto: "Pedidos", roles: ["admin", "mesero", "cajero"], icono: "pedido" },
-      { ruta: "mesero-cuentas", texto: "Cuentas", roles: ["admin", "mesero", "cajero"], icono: "cuenta" },
+      { ruta: "mesero-escaner", texto: "Recibir pedido", permiso: "servicio.pedidos", icono: "qr" },
+      { ruta: "mesero-salon", texto: "Salón", permiso: "servicio.salon", icono: "salon" },
+      { ruta: "mesero-pedidos", texto: "Pedidos", permiso: "servicio.pedidos", icono: "pedido" },
+      { ruta: "mesero-cuentas", texto: "Cuentas", permiso: ["servicio.pedidos", "caja.cobrar"], icono: "cuenta" },
     ],
   },
   {
     id: "caja",
     titulo: "Caja",
-    requiereCobro: true,
     destinos: [
-      { ruta: "mesero-caja", texto: "Turno", roles: ["admin", "mesero", "cajero"], icono: "turno" },
-      { ruta: "mesero-libro", texto: "Libro", roles: ["admin", "mesero", "cajero"], icono: "libro" },
-      { ruta: "mesero-activos", texto: "Activos", roles: ["admin", "mesero", "cajero"], icono: "activos" },
+      { ruta: "mesero-caja", texto: "Turno", permiso: "caja.turnos", icono: "turno" },
+      { ruta: "mesero-libro", texto: "Libro", permiso: "caja.libro", icono: "libro" },
+      { ruta: "mesero-activos", texto: "Activos", permiso: "caja.libro", icono: "activos" },
     ],
   },
   {
     id: "negocio",
     titulo: "Negocio",
-    requiereCobro: true,
     destinos: [
-      { ruta: "mesero-ventas", texto: "Ventas", roles: ["admin", "mesero", "cajero"], icono: "ventas" },
-      { ruta: "mesero-reportes", texto: "Reportes", roles: ["admin", "mesero", "cajero"], icono: "reporte" },
-      { ruta: "mesero-clientes", texto: "Clientes", roles: ["admin", "mesero", "cajero"], icono: "clientes" },
+      { ruta: "mesero-ventas", texto: "Ventas", permiso: "caja.libro", icono: "ventas" },
+      { ruta: "mesero-reportes", texto: "Reportes", permiso: "caja.libro", icono: "reporte" },
+      { ruta: "mesero-clientes", texto: "Clientes", permiso: "caja.clientes", icono: "clientes" },
     ],
   },
   {
     id: "cocina",
     titulo: "Cocina",
     destinos: [
-      { ruta: "estacion-tablero", texto: "Tablero", roles: ["admin", "cocina"], icono: "cocina" },
+      { ruta: "estacion-tablero", texto: "Tablero", permiso: "cocina.tablero", icono: "cocina" },
     ],
   },
   {
     id: "ajustes",
     titulo: "Ajustes",
     destinos: [
-      { ruta: "admin-configuracion", texto: "Administración", roles: ["admin"], icono: "ajustes" },
+      { ruta: "admin-configuracion", texto: "Ajustes", permiso: PERMISOS_ADMIN, icono: "ajustes" },
     ],
   },
 ];
 
-export function gruposVisibles(perfil = {}) {
-  const roles = new Set(perfil.roles ?? (perfil.rol ? [perfil.rol] : []));
-  return GRUPOS.map((grupo) => {
-    const puedeVerCaja = !grupo.requiereCobro || perfil.puede_cobrar || roles.has("admin");
-    const destinos = puedeVerCaja
-      ? grupo.destinos.filter((destino) => destino.roles.some((rol) => roles.has(rol)))
-      : [];
-    return { ...grupo, destinos };
-  }).filter((grupo) => grupo.destinos.length > 0);
+/** Solo lo que el rol permite; un grupo que se queda vacío no aparece. */
+export function gruposVisibles(permisos = []) {
+  return GRUPOS.map((grupo) => ({
+    ...grupo,
+    destinos: grupo.destinos.filter((destino) => cumple(permisos, destino.permiso)),
+  })).filter((grupo) => grupo.destinos.length > 0);
 }

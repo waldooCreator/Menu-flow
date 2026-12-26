@@ -12,6 +12,42 @@ def _codigo_mesa_default():
     return get_random_string(8).lower()
 
 
+class Zona(models.Model):
+    """
+    Una parte del salón: «Primer piso», «Terraza»… (SPEC-027).
+
+    Existe para que el trabajador vea en una sola pantalla todo el local
+    agrupado como lo recorre a pie, no una lista alfabética de mesas. Igual
+    que una mesa, una zona con mesas no se borra (PROTECT): se desactiva.
+    """
+
+    nombre = models.CharField(max_length=40, unique=True)
+    # Lugar en la pantalla del salón. Se reordena desde el panel; no se usa
+    # el id porque el orden en que se crearon no es el orden del recorrido.
+    orden = models.IntegerField(default=0)
+    activa = models.BooleanField(default=True)
+
+    NOMBRE_POR_DEFECTO = "Salón principal"
+
+    class Meta:
+        ordering = ["orden", "nombre"]
+
+    def __str__(self):
+        return self.nombre
+
+
+def zona_por_defecto():
+    """
+    La zona de una mesa creada sin decir cuál: la primera activa o, si no hay
+    ninguna, «Salón principal». Así crear una mesa (comando de siembra, panel
+    viejo, pruebas) nunca falla por no conocer las zonas.
+    """
+    zona = Zona.objects.filter(activa=True).order_by("orden", "id").first()
+    if zona is None:
+        zona, _ = Zona.objects.get_or_create(nombre=Zona.NOMBRE_POR_DEFECTO)
+    return zona.pk
+
+
 class Mesa(models.Model):
     """
     Mesa fisica del salon. El estado de ocupacion (SPEC-012) es un dato
@@ -38,6 +74,13 @@ class Mesa(models.Model):
     # Cuando cambio el estado. Sirve para el tiempo transcurrido en el salon
     # y, mas adelante, para la rotacion de mesas (SPEC-008).
     estado_desde = models.DateTimeField(null=True, blank=True)
+
+    # Dónde queda y en qué puesto dentro de esa zona (SPEC-027). PROTECT: una
+    # zona con mesas no se puede borrar, solo desactivar.
+    zona = models.ForeignKey(
+        Zona, on_delete=models.PROTECT, related_name="mesas", default=zona_por_defecto,
+    )
+    orden = models.IntegerField(default=0)
 
     class Meta:
         ordering = ["nombre"]
@@ -258,3 +301,72 @@ class Notificacion(models.Model):
 
     def __str__(self):
         return self.mensaje
+
+
+class Llamado(models.Model):
+    """
+    El cliente llamó al mesero desde su mesa (SPEC-027, sección 4).
+
+    Persistido, no un aviso al vuelo, por la misma razón que `Notificacion`:
+    si el mesero recarga o pierde señal, el llamado sigue ahí hasta que
+    alguien lo atienda.
+    """
+
+    ATENCION = "atencion"
+    CUENTA = "cuenta"
+    MOTIVOS = [(ATENCION, "Llamar al mesero"), (CUENTA, "Pedir la cuenta")]
+
+    PENDIENTE = "pendiente"
+    ATENDIDO = "atendido"
+    CANCELADO = "cancelado"
+    ESTADOS = [(PENDIENTE, "Pendiente"), (ATENDIDO, "Atendido"), (CANCELADO, "Cancelado")]
+
+    mesa = models.ForeignKey(Mesa, on_delete=models.CASCADE, related_name="llamados")
+    # El pedido abierto que decidió el destinatario, si lo había. Queda como
+    # constancia de por qué le llegó a ese mesero y no a otro.
+    pedido = models.ForeignKey(
+        Pedido, on_delete=models.SET_NULL, related_name="llamados", null=True, blank=True,
+    )
+    motivo = models.CharField(max_length=10, choices=MOTIVOS, default=ATENCION)
+    # Vacío = cualquiera con el permiso `servicio.llamados`.
+    destinatario = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, related_name="llamados_recibidos",
+        null=True, blank=True,
+    )
+    estado = models.CharField(max_length=10, choices=ESTADOS, default=PENDIENTE)
+    creado = models.DateTimeField(auto_now_add=True)
+    atendido_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, related_name="llamados_atendidos",
+        null=True, blank=True,
+    )
+    atendido_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-creado"]
+        indexes = [models.Index(fields=["mesa", "estado"])]
+
+    def __str__(self):
+        return f"{self.mesa} · {self.get_motivo_display()} · {self.estado}"
+
+
+class SuscripcionPush(models.Model):
+    """
+    Un teléfono (o navegador) de un trabajador que aceptó avisos Web Push
+    (SPEC-027, sección 5). Una persona puede tener varias: el teléfono y la
+    tableta. El `endpoint` es único porque lo emite el navegador y lo
+    identifica; si se vuelve a suscribir, se actualiza en vez de duplicar.
+    """
+
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="suscripciones_push",
+    )
+    endpoint = models.URLField(max_length=500, unique=True)
+    p256dh = models.CharField(max_length=200)
+    auth = models.CharField(max_length=100)
+    creada = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name_plural = "suscripciones push"
+
+    def __str__(self):
+        return f"{self.usuario} · {self.endpoint[:40]}…"

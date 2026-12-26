@@ -6,7 +6,7 @@ from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from ventas.views import PuedeCobrar
+from nucleo.permisos import TienePermiso
 
 from .models import Cliente, DireccionCliente
 from .operaciones import frecuentes, resumen_de
@@ -51,7 +51,7 @@ class ClienteViewSet(viewsets.ModelViewSet):
     """
 
     serializer_class = ClienteSerializer
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.clientes")]
 
     def get_queryset(self):
         qs = Cliente.objects.prefetch_related("direcciones")

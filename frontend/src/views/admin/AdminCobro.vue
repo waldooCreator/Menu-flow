@@ -8,6 +8,11 @@
  *
  * Las observaciones de un plato concreto NO se editan aquí: viven en la
  * ficha de ese plato (Menú), que es donde el administrador las piensa.
+ *
+ * SPEC-027: es la sección «Cobro y pagos» de Ajustes. Arriba van los
+ * parámetros del grupo `cobro` (quién cobra, propina, impuesto) con su
+ * «Guardar cambios»; las listas de abajo se guardan al tocarlas, como
+ * siempre, porque cada fila es un registro aparte y no un ajuste.
  */
 import { onMounted, ref } from "vue";
 import {
@@ -16,8 +21,9 @@ import {
 import {
   listarObservaciones, crearObservacion, actualizarObservacion, borrarObservacion,
 } from "../../api/menu";
-import MarcoInterno from "../../components/MarcoInterno.vue";
-import AdminPestanas from "../../components/AdminPestanas.vue";
+import AjustesFormulario from "../../components/ajustes/AjustesFormulario.vue";
+import AjustesGrupo from "../../components/ajustes/AjustesGrupo.vue";
+import AjustesAviso from "../../components/ajustes/AjustesAviso.vue";
 import { formatearMoneda } from "../../lib/tema";
 
 const cajas = ref([]);
@@ -29,8 +35,14 @@ const mensaje = ref(null);
 const nuevaCaja = ref("");
 const nuevaObservacion = ref("");
 const nuevaCategoria = ref("");
+// La categoría abierta para renombrar o desactivar: las fichas son
+// compactas, y el editor aparece debajo solo para la que se toca.
+const categoriaAbierta = ref(null);
 
 const moneda = { format: formatearMoneda };
+
+/** La sigla del cuadrito: el prefijo, o las dos primeras letras. */
+const sigla = (caja) => (caja.prefijo || caja.nombre.slice(0, 2)).toUpperCase();
 
 function avisar(texto, error = false) {
   mensaje.value = { texto, error };
@@ -198,163 +210,182 @@ onMounted(cargar);
 </script>
 
 <template>
-  <MarcoInterno titulo="Cobro y observaciones" ancho="max-w-4xl">
-    <AdminPestanas />
+  <!-- El aviso va fuera del formulario: este mide su propio ancho
+       (consulta de contenedor), y eso lo vuelve el marco de lo que flote
+       adentro — el aviso quedaría pegado a él y no a la pantalla. -->
+  <AjustesAviso :mensaje="mensaje" />
+  <AjustesFormulario seccion="cobro">
+    <template #despues>
 
-    <p
-      v-if="mensaje"
-      class="mb-4 rounded-lg px-4 py-2.5 text-[13px] font-semibold"
-      :class="mensaje.error ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'"
-    >{{ mensaje.texto }}</p>
+      <div v-if="cargando" class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando">
+        <div v-for="n in 2" :key="n" class="h-28 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
+      </div>
 
-    <p v-if="cargando" class="py-10 text-center text-panel-tinta/50">Cargando…</p>
-
-    <template v-else>
-      <!-- ===== Medios de pago ===== -->
-      <section class="mb-8 rounded-2xl border border-panel-borde bg-white p-5">
-        <h2 class="text-[15px] font-semibold">Medios de pago</h2>
-        <p class="mt-1 mb-4 text-[12.5px] text-panel-tinta/60">
-          Cada uno es también una caja: al cobrar se elige, y ahí se acumula el dinero.
-        </p>
-
-        <ul class="mb-4 divide-y divide-panel-borde">
-          <li v-for="c in cajas" :key="c.id" class="flex flex-wrap items-center gap-2 py-2.5">
-            <input
-              v-model="c.nombre" type="text" maxlength="40"
-              @blur="renombrarCaja(c)" @keyup.enter="$event.target.blur()"
-              class="min-w-0 basis-full rounded-lg border border-transparent px-2 py-1.5 text-sm font-semibold outline-none hover:border-panel-borde focus:border-panel-marca sm:flex-1 sm:basis-auto"
-              :class="{ 'text-panel-tinta/40 line-through': !c.activo }"
-            />
-            <label class="flex shrink-0 items-center gap-1 text-[11px] text-panel-tinta/55">
-              <span>Sigla</span>
-              <input
-                v-model="c.prefijo" type="text" maxlength="4" placeholder="Ef"
-                @blur="guardarPrefijo(c)" @keyup.enter="$event.target.blur()"
-                class="w-14 rounded-lg border border-panel-borde px-2 py-1.5 text-center font-mono text-[12px] uppercase outline-none focus:border-panel-marca"
-              />
-            </label>
-            <select
-              v-model="c.tipo" @change="guardarTipo(c)"
-              class="shrink-0 cursor-pointer rounded-lg border border-panel-borde px-2 py-1.5 text-[12px] outline-none focus:border-panel-marca"
-              title="El efectivo se cuenta a mano y se retira al cerrar el turno"
+      <template v-else>
+        <!-- ===== Medios de pago: una tarjeta por caja, con su saldo ===== -->
+        <AjustesGrupo
+          titulo="Medios de pago"
+          ayuda="Cada uno es también una caja: al cobrar se elige, y ahí se acumula el dinero."
+          sin-tarjeta
+        >
+          <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-3">
+            <article
+              v-for="c in cajas" :key="c.id"
+              class="flex min-w-0 flex-col gap-3 rounded-grupo bg-white p-4 shadow-grupo"
+              :class="{ 'bg-white/60': !c.activo }"
             >
-              <option value="efectivo">Efectivo</option>
-              <option value="banco">Banco</option>
-            </select>
-            <span class="shrink-0 text-[13px] tabular-nums text-panel-tinta/60">
-              {{ moneda.format(c.saldo) }}
-            </span>
+              <div class="flex items-center gap-2.5">
+                <span
+                  class="grid size-[30px] shrink-0 place-items-center rounded-lg text-[12px] font-extrabold"
+                  :class="c.activo ? 'bg-ajustes-suave text-panel-marca' : 'bg-ajustes-chip text-ajustes-texto-3'"
+                  aria-hidden="true"
+                >{{ sigla(c) }}</span>
+                <input
+                  v-model="c.nombre" type="text" maxlength="40" aria-label="Nombre del medio de pago"
+                  @blur="renombrarCaja(c)" @keyup.enter="$event.target.blur()"
+                  class="aj-campo min-w-0 flex-1 border-transparent bg-transparent px-2 font-bold hover:border-ajustes-campo-borde focus:border-panel-marca focus:bg-white"
+                  :class="{ 'text-ajustes-texto-3 line-through': !c.activo }"
+                />
+              </div>
+
+              <div>
+                <p class="text-[22px] leading-none font-extrabold tracking-[-0.01em] tabular-nums">{{ moneda.format(c.saldo) }}</p>
+                <p class="mt-1 text-[13px] text-ajustes-texto-3">
+                  Saldo actual<template v-if="!c.activo"> · <strong class="text-alerta">fuera del cobro</strong></template>
+                </p>
+              </div>
+
+              <div class="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2">
+                <label class="text-[12px] font-bold text-ajustes-texto-3">
+                  Tipo
+                  <!-- Efectivo o banco (SPEC-020): el efectivo se cuenta a
+                       mano y se retira al cerrar el turno. -->
+                  <select v-model="c.tipo" @change="guardarTipo(c)" class="aj-campo mt-1 px-2.5 text-[15px] font-semibold">
+                    <option value="efectivo">Efectivo</option>
+                    <option value="banco">Banco</option>
+                  </select>
+                </label>
+                <label class="text-[12px] font-bold text-ajustes-texto-3">
+                  Sigla
+                  <input
+                    v-model="c.prefijo" type="text" maxlength="4" placeholder="Ef"
+                    @blur="guardarPrefijo(c)" @keyup.enter="$event.target.blur()"
+                    class="aj-campo mt-1 px-2 text-center font-mono text-[15px] uppercase"
+                  />
+                </label>
+              </div>
+
+              <button
+                type="button" @click="alternarCaja(c)"
+                :class="c.activo ? 'aj-boton-claro' : 'aj-boton-suave'"
+                class="w-full"
+              >{{ c.activo ? "Quitar del cobro" : "Volver a usarlo" }}</button>
+            </article>
+
+            <!-- Agregar: una tarjeta más, punteada, al final de la cuadrícula -->
+            <form
+              class="flex min-w-0 flex-col justify-center gap-2.5 rounded-grupo border border-dashed border-ajustes-punteado p-4"
+              @submit.prevent="crearCaja"
+            >
+              <label for="nuevo-medio" class="text-[15px] font-bold">Agregar un medio de pago</label>
+              <input
+                id="nuevo-medio" v-model="nuevaCaja" type="text" maxlength="40"
+                placeholder="Nequi, Datáfono…" class="aj-campo"
+              />
+              <button type="submit" class="aj-boton" :disabled="!nuevaCaja.trim()">Agregar</button>
+            </form>
+          </div>
+        </AjustesGrupo>
+
+        <!-- ===== Categorías de gasto (SPEC-020) ===== -->
+        <AjustesGrupo
+          titulo="Categorías de gasto"
+          ayuda="En qué se va la plata, para poder responder «¿cuánto se fue en nómina el mes pasado?». Toque una para cambiarle el nombre. Una categoría con gastos se desactiva, no se borra."
+          sin-tarjeta
+        >
+          <div class="flex flex-wrap gap-2">
             <button
-              @click="alternarCaja(c)"
-              class="min-h-11 shrink-0 cursor-pointer rounded-full border px-3.5 text-[12px] font-semibold"
-              :class="c.activo
-                ? 'border-panel-borde text-panel-tinta/70 hover:border-panel-marca'
-                : 'border-panel-marca bg-panel-marca text-white'"
-            >{{ c.activo ? "Retirar" : "Activar" }}</button>
-          </li>
-        </ul>
+              v-for="c in categorias" :key="c.id" type="button"
+              class="aj-chip"
+              :class="[
+                categoriaAbierta === c.id ? 'bg-panel-marca! text-white' : '',
+                !c.activo && categoriaAbierta !== c.id ? 'border border-dashed border-ajustes-punteado shadow-none! text-ajustes-texto-3' : '',
+              ]"
+              :aria-expanded="categoriaAbierta === c.id"
+              @click="categoriaAbierta = categoriaAbierta === c.id ? null : c.id"
+            >
+              <span :class="{ 'line-through': !c.activo }">{{ c.nombre }}</span>
+              <span v-if="!c.activo" class="text-[12px] font-bold opacity-80">· inactiva</span>
+            </button>
+          </div>
 
-        <div class="flex gap-2">
-          <input
-            v-model="nuevaCaja" type="text" maxlength="40"
-            placeholder="Nuevo medio de pago (Nequi, Datáfono…)"
-            @keyup.enter="crearCaja"
-            class="min-h-11 min-w-0 flex-1 rounded-lg border border-panel-borde px-3 text-sm outline-none focus:border-panel-marca"
-          />
-          <button
-            @click="crearCaja"
-            class="min-h-11 cursor-pointer rounded-lg bg-panel-marca px-5 text-[13px] font-semibold text-white"
-          >Agregar</button>
-        </div>
-      </section>
+          <template v-for="c in categorias" :key="`editor-${c.id}`">
+            <div v-if="categoriaAbierta === c.id" class="aj-entra mt-3 flex flex-wrap items-end gap-2 rounded-grupo bg-white p-4 shadow-grupo">
+              <label class="min-w-0 flex-1 basis-56 text-[13px] font-bold text-ajustes-texto-3">
+                Nombre
+                <input
+                  v-model="c.nombre" type="text" maxlength="60"
+                  @blur="renombrarCategoria(c)" @keyup.enter="$event.target.blur()"
+                  class="aj-campo mt-1 font-semibold text-panel-tinta"
+                />
+              </label>
+              <button type="button" class="aj-boton-suave" @click="alternarCategoria(c)">
+                {{ c.activo ? "Desactivar" : "Activar" }}
+              </button>
+              <button type="button" class="aj-boton-claro" @click="categoriaAbierta = null">Listo</button>
+            </div>
+          </template>
 
-      <!-- ===== Categorias de gasto (SPEC-020) ===== -->
-      <section class="mb-8 rounded-2xl border border-panel-borde bg-white p-5">
-        <h2 class="text-[15px] font-semibold">Categorías de gasto</h2>
-        <p class="mt-1 mb-4 text-[12.5px] text-panel-tinta/60">
-          En qué se va la plata. Sin esto no se podría responder «¿cuánto se fue
-          en nómina el mes pasado?». Una categoría con gastos registrados se
-          desactiva, no se borra.
-        </p>
-
-        <ul class="mb-4 divide-y divide-panel-borde">
-          <li v-for="c in categorias" :key="c.id" class="flex flex-wrap items-center gap-2 py-2.5">
+          <form class="mt-3 flex max-w-lg gap-2" @submit.prevent="crearCategoria">
             <input
-              v-model="c.nombre" type="text" maxlength="60"
-              @blur="renombrarCategoria(c)" @keyup.enter="$event.target.blur()"
-              class="min-w-0 basis-full rounded-lg border border-transparent px-2 py-1.5 text-sm font-semibold outline-none hover:border-panel-borde focus:border-panel-marca sm:flex-1 sm:basis-auto"
-              :class="{ 'text-panel-tinta/40 line-through': !c.activo }"
+              v-model="nuevaCategoria" type="text" maxlength="60" aria-label="Nueva categoría de gasto"
+              placeholder="Nueva categoría (Publicidad, Impuestos…)" class="aj-campo min-w-0 flex-1"
             />
-            <button
-              @click="alternarCategoria(c)"
-              class="min-h-11 shrink-0 cursor-pointer rounded-full border px-3.5 text-[12px] font-semibold"
-              :class="c.activo
-                ? 'border-panel-borde text-panel-tinta/70 hover:border-panel-marca'
-                : 'border-panel-marca bg-panel-marca text-white'"
-            >{{ c.activo ? "Desactivar" : "Activar" }}</button>
-          </li>
-        </ul>
+            <button type="submit" class="aj-boton-suave" :disabled="!nuevaCategoria.trim()">+ Agregar</button>
+          </form>
+        </AjustesGrupo>
 
-        <div class="flex gap-2">
-          <input
-            v-model="nuevaCategoria" type="text" maxlength="60"
-            placeholder="Nueva categoría (Publicidad, Impuestos…)"
-            @keyup.enter="crearCategoria"
-            class="min-h-11 min-w-0 flex-1 rounded-lg border border-panel-borde px-3 text-sm outline-none focus:border-panel-marca"
-          />
-          <button
-            @click="crearCategoria"
-            class="min-h-11 cursor-pointer rounded-lg bg-panel-marca px-4 text-[13px] font-semibold text-white"
-          >Agregar</button>
-        </div>
-      </section>
-
-      <!-- ===== Observaciones generales ===== -->
-      <section class="rounded-2xl border border-panel-borde bg-white p-5">
-        <h2 class="text-[15px] font-semibold">Observaciones de todos los platos</h2>
-        <p class="mt-1 mb-4 text-[12.5px] text-panel-tinta/60">
-          Etiquetas que el cliente y el mesero pueden tocar en <strong>cualquier</strong>
-          plato. Las que solo aplican a uno se agregan en la ficha de ese plato, dentro de
-          <RouterLink :to="{ name: 'admin-menu' }" class="font-semibold underline">Menú</RouterLink>.
-        </p>
-
-        <div class="mb-4 flex flex-wrap gap-2">
-          <span
-            v-for="o in observaciones" :key="o.id"
-            class="flex items-center gap-1.5 rounded-full border py-1.5 pr-1.5 pl-3.5 text-[13px] font-semibold"
-            :class="o.activo
-              ? 'border-panel-borde text-panel-tinta'
-              : 'border-dashed border-panel-borde text-panel-tinta/40'"
-          >
-            <button
-              @click="alternarObservacion(o)"
-              :title="o.activo ? 'Ocultar del menú' : 'Mostrar en el menú'"
-              class="cursor-pointer"
-              :class="{ 'line-through': !o.activo }"
-            >{{ o.texto }}</button>
-            <button
-              @click="quitarObservacion(o)" title="Eliminar"
-              class="flex size-6 cursor-pointer items-center justify-center rounded-full text-panel-tinta/40 hover:bg-red-50 hover:text-red-600"
-            >×</button>
-          </span>
-          <p v-if="!observaciones.length" class="text-[13px] text-panel-tinta/50">
-            Todavía no hay ninguna.
+        <!-- ===== Observaciones generales ===== -->
+        <AjustesGrupo titulo="Observaciones de todos los platos" sin-tarjeta>
+          <p class="-mt-1 mb-3 max-w-[42rem] px-1 text-[14px] leading-snug text-ajustes-texto-3">
+            Etiquetas que el cliente y el mesero pueden tocar en <strong>cualquier</strong> plato.
+            Toque una para ocultarla o mostrarla. Las que solo aplican a un plato se agregan en la
+            ficha de ese plato, dentro de
+            <RouterLink :to="{ name: 'admin-menu' }" class="font-bold text-panel-marca underline">Menú</RouterLink>.
           </p>
-        </div>
 
-        <div class="flex gap-2">
-          <input
-            v-model="nuevaObservacion" type="text" maxlength="60"
-            placeholder="Nueva etiqueta (sin cebolla, poca sal…)"
-            @keyup.enter="agregarObservacion"
-            class="min-h-11 min-w-0 flex-1 rounded-lg border border-panel-borde px-3 text-sm outline-none focus:border-panel-marca"
-          />
-          <button
-            @click="agregarObservacion"
-            class="min-h-11 cursor-pointer rounded-lg bg-panel-marca px-5 text-[13px] font-semibold text-white"
-          >Agregar</button>
-        </div>
-      </section>
+          <div class="flex flex-wrap gap-2">
+            <span
+              v-for="o in observaciones" :key="o.id"
+              class="aj-chip cursor-default! gap-0 py-0 pr-0 pl-0"
+              :class="{ 'border border-dashed border-ajustes-punteado shadow-none! text-ajustes-texto-3': !o.activo }"
+            >
+              <button
+                type="button" @click="alternarObservacion(o)"
+                :aria-pressed="o.activo ? 'true' : 'false'"
+                :title="o.activo ? 'Ocultar del menú' : 'Mostrar en el menú'"
+                class="aj-pulsa flex min-h-11 items-center rounded-l-full pr-1 pl-3.5"
+              >
+                <span :class="{ 'line-through': !o.activo }">{{ o.texto }}</span>
+                <span v-if="!o.activo" class="ml-1 text-[12px] font-bold">· oculta</span>
+              </button>
+              <button
+                type="button" @click="quitarObservacion(o)" :aria-label="`Eliminar «${o.texto}»`"
+                class="aj-pulsa grid size-11 place-items-center rounded-full text-ajustes-texto-3 hover:bg-alerta/10 hover:text-alerta"
+              >×</button>
+            </span>
+            <p v-if="!observaciones.length" class="text-[14px] text-ajustes-texto-3">Todavía no hay ninguna.</p>
+          </div>
+
+          <form class="mt-3 flex max-w-lg gap-2" @submit.prevent="agregarObservacion">
+            <input
+              v-model="nuevaObservacion" type="text" maxlength="60" aria-label="Nueva observación para todos los platos"
+              placeholder="Sin cebolla, poca sal…" class="aj-campo min-w-0 flex-1"
+            />
+            <button type="submit" class="aj-boton-suave" :disabled="!nuevaObservacion.trim()">+ Agregar</button>
+          </form>
+        </AjustesGrupo>
+      </template>
     </template>
-  </MarcoInterno>
+  </AjustesFormulario>
 </template>

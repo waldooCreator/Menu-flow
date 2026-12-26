@@ -134,3 +134,30 @@ export function editarPedidoLote(pedidoId, operaciones) {
     .post(`/pedidos/${pedidoId}/editar/`, { operaciones })
     .then((r) => r.data);
 }
+
+/* --- Llamado al mesero (SPEC-027, sección 4) ----------------------------- */
+
+/**
+ * Público — el cliente llama desde el QR de su mesa. `motivo` es
+ * "atencion" o "cuenta". Idempotente: si ya hay uno pendiente devuelve ese.
+ * Responde `{id, motivo, estado, creado, atendido_en, a_tu_mesero}`; un 429
+ * trae `{detalle, reintentar_en}` (segundos) y llega como error de axios.
+ */
+export function llamarMesero(codigo, motivo = "atencion") {
+  return cliente.post(`/mesas/${codigo}/llamar/`, { motivo }).then((r) => r.data);
+}
+
+/** Público — el último llamado de la mesa (`null` si nunca llamó). */
+export function estadoLlamado(codigo) {
+  return cliente.get(`/mesas/${codigo}/llamado/`).then((r) => r.data.llamado);
+}
+
+/** Personal — los llamados pendientes para mí o para cualquiera, el más viejo primero. */
+export function listarLlamados() {
+  return cliente.get("/llamados/").then((r) => r.data);
+}
+
+/** Personal — «Voy para allá». Un 409 quiere decir que otro ya lo atendió. */
+export function atenderLlamado(id) {
+  return cliente.post(`/llamados/${id}/atender/`).then((r) => r.data);
+}

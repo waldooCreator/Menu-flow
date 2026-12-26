@@ -17,9 +17,6 @@ ASSETS = Path(__file__).resolve().parents[4] / "prototipo" / "assets"
 
 # SPEC-014, revisado 2026-09-16: la ayuda dice qué pasa en cada caso, porque
 # el nombre solo no aclaraba que caja y administrador cobran de todos modos.
-AYUDA_MESEROS_COBRAN = ("Sí: cobran caja, administrador y meseros. "
-                        "No: solo caja y administrador")
-
 TEXTOS = [
     # clave, etiqueta, grupo, tipo, valor, ayuda
     ("nombre-restaurante", "Nombre del restaurante", Parametro.GRUPO_IDENTIDAD, Parametro.TEXTO,
@@ -73,10 +70,8 @@ TEXTOS = [
 
     # Porcentajes de la cuenta (SPEC-013). NUNCA escritos en codigo: cambian
     # por normativa y varian entre clientes.
-    # Quien puede cobrar (SPEC-014). Arranca ENCENDIDO: si arrancara apagado,
-    # un restaurante recien instalado no podria cobrar hasta crear un cajero.
-    ("meseros-pueden-cobrar", "Los meseros también pueden cobrar", Parametro.GRUPO_COBRO, Parametro.BOOLEANO,
-     "si", AYUDA_MESEROS_COBRAN),
+    # "Los meseros también pueden cobrar" ya no es un parámetro (SPEC-027): es
+    # el permiso `caja.cobrar` del rol mesero, en Roles y permisos.
     ("propina-porcentaje", "Porcentaje de propina sugerida", Parametro.GRUPO_COBRO, Parametro.TEXTO,
      "10", "Se sugiere sobre el subtotal. El cliente SIEMPRE puede rechazarla: es voluntaria"),
     ("impuesto-porcentaje", "Porcentaje de impuesto", Parametro.GRUPO_COBRO, Parametro.TEXTO,

@@ -15,6 +15,12 @@ import { listarCajas } from "../../api/caja";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import { formatearMoneda } from "../../lib/tema";
+import { useAuthStore } from "../../stores/auth";
+
+// Cobrar es `caja.cobrar` (SPEC-027 §2; antes, «meseros pueden cobrar»).
+// Quien solo toma pedidos ve las cuentas y puede anular, pero no cobra.
+const auth = useAuthStore();
+const puedeCobrar = computed(() => auth.puede("caja.cobrar"));
 
 const cuentas = ref([]);
 const mediosPago = ref([]);
@@ -119,7 +125,7 @@ async function confirmarAnulacion() {
 let temporizador = null;
 onMounted(async () => {
   await cargar();
-  mediosPago.value = await listarCajas();
+  if (puedeCobrar.value) mediosPago.value = await listarCajas();
   temporizador = setInterval(cargar, 10000);
 });
 onUnmounted(() => clearInterval(temporizador));
@@ -236,6 +242,7 @@ onUnmounted(() => clearInterval(temporizador));
           </div>
 
           <template v-if="!anulando">
+            <template v-if="puedeCobrar">
             <h3 class="mt-6 mb-2.5 text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">
               ¿Con qué pagó?
             </h3>
@@ -304,6 +311,10 @@ onUnmounted(() => clearInterval(temporizador));
               @click="cobrar" :disabled="cobrando || (vuelto !== null && vuelto < 0)"
               class="mt-4 min-h-14 w-full cursor-pointer rounded-2xl bg-marca text-[15px] font-bold text-lienzo transition-transform active:scale-[0.98] disabled:opacity-50"
             >{{ cobrando ? "Cobrando…" : abierta.mesa_codigo && !anticipado ? `Cobrar y liberar ${abierta.destino}` : "Cobrar y cerrar cuenta" }}</button>
+            </template>
+            <p v-else class="mt-6 rounded-xl bg-marca-suave/60 px-3.5 py-3 text-[13px] leading-snug text-tinta/75">
+              <strong>Su rol no cobra cuentas.</strong> Pídale a quien tenga la caja que la cobre.
+            </p>
 
             <button
               @click="anulando = true"

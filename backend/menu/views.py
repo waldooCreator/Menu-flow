@@ -8,12 +8,15 @@ from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.exceptions import ParseError, UnsupportedMediaType
 from rest_framework.parsers import JSONParser, MultiPartParser
-from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from configuracion.helpers import config
-from nucleo.permisos import AdminOSoloLectura, CocinaOAdmin
+from nucleo.permisos import LecturaYEscritura, TienePermiso, tiene_permiso
+
+# La carta se lee sin sesión (es lo que ve el cliente) y la edita quien tenga
+# `admin.menu` (SPEC-027; antes `AdminOSoloLectura` con `is_staff`).
+CartaPublica = LecturaYEscritura(lectura=None, escritura=("admin.menu",))
 
 from .modelos_3d import (
     MB,
@@ -52,13 +55,13 @@ class CategoriaViewSet(viewsets.ModelViewSet):
 
     queryset = Categoria.objects.all()
     serializer_class = CategoriaSerializer
-    permission_classes = [AdminOSoloLectura]
+    permission_classes = [CartaPublica]
 
 
 class EtiquetaViewSet(viewsets.ModelViewSet):
     queryset = Etiqueta.objects.all()
     serializer_class = EtiquetaSerializer
-    permission_classes = [AdminOSoloLectura]
+    permission_classes = [CartaPublica]
 
 
 class ObservacionRapidaViewSet(viewsets.ModelViewSet):
@@ -89,7 +92,8 @@ class ObservacionRapidaViewSet(viewsets.ModelViewSet):
         if params.get("activo"):
             qs = qs.filter(activo=params["activo"] not in ("0", "false"))
         return qs
-    permission_classes = [AdminOSoloLectura]
+    # Las generales se editan en Cobro y las de plato/categoría en la carta.
+    permission_classes = [LecturaYEscritura(lectura=None, escritura=("admin.menu", "admin.cobro"))]
 
 
 class PlatoViewSet(viewsets.ModelViewSet):
@@ -117,7 +121,7 @@ class PlatoViewSet(viewsets.ModelViewSet):
         apagadas. Solo se respeta para el administrador: una promo que arranca
         el viernes no debe poder leerse por la API el martes.
         """
-        if request.query_params.get("todas") and request.user.is_staff:
+        if request.query_params.get("todas") and tiene_permiso(request.user, "admin.menu"):
             return super().list(request, *args, **kwargs)
         platos = [
             p for p in self.filter_queryset(self.get_queryset())
@@ -162,13 +166,13 @@ class PlatoViewSet(viewsets.ModelViewSet):
         # solo un sí/no en Sí lo enciende, nunca un texto que alguien escribió en la clave.
         contexto["ar_activa"] = config("realidad-aumentada-activa", False) is True
         return contexto
-    permission_classes = [AdminOSoloLectura]
+    permission_classes = [CartaPublica]
     filterset_fields = ["categoria", "disponible"]
 
     def get_serializer_class(self):
         if self.request.method in ("GET", "HEAD", "OPTIONS"):
             # El estado 3D de cada plato (SPEC-026, P10) solo lo ve el panel, como `?todas=1`.
-            if self.request.query_params.get("todas") and self.request.user.is_staff:
+            if self.request.query_params.get("todas") and tiene_permiso(self.request.user, "admin.menu"):
                 return PlatoPanelSerializer
             return PlatoLecturaSerializer
         return PlatoSerializer
@@ -177,7 +181,7 @@ class PlatoViewSet(viewsets.ModelViewSet):
 class DisponibilidadPlatoView(APIView):
     """Cambia solo disponibilidad desde cocina (SPEC-017)."""
 
-    permission_classes = [CocinaOAdmin]
+    permission_classes = [TienePermiso("cocina.tablero", "admin.menu")]
 
     def post(self, request, pk):
         disponible = request.data.get("disponible")
@@ -242,7 +246,7 @@ class VistaModelo3D(APIView):
     y un cuerpo que no se puede leer (400).
     """
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [TienePermiso("admin.menu")]
     parser_classes = [MultiPartParser, JSONParser]
 
     def handle_exception(self, exc):

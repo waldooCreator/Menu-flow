@@ -30,6 +30,7 @@ from menu.models import Categoria, Plato
 from pedidos.firma import firmar_pedido
 from pedidos.models import Mesa, Pedido
 from ventas.models import Caja, CategoriaGasto, Cuenta, MovimientoCaja, Turno
+from nucleo.pruebas import con_rol
 from ventas.operaciones import (
     OperacionInvalida,
     abrir_turno,
@@ -78,7 +79,7 @@ class BaseConcurrencia(TransactionTestCase):
     def setUp(self):
         self.mesero = User.objects.create_user("mesero_prueba", password="x")
         self.mesero.groups.add(Group.objects.get_or_create(name="mesero")[0])
-        self.admin = User.objects.create_user("admin_prueba", password="x", is_staff=True)
+        self.admin = con_rol(User.objects.create_user("admin_prueba", password="x"), "admin")
 
         estacion = Estacion.objects.create(nombre="Cocina", por_defecto=True)
         categoria = Categoria.objects.create(nombre="Platos", estacion=estacion)
@@ -266,7 +267,7 @@ class TurnoDeCaja(TransactionTestCase):
         self.cajero.groups.add(Group.objects.get_or_create(name="cajero")[0])
         self.otro = User.objects.create_user("otro_cajero", password="x")
         self.otro.groups.add(Group.objects.get_or_create(name="cajero")[0])
-        self.admin = User.objects.create_user("admin_prueba", password="x", is_staff=True)
+        self.admin = con_rol(User.objects.create_user("admin_prueba", password="x"), "admin")
 
         self.efectivo = Caja.objects.create(nombre="Efectivo")
         self.nequi = Caja.objects.create(nombre="Nequi")
@@ -582,7 +583,7 @@ class LibroDeCaja(TransactionTestCase):
         """
         self.assertEqual(self.c.get("/api/turnos/").status_code, 403)
 
-        admin = User.objects.create_user("admin_libro", password="x", is_staff=True)
+        admin = con_rol(User.objects.create_user("admin_libro", password="x"), "admin")
         ca = APIClient(); ca.force_authenticate(admin)
         self.assertEqual(ca.get("/api/turnos/").status_code, 200)
 
@@ -857,7 +858,7 @@ class TiquetesDeVenta(TransactionTestCase):
     def setUp(self):
         self.mesero = User.objects.create_user("mesero_tiquete", password="x")
         self.mesero.groups.add(Group.objects.get_or_create(name="mesero")[0])
-        self.admin = User.objects.create_user("admin_tiquete", password="x", is_staff=True)
+        self.admin = con_rol(User.objects.create_user("admin_tiquete", password="x"), "admin")
         estacion = Estacion.objects.create(nombre="Cocina tiquete", por_defecto=True)
         categoria = Categoria.objects.create(nombre="Platos tiquete", estacion=estacion)
         self.plato = Plato.objects.create(categoria=categoria, nombre="Plato tiquete", precio=12000)
@@ -1467,7 +1468,7 @@ class ActivosLiquidos(TransactionTestCase):
 
 class BaseBusqueda(TransactionTestCase):
     def setUp(self):
-        self.admin = User.objects.create_user("busq_admin", password="x", is_staff=True)
+        self.admin = con_rol(User.objects.create_user("busq_admin", password="x"), "admin")
         self.cajero = User.objects.create_user("busq_cajero", password="x")
         self.cajero.groups.add(Group.objects.get_or_create(name="cajero")[0])
         self.ana = User.objects.create_user("ana", password="x")

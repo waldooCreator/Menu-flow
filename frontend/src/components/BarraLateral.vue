@@ -28,6 +28,15 @@ const ICONOS = {
   ajustes: "M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.3 1a8 8 0 0 0-1.8-1L14.5 3h-5l-.3 2.1a8 8 0 0 0-1.8 1l-2.3-1-2 3.4L5.1 11a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.3-1a8 8 0 0 0 1.8 1l.3 2.1h5l.3-2.1a8 8 0 0 0 1.8-1l2.3 1 2-3.4-2-1.5c.1-.3.1-.7.1-1z",
 };
 
+/**
+ * Un destino está activo en su ruta y en las rutas que se declaran suyas
+ * (`meta.destinoNav`): las trece secciones de Ajustes (SPEC-027) marcan la
+ * única entrada «Ajustes».
+ */
+function activo(destino) {
+  return route.name === destino.ruta || route.meta.destinoNav === destino.ruta;
+}
+
 function alternarGrupo(id) {
   grupoAbierto.value = grupoAbierto.value === id ? "" : id;
   guardarGrupos();
@@ -112,9 +121,9 @@ onUnmounted(() => {
             @click="emit('cerrar-movil')"
             :title="plegada ? destino.texto : undefined"
             :aria-label="destino.texto"
-            :aria-current="route.name === destino.ruta ? 'page' : undefined"
+            :aria-current="activo(destino) ? 'page' : undefined"
             class="group flex min-h-11 items-center gap-3 rounded-xl border-l-[3px] px-3 text-[14px] font-semibold text-tinta/75 transition-colors hover:bg-marca/6 focus-visible:ring-2 focus-visible:ring-marca"
-            :class="route.name === destino.ruta ? 'border-marca bg-marca text-lienzo hover:bg-marca' : 'border-transparent'"
+            :class="activo(destino) ? 'border-marca bg-marca text-lienzo hover:bg-marca' : 'border-transparent'"
           >
             <svg class="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
               <path :d="ICONOS[destino.icono]" stroke-linecap="round" stroke-linejoin="round" />
@@ -138,7 +147,7 @@ onUnmounted(() => {
             {{ grupo.titulo }} <span>{{ grupoAbierto === grupo.id ? '−' : '+' }}</span>
           </button>
           <div v-show="grupoAbierto === grupo.id" class="space-y-0.5">
-            <RouterLink v-for="destino in grupo.destinos" :key="destino.ruta" :to="{ name: destino.ruta }" @click="emit('cerrar-movil')" :aria-current="route.name === destino.ruta ? 'page' : undefined" class="flex min-h-11 items-center gap-3 rounded-xl border-l-[3px] px-3 text-[14px] font-semibold text-tinta/75 focus-visible:ring-2 focus-visible:ring-marca" :class="route.name === destino.ruta ? 'border-marca bg-marca text-lienzo' : 'border-transparent hover:bg-marca/6'">
+            <RouterLink v-for="destino in grupo.destinos" :key="destino.ruta" :to="{ name: destino.ruta }" @click="emit('cerrar-movil')" :aria-current="activo(destino) ? 'page' : undefined" class="flex min-h-11 items-center gap-3 rounded-xl border-l-[3px] px-3 text-[14px] font-semibold text-tinta/75 focus-visible:ring-2 focus-visible:ring-marca" :class="activo(destino) ? 'border-marca bg-marca text-lienzo' : 'border-transparent hover:bg-marca/6'">
               <svg class="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path :d="ICONOS[destino.icono]" stroke-linecap="round" stroke-linejoin="round" /></svg>
               <span>{{ destino.texto }}</span>
             </RouterLink>

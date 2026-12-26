@@ -2,11 +2,11 @@ from django.db.models import Count, Q, Sum
 from django.http import HttpResponse
 from django.utils.timezone import localtime
 from rest_framework import serializers, viewsets
-from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAdminUser
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from nucleo.permisos import EsMesero
+from nucleo.permisos import LecturaYEscritura, TienePermiso, tiene_permiso
 
 from .models import Caja, CategoriaGasto, Cuenta, MovimientoCaja, Turno
 from .operaciones import (
@@ -20,7 +20,6 @@ from .operaciones import (
     cerrar_turno,
     cuadre_de,
     fijar_saldo_inicial,
-    puede_cobrar,
     registrar_egreso,
     registrar_gasto,
     registrar_movimiento,
@@ -39,14 +38,15 @@ from .reportes import ventas_de_producto
 from .tiquetes import crear_xlsx, datos_tiquete, ventas_filtradas
 
 
-class PuedeCobrar(BasePermission):
-    """
-    Permiso configurable: admin y cajero siempre; el mesero solo si el
-    parámetro lo permite. Vive en el servidor, no en la interfaz.
-    """
+# Permisos por código (SPEC-027). Lo que antes era `PuedeCobrar` se reparte
+# entre caja.turnos, caja.cobrar y caja.libro; para los roles de fábrica da
+# lo mismo, porque quien tenía uno los tenía todos.
 
-    def has_permission(self, request, view):
-        return puede_cobrar(request.user)
+# Las cuentas abiertas las ve quien toma pedidos (las abre) y quien cobra.
+VEN_CUENTAS = ("servicio.pedidos", "caja.cobrar")
+# Los medios de pago los lee quien vende, cobra o lleva caja (elige el medio
+# de un pago o de un gasto) y quien los configura.
+LEEN_CAJAS = ("servicio.pedidos", "caja.turnos", "caja.cobrar", "caja.libro", "admin.cobro")
 
 
 class CajaSerializer(serializers.ModelSerializer):
@@ -88,14 +88,14 @@ class CategoriaGastoViewSet(viewsets.ModelViewSet):
         qs = CategoriaGasto.objects.all()
         # Quien va a registrar un gasto solo debe ver las vigentes; el panel
         # de administración las necesita todas para poder reactivarlas.
-        if not self.request.user.is_staff:
+        if not tiene_permiso(self.request.user, "admin.cobro"):
             qs = qs.filter(activo=True)
         return qs
 
     def get_permissions(self):
         if self.request.method in SAFE_METHODS:
-            return [PuedeCobrar()]
-        return [IsAdminUser()]
+            return [TienePermiso("caja.turnos", "admin.cobro")()]
+        return [TienePermiso("admin.cobro")()]
 
     def destroy(self, request, *args, **kwargs):
         categoria = self.get_object()
@@ -129,8 +129,8 @@ class CajaViewSet(viewsets.ModelViewSet):
 
     def get_permissions(self):
         if self.request.method in ("GET", "HEAD", "OPTIONS"):
-            return [EsMesero()]
-        return [IsAdminUser()]
+            return [TienePermiso(*LEEN_CAJAS)()]
+        return [TienePermiso("admin.cobro")()]
 
 
 def serializar_cuenta(cuenta, con_detalle=False):
@@ -181,7 +181,7 @@ class CuentasView(APIView):
     "lo que se sirvió y no se ha cobrado". `?estado=` para ver otras.
     """
 
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso(*VEN_CUENTAS)]
 
     def get(self, request):
         estado = request.query_params.get("estado", Cuenta.ABIERTA)
@@ -209,7 +209,7 @@ class VentasView(APIView):
     (fecha | monto | monto_asc), `anuladas` (1 para incluirlas en la lista).
     """
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.libro")]
 
     ORDENES = {
         "fecha": "-cerrada_en",
@@ -374,7 +374,7 @@ class VentasView(APIView):
 class TiqueteVentaView(APIView):
     """GET /api/ventas/<id>/tiquete/ — datos de un comprobante (SPEC-016)."""
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.libro")]
 
     def get(self, request, pk):
         cuenta = Cuenta.objects.filter(
@@ -388,7 +388,7 @@ class TiqueteVentaView(APIView):
 class TiquetesSeleccionadosView(APIView):
     """POST /api/ventas/tiquetes/ — devuelve varios tiquetes seleccionados."""
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.libro")]
 
     def post(self, request):
         ids = request.data.get("ids") or []
@@ -407,7 +407,7 @@ class TiquetesSeleccionadosView(APIView):
 class ConsolidadoVentasView(APIView):
     """GET /api/ventas/consolidado/ — resumen por día y segundo nivel."""
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.libro")]
 
     def get(self, request):
         try:
@@ -452,7 +452,7 @@ class ConsolidadoVentasView(APIView):
 class ExportarVentasView(APIView):
     """GET /api/ventas/exportar/ — Excel de las ventas filtradas."""
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.libro")]
 
     def get(self, request):
         try:
@@ -475,7 +475,7 @@ class ReportesView(APIView):
     en una sola llamada, porque son una sola pantalla con un solo rango.
     """
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.libro")]
 
     def get(self, request):
         p = request.query_params
@@ -494,7 +494,7 @@ class ReporteProductoView(APIView):
     producto, y rehacer los cinco graficos por eso seria trabajo perdido.
     """
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.libro")]
 
     def get(self, request):
         p = request.query_params
@@ -510,7 +510,7 @@ class ReporteProductoView(APIView):
 
 
 class _AccionCuenta(APIView):
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso(*VEN_CUENTAS)]
 
     def ejecutar(self, cuenta, request):
         raise NotImplementedError
@@ -528,7 +528,7 @@ class _AccionCuenta(APIView):
 
 
 class DetalleCuentaView(APIView):
-    permission_classes = [EsMesero]
+    permission_classes = [TienePermiso(*VEN_CUENTAS)]
 
     def get(self, request, pk):
         cuenta = Cuenta.objects.filter(pk=pk).first()
@@ -540,7 +540,7 @@ class DetalleCuentaView(APIView):
 class CerrarCuentaView(_AccionCuenta):
     """POST /api/cuentas/<id>/cerrar/ — cobrar. Exige el permiso configurable."""
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.cobrar")]
 
     def ejecutar(self, cuenta, request):
         cerrar_cuenta(
@@ -620,7 +620,7 @@ class TurnoActualView(APIView):
     abren y ven los turnos de los meseros, no solo el propio.
     """
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.turnos")]
 
     def get(self, request):
         turno = turno_abierto_de(request.user)
@@ -694,7 +694,7 @@ class AbrirTurnoView(APIView):
     meseros, no solo el propio.
     """
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.turnos")]
 
     def post(self, request):
         usuario_id = request.data.get("usuario_id")
@@ -722,7 +722,7 @@ class AbrirTurnoView(APIView):
 
 
 class CerrarTurnoView(APIView):
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.turnos")]
 
     def post(self, request, pk):
         turno = Turno.objects.filter(pk=pk).first()
@@ -760,7 +760,7 @@ class TurnosView(APIView):
     turno 101 no se podía ver nunca.
     """
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [TienePermiso("admin.turnos")]
 
     def get(self, request):
         p = request.query_params
@@ -789,7 +789,7 @@ class MovimientosView(APIView):
     corrige con el movimiento contrario, nunca editando el original.
     """
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [LecturaYEscritura(lectura=("caja.libro", "caja.turnos"), escritura=("caja.turnos",))]
 
     def get(self, request):
         """
@@ -901,7 +901,7 @@ class ActivosView(APIView):
     cuenta de banco se concilia contra el extracto.
     """
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.libro")]
 
     def get(self, request):
         cajas = []
@@ -938,7 +938,7 @@ class SaldoInicialView(APIView):
     una operación del día a día, es la foto de partida del negocio.
     """
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [TienePermiso("admin.cobro")]
 
     def post(self, request, pk):
         caja = Caja.objects.filter(pk=pk, activo=True).first()
@@ -959,7 +959,7 @@ class AjustarSaldoView(APIView):
     la diferencia como su propio movimiento firmado.
     """
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [TienePermiso("admin.cobro")]
 
     def post(self, request, pk):
         caja = Caja.objects.filter(pk=pk, activo=True).first()
@@ -989,7 +989,7 @@ class TrasladarView(APIView):
     con autor, así que quién lo hizo siempre se sabe.
     """
 
-    permission_classes = [PuedeCobrar]
+    permission_classes = [TienePermiso("caja.turnos")]
 
     def post(self, request):
         origen = Caja.objects.filter(id=request.data.get("origen"), activo=True).first()

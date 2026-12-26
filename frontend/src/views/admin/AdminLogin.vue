@@ -5,7 +5,7 @@ import { iniciarSesion, obtenerPerfil } from "../../api/auth";
 import { obtenerConfiguracionPublica } from "../../api/configuracion";
 import { aplicarTemaCliente } from "../../lib/tema";
 import { useAuthStore } from "../../stores/auth";
-import { HOME_POR_ROL } from "../../router";
+import { inicioDe } from "../../router";
 
 const usuario = ref("");
 const clave = ref("");
@@ -33,8 +33,8 @@ async function enviar() {
     auth.guardarToken(await iniciarSesion(usuario.value, clave.value));
     const perfil = await obtenerPerfil();
     auth.guardarPerfil(perfil);
-    // Cada rol entra directo a SU pantalla: mesero, cocina o admin.
-    router.push({ name: HOME_POR_ROL[perfil.rol] ?? "admin-login" });
+    // Cada quien entra a la primera pantalla que su rol permite (SPEC-027).
+    router.push({ name: inicioDe(auth.permisos) });
   } catch {
     auth.cerrarSesion();
     error.value = "Usuario o contraseña incorrectos.";

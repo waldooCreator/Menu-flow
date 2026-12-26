@@ -219,17 +219,15 @@ class ClienteYSusVentas(TransactionTestCase):
         administrador (SPEC-019). Se comprueba en el SERVIDOR, porque esconder
         el enlace no es un permiso.
         """
-        from django.core.cache import cache
+        from nucleo.catalogo import PERMISOS_MESERO_SIN_COBRO
+        from nucleo.roles import asegurar_rol_de_fabrica
 
-        from configuracion.models import Parametro
-        from ventas.operaciones import CLAVE_MESEROS_COBRAN
-
-        Parametro.objects.update_or_create(
-            clave=CLAVE_MESEROS_COBRAN,
-            defaults={"etiqueta": "Los meseros pueden cobrar", "valor": "no"})
-        # La configuracion se cachea 60s: sin limpiarla, la prueba leeria la
-        # anterior y pasaria por la razon equivocada.
-        cache.clear()
+        # SPEC-027: el mesero que no cobra ya no es un parámetro sino su rol
+        # sin `caja.*` (lo que deja la migración si el parámetro estaba en no).
+        grupo = asegurar_rol_de_fabrica("mesero")
+        grupo.rol.permisos = list(PERMISOS_MESERO_SIN_COBRO)
+        grupo.rol.save()
+        self.mesero.groups.set([grupo])
 
         cli = APIClient()
         cli.force_authenticate(self.mesero)

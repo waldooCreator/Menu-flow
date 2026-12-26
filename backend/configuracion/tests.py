@@ -15,6 +15,7 @@ from rest_framework.test import APIClient
 
 from .management.commands import cargar_configuracion_demo as demo
 from .models import Parametro
+from nucleo.pruebas import con_rol
 
 # El nombre empieza por un número: solo se puede importar así (precedente: nucleo/tests.py).
 migracion = importlib.import_module("configuracion.migrations.0009_realidad_aumentada")
@@ -51,7 +52,7 @@ class Spec026Parametros(TransactionTestCase):
         cache.clear()
         self.addCleanup(cache.clear)
         Parametro.objects.filter(clave__in=CLAVES_AR).delete()
-        self.admin = User.objects.create_user("spec026_admin", password="x", is_staff=True)
+        self.admin = con_rol(User.objects.create_user("spec026_admin", password="x"), "admin")
 
     def crear(self):
         migracion.crear(registro, None)
@@ -276,7 +277,7 @@ class Spec026TextosHoja(TransactionTestCase):
     def test_cambiar_un_texto_lo_ve_el_cliente_sin_esperar_la_cache(self):
         """H11: lo mismo que hace el panel de Configuración al guardar un texto."""
         self.crear()
-        admin = User.objects.create_user("spec026_admin_hoja", password="x", is_staff=True)
+        admin = con_rol(User.objects.create_user("spec026_admin_hoja", password="x"), "admin")
         cliente = APIClient()
         cliente.force_authenticate(admin)
         self.assertEqual(APIClient().get("/api/configuracion/publica/").json()["texto-cerrar"], "Cerrar")

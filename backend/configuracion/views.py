@@ -1,8 +1,11 @@
 from django.conf import settings
 from rest_framework import viewsets
-from rest_framework.permissions import AllowAny, IsAdminUser
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from nucleo.permisos import TienePermiso, tiene_permiso
 
 from .helpers import obtener_configuracion
 from .models import Parametro
@@ -18,10 +21,39 @@ class ParametroViewSet(viewsets.ModelViewSet):
 
     queryset = Parametro.objects.all()
     serializer_class = ParametroSerializer
-    # Solo el administrador: ni el mesero ni cocina gestionan configuración
-    # (decisión del autor, 2026-08-25).
-    permission_classes = [IsAdminUser]
+    # Solo administración: ni el mesero ni cocina gestionan configuración
+    # (decisión del autor, 2026-08-25). Desde SPEC-027 se reparte por grupo:
+    # propina e impuesto son `admin.cobro`; lo demás (datos del negocio,
+    # apariencia, textos, operación) es `admin.sitio`.
+    permission_classes = [TienePermiso("admin.sitio", "admin.cobro")]
     filterset_fields = ["grupo", "tipo"]
+
+    def get_queryset(self):
+        # Filtrar el queryset (y no solo la escritura) hace que un parámetro
+        # ajeno responda 404 también al editarlo: no hay forma de tocarlo.
+        qs = super().get_queryset()
+        usuario = self.request.user
+        if not tiene_permiso(usuario, "admin.sitio"):
+            qs = qs.filter(grupo=Parametro.GRUPO_COBRO)
+        if not tiene_permiso(usuario, "admin.cobro"):
+            qs = qs.exclude(grupo=Parametro.GRUPO_COBRO)
+        return qs
+
+    def _exigir_permiso_del_grupo(self, serializer):
+        # Lo mismo al crear o al mover un parámetro de grupo: el grupo de
+        # destino también tiene que ser de los que esta persona administra.
+        grupo = serializer.validated_data.get("grupo") or getattr(serializer.instance, "grupo", None)
+        codigo = "admin.cobro" if grupo == Parametro.GRUPO_COBRO else "admin.sitio"
+        if not tiene_permiso(self.request.user, codigo):
+            raise PermissionDenied("Tu rol no administra este grupo de parámetros.")
+
+    def perform_create(self, serializer):
+        self._exigir_permiso_del_grupo(serializer)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        self._exigir_permiso_del_grupo(serializer)
+        serializer.save()
 
 
 class ConfiguracionPublicaView(APIView):

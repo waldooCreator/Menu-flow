@@ -1,0 +1,19 @@
+{
+  "name": "MenúFlow",
+  "short_name": "MenúFlow",
+  "description": "Salón, pedidos y llamados de las mesas.",
+  "id": "/mesero/salon",
+  "start_url": "/mesero/salon",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "lang": "es",
+  "dir": "ltr",
+  "background_color": "#F2F2EE",
+  "theme_color": "#00473C",
+  "icons": [
+    { "src": "/iconos/icono-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/iconos/icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/iconos/icono-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -8,7 +8,16 @@ from rest_framework.routers import DefaultRouter
 
 from configuracion.views import ConfiguracionPublicaView, ParametroViewSet
 from nucleo.usuarios import UsuarioViewSet
+from nucleo.roles import RolViewSet
 from pedidos.admin_mesas import MesaAdminViewSet
+from pedidos.llamados import (
+    AtenderLlamadoView,
+    EstadoLlamadoView,
+    LlamadosPendientesView,
+    LlamarMeseroView,
+)
+from pedidos.push import ClavePublicaPushView, DesuscribirPushView, ProbarPushView, SuscribirPushView
+from pedidos.zonas import ZonaViewSet
 from clientes.views import ClienteViewSet
 from ventas.views import (
     ActivosView,
@@ -75,7 +84,11 @@ router.register("observaciones-rapidas", ObservacionRapidaViewSet, basename="obs
 router.register("estaciones", EstacionViewSet, basename="estacion")
 # Administración (solo admin): mesas y usuarios desde el panel (SPEC-001/007)
 router.register("mesas-admin", MesaAdminViewSet, basename="mesa-admin")
+# Zonas del salón (SPEC-027): «Primer piso», «Terraza»…
+router.register("zonas", ZonaViewSet, basename="zona")
 router.register("usuarios", UsuarioViewSet, basename="usuario")
+# Roles a la medida (SPEC-027): /api/roles/ y /api/roles/catalogo/
+router.register("roles", RolViewSet, basename="rol")
 router.register("cajas", CajaViewSet, basename="caja")
 # En que se va la plata (SPEC-020): la lee quien registra gastos, la
 # modifica solo el administrador.
@@ -92,6 +105,17 @@ urlpatterns = [
     path("mesas/salon/", SalonView.as_view(), name="mesa-salon"),
     path("mesas/<str:codigo>/estado/", CambiarEstadoMesaView.as_view(), name="mesa-estado"),
     path("mesas/validar/<str:codigo>/", ValidarMesaView.as_view(), name="mesa-validar"),
+    # Llamado al mesero (SPEC-027): el cliente llama desde el QR de su mesa
+    # (público) y el personal ve y atiende los suyos.
+    path("mesas/<str:codigo>/llamar/", LlamarMeseroView.as_view(), name="mesa-llamar"),
+    path("mesas/<str:codigo>/llamado/", EstadoLlamadoView.as_view(), name="mesa-llamado"),
+    path("llamados/", LlamadosPendientesView.as_view(), name="llamado-listar"),
+    path("llamados/<int:pk>/atender/", AtenderLlamadoView.as_view(), name="llamado-atender"),
+    # Avisos al teléfono, Web Push (SPEC-027)
+    path("push/clave-publica/", ClavePublicaPushView.as_view(), name="push-clave-publica"),
+    path("push/suscribir/", SuscribirPushView.as_view(), name="push-suscribir"),
+    path("push/desuscribir/", DesuscribirPushView.as_view(), name="push-desuscribir"),
+    path("push/probar/", ProbarPushView.as_view(), name="push-probar"),
     path("pedidos/", PedidosActivosView.as_view(), name="pedido-activos"),
     # La cuenta (SPEC-013)
     # Historial de ventas (SPEC-015): las cuentas que se cobraron, con

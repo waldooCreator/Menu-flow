@@ -3,7 +3,7 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from nucleo.permisos import CocinaLecturaAdminEscritura, EsCocina
+from nucleo.permisos import LecturaYEscritura, TienePermiso
 from pedidos.models import Notificacion, Pedido
 
 from .models import Comanda, Estacion
@@ -20,7 +20,12 @@ class EstacionViewSet(viewsets.ModelViewSet):
 
     queryset = Estacion.objects.all()
     serializer_class = EstacionSerializer
-    permission_classes = [CocinaLecturaAdminEscritura]
+    # El tablero la lee; quien arma la carta también (cada categoría va a
+    # una estación); crearlas o moverlas es configuración.
+    permission_classes = [LecturaYEscritura(
+        lectura=("cocina.tablero", "admin.estaciones", "admin.menu"),
+        escritura=("admin.estaciones",),
+    )]
 
 
 def _recalcular_estado_pedido(pedido):
@@ -54,7 +59,7 @@ class ComandaViewSet(viewsets.ReadOnlyModelViewSet):
     """
 
     serializer_class = ComandaSerializer
-    permission_classes = [EsCocina]
+    permission_classes = [TienePermiso("cocina.tablero")]
 
     def get_queryset(self):
         qs = Comanda.objects.select_related("pedido__mesa", "estacion").prefetch_related("detalles")
