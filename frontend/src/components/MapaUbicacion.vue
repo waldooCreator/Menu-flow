@@ -79,7 +79,7 @@ const urlComoLlegar = computed(() =>
       <button
         v-if="!activo"
         type="button"
-        class="absolute inset-x-0 bottom-0 cursor-pointer bg-black/85 py-2 text-[14px] font-semibold text-white"
+        class="absolute inset-x-0 bottom-0 cursor-pointer bg-black/85 py-2 text-[0.875rem] font-semibold text-white"
       >
         Toque para mover el mapa
       </button>
@@ -89,7 +89,7 @@ const urlComoLlegar = computed(() =>
       :href="urlComoLlegar"
       target="_blank"
       rel="noopener noreferrer"
-      class="mt-3 inline-flex min-h-11 max-w-64 items-center gap-2 rounded-full bg-acento px-5 py-2.5 text-[15px] font-semibold text-(--sobre-acento) transition-transform active:scale-[0.97]"
+      class="mt-3 inline-flex min-h-11 max-w-64 items-center gap-2 rounded-full bg-acento px-5 py-2.5 text-[0.9375rem] font-semibold text-(--sobre-acento) transition-transform active:scale-[0.97]"
     >
       <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11Z" />

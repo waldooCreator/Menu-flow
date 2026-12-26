@@ -16,6 +16,8 @@ import AjustesCampo from "./AjustesCampo.vue";
 import AjustesBarraGuardar from "./AjustesBarraGuardar.vue";
 import AjustesHoja from "./AjustesHoja.vue";
 import AjustesVistaPrevia from "./AjustesVistaPrevia.vue";
+import ErrorCarga from "../ErrorCarga.vue";
+import Esqueleto from "../Esqueleto.vue";
 
 const props = defineProps({
   seccion: { type: String, required: true },
@@ -66,14 +68,9 @@ onMounted(() => cargar());
 
 <template>
   <div class="@container flex flex-col">
-    <div v-if="cargando" class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando">
-      <div v-for="n in 3" :key="n" class="h-16 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
-    </div>
+    <Esqueleto v-if="cargando" que="los ajustes" :piezas="5" alto="4.5rem" />
 
-    <div v-else-if="error" class="rounded-grupo bg-white p-5 shadow-grupo">
-      <p class="font-bold text-alerta">{{ error }}</p>
-      <button type="button" class="aj-boton-suave mt-3" @click="cargar(true)">Volver a intentar</button>
-    </div>
+    <ErrorCarga v-else-if="error" titulo="No se pudieron cargar los ajustes" @reintentar="cargar(true)" />
 
     <template v-else>
       <div

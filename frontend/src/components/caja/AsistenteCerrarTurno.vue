@@ -103,8 +103,11 @@ function limpiar() {
 function elegir(t) {
   if (turnoId.value !== t.id) limpiar();
   turnoId.value = t.id;
-  irA(2);
+  error.value = "";
+  // Como al abrir: con las flechas del teclado solo se recorre la lista.
+  if (conDedo) irA(2);
 }
+let conDedo = true; // también cuando se llega desde «Cerrar turno» de la lista
 
 watch(() => props.turnoInicialId, (id) => {
   const t = props.turnos.find((x) => x.id === id);
@@ -178,14 +181,14 @@ async function continuar() {
 
     <div
       v-if="exito" role="status" class="mt-5 rounded-2xl border p-6"
-      :class="exito.faltante ? 'border-alerta/30 bg-alerta/8 text-tinta' : 'border-emerald-300 bg-emerald-50 text-emerald-900'"
+      :class="exito.faltante ? 'border-alerta/30 bg-alerta/8 text-tinta' : 'bg-[#E7F6EE] text-[#065F46]'"
     >
       <p class="text-[20px] font-extrabold">{{ exito.titulo }}</p>
       <p v-for="l in exito.lineas" :key="l" class="mt-1.5">{{ l }}</p>
       <!-- El papel del cierre (SPEC-028): el turno ya quedó cerrado, salga o no. -->
       <BotonImprimir
         papel="cierre_turno" :id="exito.turnoId"
-        class="mt-5 min-h-12 rounded-2xl border border-marca/30 bg-white px-5 font-bold text-marca"
+        class="aj-boton-suave mt-5 min-h-12 bg-white"
       >Imprimir el cierre</BotonImprimir>
       <button
         v-if="turnos.length" type="button" @click="exito = null"
@@ -193,8 +196,8 @@ async function continuar() {
       >Cerrar otro turno</button>
     </div>
 
-    <div v-else-if="!turnos.length" class="mt-5 rounded-2xl border-2 border-dashed border-marca/25 px-5 py-7 text-center">
-      <p class="text-[18px] font-bold">No hay turnos abiertos</p>
+    <div v-else-if="!turnos.length" class="in-vacio mt-5">
+      <p class="text-[17px] font-bold text-panel-tinta">No hay turnos abiertos</p>
       <p class="mt-1 text-ajustes-texto-2">Cuando alguien empiece a cobrar, ábrale el turno desde «Abrir turno».</p>
     </div>
 
@@ -208,10 +211,9 @@ async function continuar() {
         <div class="flex flex-col gap-2.5">
           <label
             v-for="t in turnos" :key="t.id"
-            class="flex min-h-16 cursor-pointer items-center gap-3.5 rounded-2xl px-4 py-3"
-            :class="turnoId === t.id ? 'border-2 border-marca bg-marca-suave/40' : 'border border-tinta/15 bg-white hover:border-marca/50'"
+            class="in-opcion" @pointerdown="conDedo = true" @keydown="conDedo = false"
           >
-            <input type="radio" name="turno" :checked="turnoId === t.id" @change="elegir(t)" class="size-5.5 shrink-0 accent-[var(--color-marca)]" />
+            <input type="radio" name="turno" :checked="turnoId === t.id" @change="elegir(t)" />
             <span class="flex min-w-0 flex-1 flex-col">
               <span class="truncate text-[17px] font-bold">{{ t.responsable_nombre || t.responsable }}</span>
               <span class="text-[15px] text-ajustes-texto-2">{{ horaDe(t.abierto_en) }}</span>
@@ -234,20 +236,18 @@ async function continuar() {
           </p>
           <div class="flex flex-col gap-2.5">
             <label
-              class="flex min-h-16 cursor-pointer items-center gap-3.5 rounded-2xl px-4 py-3"
-              :class="cajon === 'no' ? 'border-2 border-marca bg-marca-suave/40' : 'border border-tinta/15 bg-white'"
+              class="in-opcion"
             >
-              <input type="radio" name="cajon" :checked="cajon === 'no'" @change="cajon = 'no'; error = ''" class="size-5.5 shrink-0 accent-[var(--color-marca)]" />
+              <input type="radio" name="cajon" :checked="cajon === 'no'" @change="cajon = 'no'; error = ''" />
               <span>
                 <span class="block font-bold">No, solo cierro el turno</span>
                 <span class="block text-[15px] text-ajustes-texto-2">Va a llegar otra persona y el efectivo se queda donde está.</span>
               </span>
             </label>
             <label
-              class="flex min-h-16 cursor-pointer items-center gap-3.5 rounded-2xl px-4 py-3"
-              :class="cajon === 'si' ? 'border-2 border-marca bg-marca-suave/40' : 'border border-tinta/15 bg-white'"
+              class="in-opcion"
             >
-              <input type="radio" name="cajon" :checked="cajon === 'si'" @change="cajon = 'si'; error = ''" class="size-5.5 shrink-0 accent-[var(--color-marca)]" />
+              <input type="radio" name="cajon" :checked="cajon === 'si'" @change="cajon = 'si'; error = ''" />
               <span>
                 <span class="block font-bold">Sí, terminamos por hoy</span>
                 <span class="block text-[15px] text-ajustes-texto-2">Cuenta todo el cajón y decide cuánto queda de base.</span>
@@ -267,13 +267,13 @@ async function continuar() {
             ? "Billetes y monedas, incluida la base que quedó del cierre anterior."
             : `Cuente lo que ${nombreCorto} cobró en efectivo y lo que le dieron al abrir. Nequi, Daviplata y datáfono no se cuentan: llegan directo al banco.` }}
         </p>
-        <label for="contado" class="mb-1.5 block text-[15px] font-semibold">Efectivo contado</label>
+        <label for="contado" class="in-etiqueta">Efectivo contado</label>
         <CampoMonto id="contado" v-model="contado" :invalido="!!error && contado === null" @update:model-value="error = ''" />
 
         <div class="mt-3">
           <button
             type="button" :aria-expanded="verBilletes ? 'true' : 'false'" @click="verBilletes = !verBilletes"
-            class="min-h-11 cursor-pointer px-1 font-semibold text-marca"
+            class="in-enlace -ml-2 no-underline"
           >{{ verBilletes ? "− Ocultar el conteo por billetes" : "+ Contar por billetes (opcional)" }}</button>
           <div v-if="verBilletes" class="mt-2 rounded-2xl border border-tinta/8 bg-lienzo/60 p-4">
             <div class="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5">
@@ -290,7 +290,7 @@ async function continuar() {
                 />
               </label>
             </div>
-            <label for="monedas" class="mt-3 mb-1.5 block text-[15px] font-semibold">Monedas (el total)</label>
+            <label for="monedas" class="in-etiqueta mt-3">Monedas (el total)</label>
             <CampoMonto id="monedas" v-model="monedas" />
             <div class="mt-3 flex flex-wrap items-center justify-between gap-2.5">
               <span class="font-bold tabular-nums">Suma: {{ formatearMoneda(sumaBilletes) }}</span>
@@ -312,10 +312,9 @@ async function continuar() {
               <label
                 v-for="d in [{ id: 'guarda', nombre: 'Se guarda o se lo lleva el administrador' }, ...cajasBanco.map((c) => ({ id: c.id, nombre: `Se consigna en ${c.nombre}` }))]"
                 :key="d.id"
-                class="flex min-h-13 cursor-pointer items-center gap-3 rounded-2xl px-4 py-2.5"
-                :class="destino === d.id ? 'border-2 border-marca bg-marca-suave/40' : 'border border-tinta/15 bg-white'"
+                class="in-opcion"
               >
-                <input type="radio" name="destino" :checked="destino === d.id" @change="destino = d.id; error = ''" class="size-5 shrink-0 accent-[var(--color-marca)]" />
+                <input type="radio" name="destino" :checked="destino === d.id" @change="destino = d.id; error = ''" />
                 <span class="font-semibold">{{ d.nombre }}</span>
               </label>
             </div>
@@ -346,8 +345,7 @@ async function continuar() {
           <textarea
             id="motivo" v-model="motivo" rows="2" maxlength="200" aria-describedby="motivo-ayuda"
             :aria-invalid="!!error ? 'true' : undefined" @input="error = ''"
-            class="w-full resize-y rounded-2xl border-2 bg-white px-3.5 py-3 outline-none focus:border-marca"
-            :class="error ? 'border-alerta' : 'border-marca/25'"
+            class="aj-campo"
           ></textarea>
         </div>
 
@@ -356,28 +354,28 @@ async function continuar() {
           <div class="flex flex-wrap items-center gap-x-4 px-4.5 py-3">
             <dt class="w-full sm:w-40 font-semibold text-ajustes-texto-2">Turno</dt>
             <dd class="min-w-0 flex-1 basis-0 font-bold sm:basis-48">{{ turno?.responsable_nombre || turno?.responsable }}</dd>
-            <button type="button" @click="irA(1)" aria-label="Cambiar el turno" class="min-h-11 cursor-pointer px-2 font-semibold text-marca underline">Cambiar</button>
+            <button type="button" @click="irA(1)" aria-label="Cambiar el turno" class="in-enlace">Cambiar</button>
           </div>
           <div class="flex flex-wrap items-center gap-x-4 border-t border-tinta/8 px-4.5 py-3">
             <dt class="w-full sm:w-40 font-semibold text-ajustes-texto-2">Cajón del día</dt>
             <dd class="min-w-0 flex-1 basis-0 font-bold sm:basis-48">{{ cierraCajon ? "Se cierra hoy" : "Sigue abierto" }}</dd>
-            <button type="button" @click="irA(2)" aria-label="Cambiar si se cierra el cajón" class="min-h-11 cursor-pointer px-2 font-semibold text-marca underline">Cambiar</button>
+            <button type="button" @click="irA(2)" aria-label="Cambiar si se cierra el cajón" class="in-enlace">Cambiar</button>
           </div>
           <div class="flex flex-wrap items-center gap-x-4 border-t border-tinta/8 px-4.5 py-3">
             <dt class="w-full sm:w-40 font-semibold text-ajustes-texto-2">Efectivo contado</dt>
             <dd class="min-w-0 flex-1 basis-0 font-bold sm:basis-48 tabular-nums">{{ formatearMoneda(contado) }}</dd>
-            <button type="button" @click="irA(3)" aria-label="Cambiar el efectivo contado" class="min-h-11 cursor-pointer px-2 font-semibold text-marca underline">Cambiar</button>
+            <button type="button" @click="irA(3)" aria-label="Cambiar el efectivo contado" class="in-enlace">Cambiar</button>
           </div>
           <template v-if="cierraCajon">
             <div class="flex flex-wrap items-center gap-x-4 border-t border-tinta/8 px-4.5 py-3">
               <dt class="w-full sm:w-40 font-semibold text-ajustes-texto-2">Base para mañana</dt>
               <dd class="min-w-0 flex-1 basis-0 font-bold sm:basis-48 tabular-nums">{{ formatearMoneda(base) }}</dd>
-              <button type="button" @click="irA(3)" aria-label="Cambiar la base" class="min-h-11 cursor-pointer px-2 font-semibold text-marca underline">Cambiar</button>
+              <button type="button" @click="irA(3)" aria-label="Cambiar la base" class="in-enlace">Cambiar</button>
             </div>
             <div v-if="sale > 0" class="flex flex-wrap items-center gap-x-4 border-t border-tinta/8 px-4.5 py-3">
               <dt class="w-full sm:w-40 font-semibold text-ajustes-texto-2">Sale del cajón</dt>
               <dd class="min-w-0 flex-1 basis-0 font-bold sm:basis-48">{{ formatearMoneda(sale) }} · {{ destinoNombre }}</dd>
-              <button type="button" @click="irA(3)" aria-label="Cambiar a dónde va el efectivo" class="min-h-11 cursor-pointer px-2 font-semibold text-marca underline">Cambiar</button>
+              <button type="button" @click="irA(3)" aria-label="Cambiar a dónde va el efectivo" class="in-enlace">Cambiar</button>
             </div>
           </template>
         </dl>

@@ -17,9 +17,10 @@
  * reserva su alto abajo para que no tape nada. Por estar siempre, es quien
  * enciende y apaga la consulta del estado de la mesa (`stores/mesaViva`).
  */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, useTemplateRef, watch } from "vue";
 import { useCarritoStore } from "../stores/carrito";
 import { useMesaVivaStore } from "../stores/mesaViva";
+import { useHojaEnDireccion } from "../lib/hojaEnDireccion";
 import HojaInferior from "./HojaInferior.vue";
 
 const carrito = useCarritoStore();
@@ -30,7 +31,7 @@ const lugar = computed(() =>
   [carrito.mesaNombre, carrito.mesaZona].filter(Boolean).join(" · "),
 );
 
-const hojaAbierta = ref(false);
+const { abierta: hojaAbierta, abrir, cerrar: cerrarHoja } = useHojaEnDireccion("mesero");
 const fase = computed(() => vivo.fase);
 
 /** Debajo del nombre de la mesa: lo que está pasando ahora; si no, la zona.
@@ -57,32 +58,44 @@ watch(() => carrito.mesaCodigo, () => vivo.cambiarDeMesa());
 
 // El mesero ya atendió: la hoja que decía «va en camino» no tiene más que decir.
 watch(fase, (ahora) => {
-  if (ahora === "nada" && hojaAbierta.value) cerrarHoja();
+  if (ahora === "nada") cerrarHoja();
 });
 
 /* --- Hoja -------------------------------------------------------------------------- */
 
 function abrirHoja() {
   vivo.errorLlamado = "";
-  hojaAbierta.value = true;
+  abrir();
 }
 
-function cerrarHoja() {
-  hojaAbierta.value = false;
-}
+/* --- Cuánto mide ---------------------------------------------------------------------
+   «Ver pedido» y los avisos flotan justo encima. Su alto cambia: el área segura
+   del iPhone, dos renglones, o la letra del teléfono al doble. */
+const barra = useTemplateRef("barra");
+const medidor = new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--alto-barra", `${barra.value.offsetHeight}px`);
+});
 
-onMounted(() => vivo.encender());
-onUnmounted(() => vivo.apagar());
+onMounted(() => {
+  vivo.encender();
+  medidor.observe(barra.value);
+});
+onUnmounted(() => {
+  vivo.apagar();
+  medidor.disconnect();
+  document.documentElement.style.removeProperty("--alto-barra");
+});
 </script>
 
 <template>
   <!-- ===== La barra ===== -->
   <div
-    class="vidrio fixed inset-x-0 bottom-0 z-40 border-t border-white/60 shadow-[0_-6px_24px_rgba(0,0,0,.08)]"
+    ref="barra"
+    class="vidrio fixed inset-x-0 bottom-0 z-40 border-t border-tinta/10 shadow-[0_-6px_24px_rgba(0,0,0,.08)]"
     :aria-label="esMesa ? 'Su mesa' : 'Pedido a domicilio'"
     role="region"
   >
-    <div class="mx-auto flex min-h-16 max-w-[1360px] items-center gap-3 px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:px-6">
+    <div class="mx-auto flex min-h-16 max-w-[1360px] flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:px-6">
       <span class="hidden min-[340px]:grid size-10 flex-none place-items-center rounded-full bg-marca text-lienzo" aria-hidden="true">
         <!-- Mesa -->
         <svg v-if="esMesa" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -95,16 +108,18 @@ onUnmounted(() => vivo.apagar());
         </svg>
       </span>
 
-      <p class="min-w-0 flex-1 leading-tight text-marca">
+      <!-- Con la letra al doble no caben los dos: el botón pasa al renglón de abajo,
+           entero, en vez de dejar sin nombre a la mesa. -->
+      <p class="min-w-0 grow-[999] basis-21 leading-tight text-marca">
         <template v-if="esMesa">
-          <strong class="line-clamp-2 text-[16px] leading-tight font-semibold break-words text-tinta">{{ carrito.mesaNombre }}</strong>
+          <strong class="line-clamp-2 text-[1rem] leading-tight font-semibold break-words text-tinta">{{ carrito.mesaNombre }}</strong>
           <!-- Dos renglones si hace falta: en 360 px el botón deja poco ancho,
                y «Llame al mesero para…» cortado no dice nada. -->
-          <span v-if="subtitulo" role="status" class="line-clamp-2 text-[13px] leading-tight text-(--texto-2)">{{ subtitulo }}</span>
+          <span v-if="subtitulo" role="status" class="line-clamp-2 text-[0.8125rem] leading-tight text-(--texto-2)">{{ subtitulo }}</span>
         </template>
         <template v-else>
-          <strong class="block text-[16px] font-semibold text-tinta">Domicilio</strong>
-          <span class="block text-[13px] text-(--texto-2)">Se lo llevamos a su puerta</span>
+          <strong class="block text-[1rem] font-semibold text-tinta">Domicilio</strong>
+          <span class="block text-[0.8125rem] text-(--texto-2)">Se lo llevamos a su puerta</span>
         </template>
       </p>
 
@@ -112,7 +127,7 @@ onUnmounted(() => vivo.apagar());
         v-if="esMesa"
         @click="abrirHoja"
         aria-haspopup="dialog"
-        class="pulsa inline-flex min-h-11 flex-none cursor-pointer items-center gap-2 rounded-full px-4 text-[15px] font-semibold"
+        class="pulsa inline-flex min-h-11 grow cursor-pointer items-center justify-center gap-2 rounded-full px-4 text-[0.9375rem] font-semibold"
         :class="fase === 'nada' ? 'bg-marca text-lienzo' : 'bg-lienzo text-marca ring-1 ring-marca/25'"
       >
         <template v-if="fase === 'pendiente'">
@@ -133,7 +148,7 @@ onUnmounted(() => vivo.apagar());
 
   <!-- ===== Hoja: llamar o pedir la cuenta ===== -->
   <Transition name="panel">
-    <HojaInferior v-if="hojaAbierta" titulo-id="hoja-mesero-titulo" ancho="460px" @cerrar="cerrarHoja">
+    <HojaInferior v-if="hojaAbierta && esMesa" titulo-id="hoja-mesero-titulo" ancho="460px" :paso="fase" @cerrar="cerrarHoja">
       <div class="px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-7 sm:pt-6">
       <!-- Ya avisado: en qué va -->
       <div v-if="fase !== 'nada'" class="py-2 text-center">
@@ -146,12 +161,12 @@ onUnmounted(() => vivo.apagar());
             <svg v-if="fase === 'en_camino'" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7" /></svg>
             <svg v-else class="campana" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
           </span>
-          <h2 id="hoja-mesero-titulo" class="font-display text-[30px] leading-tight font-light">{{ vivo.textoFase }}</h2>
-          <p class="mx-auto mt-2 max-w-80 text-[16px] leading-snug text-(--texto-2)">{{ textoMotivo }}</p>
+          <h2 id="hoja-mesero-titulo" class="font-display text-[1.875rem] leading-tight font-light">{{ vivo.textoFase }}</h2>
+          <p class="mx-auto mt-2 max-w-80 text-[1rem] leading-snug text-(--texto-2)">{{ textoMotivo }}</p>
         </div>
         <button
           @click="cerrarHoja"
-          class="pulsa mt-6 min-h-13 w-full cursor-pointer rounded-full bg-marca text-[16px] font-semibold text-lienzo"
+          class="pulsa mt-6 min-h-13 w-full cursor-pointer rounded-full bg-marca text-[1rem] font-semibold text-lienzo"
         >Entendido</button>
 
         <!-- El mesero puede olvidar marcar «Ya los atendí»: la mesa no puede
@@ -159,20 +174,20 @@ onUnmounted(() => vivo.apagar());
         <div v-if="fase === 'en_camino'" class="mt-3 grid grid-cols-2 gap-2">
           <button
             @click="vivo.llamar('atencion')" :disabled="!!vivo.llamando"
-            class="pulsa min-h-12 cursor-pointer rounded-full px-2 text-[15px] font-semibold text-marca ring-1 ring-marca/60 disabled:opacity-60"
+            class="pulsa min-h-12 cursor-pointer rounded-full px-2 text-[0.9375rem] font-semibold text-marca ring-1 ring-marca/60 disabled:opacity-60"
           >{{ vivo.llamando === "atencion" ? "Avisando…" : "Volver a llamar" }}</button>
           <button
             @click="vivo.llamar('cuenta')" :disabled="!!vivo.llamando"
-            class="pulsa min-h-12 cursor-pointer rounded-full px-2 text-[15px] font-semibold text-marca ring-1 ring-marca/60 disabled:opacity-60"
+            class="pulsa min-h-12 cursor-pointer rounded-full px-2 text-[0.9375rem] font-semibold text-marca ring-1 ring-marca/60 disabled:opacity-60"
           >{{ vivo.llamando === "cuenta" ? "Avisando…" : "Pedir la cuenta" }}</button>
         </div>
-        <p v-if="vivo.errorLlamado" class="mt-3 text-[15px] leading-snug font-semibold text-tinta" role="alert">{{ vivo.errorLlamado }}</p>
+        <p v-if="vivo.errorLlamado" class="mt-3 text-[0.9375rem] leading-snug font-semibold text-tinta" role="alert">{{ vivo.errorLlamado }}</p>
       </div>
 
       <!-- Todavía no: las dos opciones -->
       <div v-else>
-        <h2 id="hoja-mesero-titulo" class="font-display text-[30px] leading-tight font-light">¿Qué necesita?</h2>
-        <p class="mt-1 mb-4 text-[15px] text-(--texto-2)">{{ lugar }}</p>
+        <h2 id="hoja-mesero-titulo" class="font-display text-[1.875rem] leading-tight font-light">¿Qué necesita?</h2>
+        <p class="mt-1 mb-4 text-[0.9375rem] text-(--texto-2)">{{ lugar }}</p>
 
         <div class="grid gap-2.5">
           <button
@@ -181,8 +196,8 @@ onUnmounted(() => vivo.apagar());
           >
             <svg class="flex-none" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
             <span class="flex-1">
-              <span class="block text-[16px] font-semibold">{{ vivo.llamando === "atencion" ? "Avisando…" : "Llamar al mesero" }}</span>
-              <span class="block text-[14px]">{{ paraQueLlamar }}</span>
+              <span class="block text-[1rem] font-semibold">{{ vivo.llamando === "atencion" ? "Avisando…" : "Llamar al mesero" }}</span>
+              <span class="block text-[0.875rem]">{{ paraQueLlamar }}</span>
             </span>
           </button>
           <button
@@ -191,19 +206,19 @@ onUnmounted(() => vivo.apagar());
           >
             <svg class="flex-none" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" /></svg>
             <span class="flex-1">
-              <span class="block text-[16px] font-semibold">{{ vivo.llamando === "cuenta" ? "Avisando…" : "Pedir la cuenta" }}</span>
-              <span class="block text-[14px] text-(--texto-2)">Se la traen a la mesa</span>
+              <span class="block text-[1rem] font-semibold">{{ vivo.llamando === "cuenta" ? "Avisando…" : "Pedir la cuenta" }}</span>
+              <span class="block text-[0.875rem] text-(--texto-2)">Se la traen a la mesa</span>
             </span>
           </button>
         </div>
 
-        <p v-if="vivo.errorLlamado" class="mt-4 rounded-2xl bg-alerta/10 px-4 py-3 text-[15px] leading-snug font-semibold text-alerta" role="alert">
+        <p v-if="vivo.errorLlamado" class="mt-4 rounded-2xl bg-alerta/10 px-4 py-3 text-[0.9375rem] leading-snug font-semibold text-alerta" role="alert">
           {{ vivo.errorLlamado }}
         </p>
 
         <button
           @click="cerrarHoja"
-          class="mt-3 min-h-11 w-full cursor-pointer text-[15px] font-semibold text-(--texto-2)"
+          class="mt-3 min-h-11 w-full cursor-pointer text-[0.9375rem] font-semibold text-(--texto-2)"
         >Cancelar</button>
       </div>
       </div>

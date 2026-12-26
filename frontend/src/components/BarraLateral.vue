@@ -13,11 +13,14 @@
  */
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
+import { bloquearScroll, liberarScroll } from "../lib/bloqueoScroll";
+import { abrirCapa } from "../lib/capas";
 
 const props = defineProps({
   grupos: { type: Array, required: true },
   nombre: { type: String, default: "" },
-  usuario: { type: String, default: "" },
+  persona: { type: String, default: "" }, // «Ana Pérez»
+  usuario: { type: String, default: "" }, // con lo que entra: «ana»
   plegada: { type: Boolean, default: false },
   movilAbierta: { type: Boolean, default: false },
 });
@@ -25,6 +28,7 @@ const emit = defineEmits(["alternar-plegada", "cerrar-movil", "salir"]);
 const route = useRoute();
 const cajon = ref(null);
 let volverA = null;
+let capa = null;
 
 const ICONOS = {
   qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM15 15h2v2h-2zM18 18h2v2h-2z",
@@ -52,7 +56,7 @@ function activo(destino) {
 
 function controlarTeclado(evento) {
   // La alerta de llamado puede salir encima del cajón: su teclado es suyo.
-  if (!props.movilAbierta || document.querySelector("dialog[open]")) return;
+  if (!capa?.esLaDeEncima() || document.querySelector("dialog[open]")) return;
   if (evento.key === "Escape") {
     emit("cerrar-movil");
     return;
@@ -73,19 +77,28 @@ function controlarTeclado(evento) {
 }
 
 watch(() => props.movilAbierta, async (abierta) => {
-  document.body.style.overflow = abierta ? "hidden" : "";
   if (abierta) {
     volverA = document.activeElement;
+    capa = abrirCapa(() => emit("cerrar-movil"));
+    bloquearScroll();
     await nextTick();
     cajon.value?.querySelector("a, button")?.focus();
-  } else if (volverA?.isConnected) {
-    volverA.focus();
+  } else {
+    soltar();
+    if (volverA?.isConnected) volverA.focus();
   }
 });
 
+function soltar() {
+  if (!capa) return;
+  capa.quitar();
+  capa = null;
+  liberarScroll();
+}
+
 onMounted(() => document.addEventListener("keydown", controlarTeclado));
 onUnmounted(() => {
-  document.body.style.overflow = "";
+  soltar();
   document.removeEventListener("keydown", controlarTeclado);
 });
 </script>
@@ -110,7 +123,7 @@ onUnmounted(() => {
     <nav class="flex-1 overflow-y-auto px-3 pt-2 pb-4" aria-label="Navegación del personal">
       <section
         v-for="(grupo, i) in grupos" :key="grupo.id" :aria-label="grupo.titulo"
-        :class="plegada && i > 0 ? 'mt-2 border-t border-ajustes-borde pt-2' : 'mb-4'"
+        :class="plegada && i > 0 ? 'mt-2 border-t border-ajustes-borde pt-2' : 'mb-2.5'"
       >
         <h2 v-if="!plegada && grupo.destinos.length > 1" class="mb-1 px-3 text-[13px] font-bold text-ajustes-texto-3">{{ grupo.titulo }}</h2>
         <RouterLink
@@ -130,10 +143,13 @@ onUnmounted(() => {
       </section>
     </nav>
     <div class="flex shrink-0 items-center gap-2 border-t border-ajustes-borde p-3" :class="{ 'justify-center': plegada }">
-      <span v-if="!plegada && usuario" class="min-w-0 flex-1 truncate pl-3 text-[15px] font-semibold">{{ usuario }}</span>
+      <p v-if="!plegada && persona" class="min-w-0 flex-1 pl-3 leading-tight">
+        <span class="block truncate text-[15px] font-semibold">{{ persona }}</span>
+        <span v-if="usuario && usuario !== persona" class="block truncate text-[13px] text-ajustes-texto-2">{{ usuario }}</span>
+      </p>
       <button
         @click="emit('salir')" aria-label="Salir" :title="plegada ? 'Salir' : undefined"
-        class="aj-pulsa inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-[10px] px-3 text-[15px] font-semibold text-ajustes-texto-2 hover:bg-alerta/8 hover:text-alerta"
+        class="aj-pulsa inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-[10px] px-3 text-[15px] font-semibold text-ajustes-texto-2 hover:bg-alerta/8 hover:text-alerta"
       >
         <svg class="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9" /></svg>
         <span v-if="!plegada">Salir</span>
@@ -169,10 +185,13 @@ onUnmounted(() => {
           </section>
         </nav>
         <div class="flex shrink-0 items-center gap-2 border-t border-ajustes-borde px-3 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-          <span class="min-w-0 flex-1 truncate pl-3 text-[15px] font-semibold">{{ usuario }}</span>
+          <p class="min-w-0 flex-1 pl-3 leading-tight">
+            <span class="block truncate text-[15px] font-semibold">{{ persona }}</span>
+            <span v-if="usuario && usuario !== persona" class="block truncate text-[13px] text-ajustes-texto-2">{{ usuario }}</span>
+          </p>
           <button
             @click="emit('salir')"
-            class="aj-pulsa inline-flex min-h-12 items-center gap-2 rounded-xl px-4 text-[16px] font-semibold text-alerta"
+            class="aj-pulsa inline-flex min-h-12 shrink-0 items-center gap-2 rounded-xl px-4 text-[16px] font-semibold text-alerta"
           >
             <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9" /></svg>
             Salir

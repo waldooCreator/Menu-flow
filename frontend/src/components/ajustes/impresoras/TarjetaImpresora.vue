@@ -46,7 +46,7 @@ const conexion = computed(() => (
         <button type="button" class="aj-boton-claro px-3" @click="emit('editar')">Cambiar</button>
         <button
           type="button" :aria-label="`Borrar la impresora ${impresora.nombre}`" @click="emit('borrar')"
-          class="aj-pulsa grid size-11 shrink-0 place-items-center rounded-full text-ajustes-texto-3 hover:bg-alerta/10 hover:text-alerta"
+          class="aj-borrar"
         >
           <svg class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
         </button>

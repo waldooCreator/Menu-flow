@@ -8,20 +8,24 @@
  * Escape, y en Android el botón atrás la cierra en vez de sacar al cliente de
  * la carta. Quien la usa la monta con `v-if` dentro de <Transition name="panel">.
  *
- * Tres cosas más que pide el teléfono:
+ * Cuatro cosas más que pide el teléfono:
  * - Se arrastra hacia abajo desde la cabecera para cerrarla: sigue al dedo y al
  *   soltar decide por el impulso, no solo por dónde quedó.
  * - Con el teclado abierto se acomoda a lo que queda visible y guarda el pie:
  *   el campo que se está llenando nunca queda debajo de un botón.
  * - Devuelve el foco a lo que la abrió.
+ * - Aguanta el doble toque de quien va con afán (`frenarDobleToque`).
  */
-import { onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
+import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { bloquearScroll, liberarScroll } from "../lib/bloqueoScroll";
+import { useDobleToque } from "../lib/dobleToque";
 
-defineProps({
+const props = defineProps({
   // El id del título: le da a la hoja su nombre para el lector de pantalla.
   tituloId: { type: String, required: true },
   ancho: { type: String, default: "640px" },
+  // En qué paso va: cambia cuando un botón deja otro distinto en el mismo lugar.
+  paso: { type: String, default: "" },
 });
 const emit = defineEmits(["cerrar"]);
 
@@ -31,6 +35,9 @@ const teclado = ref(false);
 const visible = ref({}); // tamaño y lugar de la parte visible, con teclado
 
 let quienAbrio = null;
+
+const { frenar: frenarDobleToque, reiniciar } = useDobleToque();
+watch(() => props.paso, reiniciar, { flush: "sync" });
 
 function alCancelar(evento) {
   // Los de adentro (un selector de archivos, por ejemplo) no la cierran.
@@ -134,6 +141,7 @@ onBeforeUnmount(() => {
     :style="visible"
     @cancel="alCancelar"
     @close.self="emit('cerrar')"
+    @click.capture="frenarDobleToque"
     @pointerdown="alPresionarFondo"
     @click="alSoltarFondo"
   >

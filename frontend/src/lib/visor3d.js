@@ -60,7 +60,7 @@ export const A11Y_ES = JSON.stringify({
   "lower-right": "Vista desde abajo, por la derecha",
   "lower-back": "Vista desde abajo, por detrás",
   "lower-left": "Vista desde abajo, por la izquierda",
-  "interaction-prompt": "Gíralo con el dedo, con el ratón o con las flechas del teclado.",
+  "interaction-prompt": "Gírelo con el dedo, con el ratón o con las flechas del teclado.",
 });
 
 /** El nombre de la región de anuncios del visor, que model-viewer trae fijo en inglés. */

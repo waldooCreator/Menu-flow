@@ -128,7 +128,7 @@ async function responder(llamado, estado, llamada, textoConflicto) {
     quitar(llamado.id);
     if (original) llamados.value = [original, ...llamados.value];
     emitir("menuflow:llamado", { id: llamado.id, estado: llamado.estado ?? "pendiente" });
-    return { ok: false, conflicto: false, mensaje: "No se pudo avisar. Revisa la conexión e inténtalo de nuevo." };
+    return { ok: false, conflicto: false, mensaje: "No se pudo avisar. Revise la conexión e intente de nuevo." };
   } finally {
     version += 1;
   }

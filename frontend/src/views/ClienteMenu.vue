@@ -27,7 +27,9 @@ import DecoracionesFondo from "../components/DecoracionesFondo.vue";
 import MapaUbicacion from "../components/MapaUbicacion.vue";
 import PlatoDetalle from "../components/PlatoDetalle.vue";
 import { esPromocion, resumenComponentes, textoVigencia } from "../lib/promociones";
-import { consultaSinHoja } from "../lib/enlacePlato";
+import { atrasEsLaPagina, consultaSinHoja } from "../lib/enlacePlato";
+import { useHojaEnDireccion } from "../lib/hojaEnDireccion";
+import { conLimite } from "../lib/conLimite";
 import { coloresLegibles } from "../lib/contraste";
 
 const route = useRoute();
@@ -43,7 +45,7 @@ const cargando = ref(true);
 const error = ref(false);
 const lento = ref(false); // la carta se demora: se dice, para que no parezca rota
 const colores = ref({});
-const carritoAbierto = ref(false);
+const { abierta: carritoAbierto, abrir: abrirCarrito, cerrar: cerrarCarrito } = useHojaEnDireccion("pedido");
 // Clave de la sección visible: "promociones" o el id de la categoría como
 // texto — así las dos caben en el mismo scroll-spy.
 const categoriaActiva = ref(null);
@@ -74,12 +76,17 @@ function aplicarDisponibilidad(nuevos) {
   platos.value = lista;
 }
 
-async function refrescarDisponibilidad() {
-  try {
-    aplicarDisponibilidad(await listarPlatos());
-  } catch {
+const ESPERA_CARTA_MS = 30000;
+let refrescando = null;
+
+/** De a una: con la red a medias se apilaban, y la más vieja llegaba de última. */
+function refrescarDisponibilidad() {
+  refrescando ??= conLimite(listarPlatos(), ESPERA_CARTA_MS)
+    .then(aplicarDisponibilidad)
     // El menú que ya está visible sigue siendo usable si una consulta falla.
-  }
+    .catch(() => {})
+    .finally(() => { refrescando = null; });
+  return refrescando;
 }
 
 /** «Reintentar» del visor 3D (SPEC-026, A10): vuelve a pedir el menú y avisa al terminar. */
@@ -88,8 +95,13 @@ async function refrescarDesdeLaHoja(listo) {
   listo?.();
 }
 
+/** El teléfono estuvo guardado: puede haber cambiado la carta, o el mesero ya
+ *  confirmó el código, o el envío se quedó a medias al apagarse la pantalla. */
 function alVolverAlMenu() {
-  if (document.visibilityState === "visible") refrescarDisponibilidad();
+  if (document.visibilityState !== "visible") return;
+  refrescarDisponibilidad();
+  carrito.revisarCodigos();
+  retomarEnvio();
 }
 
 const moneda = { format: formatearMoneda };
@@ -136,12 +148,7 @@ function abrirPlato(p) {
 }
 
 /** La entrada anterior del historial es este mismo menú sin la hoja: atrás la cierra. */
-function atrasCierraLaHoja() {
-  const sinHoja = router.resolve({
-    name: route.name, params: route.params, query: consultaSinHoja(route.query),
-  });
-  return router.options.history.state?.back === sinHoja.fullPath;
-}
+const atrasCierraLaHoja = () => atrasEsLaPagina(router, route);
 
 function cerrarHoja() {
   // Sin `plato` en la dirección, ya la cerró el historial: un `close` que llega tarde no
@@ -158,6 +165,7 @@ function cerrarHoja() {
 
 // Agregar desde la hoja suma una unidad y la cierra (spec §1.5).
 function agregarDesdeHoja(p) {
+  if (cerrandoHoja) return; // el segundo toque, con la hoja ya saliendo
   carrito.agregar(p);
   cerrarHoja();
 }
@@ -186,19 +194,31 @@ watch(() => carrito.ultimoPedido, (pedido) => {
   if (pedido && !carritoAbierto.value) avisar("Su pedido ya está en cocina.");
 });
 
+// Confirmaron el código con la hoja cerrada (la abierta lo dice ella misma).
+watch(() => carrito.codigosLeidos, () => {
+  if (carritoAbierto.value) return;
+  avisar(carrito.totalUnidades
+    ? "Su mesero ya recibió lo que le mostró. En «Ver pedido» queda lo que agregó después."
+    : "Su mesero ya recibió su pedido.");
+});
+
 watch(() => carrito.falloEnvio, (fallo) => {
   if (!fallo) return;
   if (fallo.motivo === "no_habilitada") vivo.darPorCerrada();
   if (fallo.motivo === "agotado") refrescarDisponibilidad();
+  if (fallo.motivo === "otro" && carrito.mesaCodigo) revisarMesa(carrito.mesaCodigo); // ¿sigue existiendo?
   if (carritoAbierto.value) return;
   avisar(fallo.motivo === "red"
     ? "Se fue la conexión y no sabemos si su pedido llegó. Abra «Ver pedido» y reinténtelo: no se repite."
     : "Su pedido no salió. Abra «Ver pedido» para revisarlo.");
 });
 
-/** Un envío que se quedó sin respuesta: con la misma clave no se duplica. */
+/**
+ * Un envío que se quedó sin respuesta: con la misma clave no se duplica. Solo con
+ * la página a la vista: un teléfono en el bolsillo, ya en la calle, no pide solo.
+ */
 function retomarEnvio() {
-  if (carrito.puedeReintentarSolo()) carrito.enviarACocina();
+  if (!document.hidden && carrito.puedeReintentarSolo()) carrito.enviarACocina();
 }
 
 /** La página queda en la tarjeta del plato; sin animación con prefers-reduced-motion. */
@@ -276,6 +296,11 @@ const platosPorCategoria = computed(() => {
   return mapa;
 });
 
+// Una categoría sin platos (recién creada, o todos en pausa) sería un título
+// sobre un hueco y una ficha que no lleva a nada.
+const categoriasConPlatos = computed(() =>
+  categorias.value.filter((c) => platosPorCategoria.value.get(c.id).length));
+
 // Papel tapiz del tema (SPEC-007): si el restaurante no lo configura,
 // el menú simplemente queda liso.
 const patronDeco = computed(() => config.value["deco-patron"] || "");
@@ -319,7 +344,12 @@ function activarScrollSpy() {
   titulos.forEach((t) => vigilante.observe(t));
 }
 
+// El código escaneado no corresponde a ninguna mesa. Pasa a domicilio, pero hay
+// que decirlo: quien está sentado no entendería por qué le piden la dirección.
+const MESA_DESCONOCIDA = "No reconocemos el código de esta mesa. Puede ver la carta; para pedir, llame a alguien del equipo.";
+
 let vigilante = null; // el scroll-spy
+let desmontada = false;
 let dejarDeGuardar = null; // la copia del pedido en la pestaña
 let relojLento = null;
 let relojReintento = null;
@@ -342,7 +372,10 @@ async function ubicarMesa() {
     }
     const mesa = await validarMesa(codigoMesa);
     if (mesa.encontrada) carrito.fijarMesa(mesa.codigo, mesa.nombre, mesa.zona_nombre ?? null);
-    else carrito.olvidarMesa();
+    else {
+      carrito.olvidarMesa();
+      return MESA_DESCONOCIDA;
+    }
   } else if (carrito.mesaCodigo) {
     // Entró por `/` pero en esta pestaña ya había escaneado una mesa: sigue en
     // ella. Si la desactivaron o le cambiaron el QR, pasa a domicilio.
@@ -354,7 +387,10 @@ function revisarMesa(codigo) {
   validarMesa(codigo)
     .then((mesa) => {
       if (mesa.encontrada) carrito.fijarMesa(mesa.codigo, mesa.nombre, mesa.zona_nombre ?? carrito.mesaZona);
-      else carrito.olvidarMesa();
+      else {
+        carrito.olvidarMesa();
+        avisar(MESA_DESCONOCIDA);
+      }
     })
     .catch(() => {});
 }
@@ -367,34 +403,41 @@ async function cargar() {
   lento.value = false;
   relojLento = setTimeout(() => { lento.value = true; }, 6000);
   try {
-    const [cfg, cats, pls, obs] = await Promise.all([
+    const [cfg, cats, pls, obs, avisoMesa] = await conLimite(Promise.all([
       obtenerConfiguracionPublica(),
       listarCategorias(),
       listarPlatos(),
       // Son una comodidad: sin ellas se puede pedir igual.
       listarObservacionesRapidas().catch(() => []),
       ubicarMesa(),
-    ]);
+    ]), ESPERA_CARTA_MS);
+    if (desmontada) return;
 
     // El tema se aplica ANTES de pintar el menú: evita el salto de paleta
     // por defecto que advertía ADR-006.
     aplicarTemaCliente(cfg);
     colores.value = coloresLegibles();
+    pintarNavegador(colores.value["--color-marca"]);
 
     config.value = cfg;
     categorias.value = cats;
     platos.value = pls;
     observacionesRapidas.value = obs;
     if (pls.some(esPromocion)) categoriaActiva.value = "promociones";
-    else if (cats.length) categoriaActiva.value = String(cats[0].id);
+    else categoriaActiva.value = String(categoriasConPlatos.value[0]?.id ?? "");
 
     // Con los platos de ESTA carta: precio y disponibilidad son los de ahora.
     const faltan = carrito.retomar(platos.value);
     dejarDeGuardar?.();
     dejarDeGuardar = carrito.$subscribe(() => carrito.guardar());
-    if (faltan.length) avisar(`Ya no ${faltan.length > 1 ? "están" : "está"} en la carta: ${faltan.join(", ")}.`);
+    if (avisoMesa) avisar(avisoMesa);
+    else if (faltan.length) avisar(`Ya no ${faltan.length > 1 ? "están" : "está"} en la carta: ${faltan.join(", ")}.`);
 
     // Mientras `cargando`, los cambios de dirección no abren ni cierran nada.
+    // Recargar con el carrito abierto lo deja abierto, salvo que ya no haya nada.
+    if (carritoAbierto.value && !carrito.items.length && !carrito.envio) {
+      await router.replace({ query: consultaSinHoja(route.query) });
+    }
     await prepararEntradaPorEnlace();
     cargando.value = false;
     // Entrada por enlace (`?plato=<id>`): la hoja se abre con el menú ya cargado.
@@ -409,7 +452,7 @@ async function cargar() {
       prepararEntradaLateral(barraFiltros.value, [...barraFiltros.value.children], { escalon: 70 });
     }
     activarScrollSpy();
-    temporizadorDisponibilidad = setInterval(refrescarDisponibilidad, 60000);
+    temporizadorDisponibilidad = setInterval(() => { if (!document.hidden) refrescarDisponibilidad(); }, 60000);
     document.addEventListener("visibilitychange", alVolverAlMenu);
 
     // Quien recargó con un pedido a medias ya vio la portada: vuelve a la carta.
@@ -420,10 +463,12 @@ async function cargar() {
     // Recargó mientras se enviaba a cocina: se retoma a la vista, para que sepa
     // en qué quedó antes de tocar nada.
     if (carrito.envio) {
-      carritoAbierto.value = true;
+      abrirCarrito();
       retomarEnvio();
     }
+    carrito.revisarCodigos();
   } catch (e) {
+    if (desmontada) return;
     console.error(e);
     error.value = true;
     cargando.value = false;
@@ -444,12 +489,26 @@ function alVolverLaRed() {
   }
 }
 
+/** Atrás devolvió esta página congelada, y el pedido siguió en otra. */
+function alDescongelar(evento) {
+  if (evento.persisted && !cargando.value && !carrito.estaAlDia()) location.reload();
+}
+
+/** La barra del navegador, del color de la marca. Las pantallas internas tienen el suyo. */
+const colorNavegador = document.querySelector('meta[name="theme-color"]');
+const colorDeAntes = colorNavegador?.content;
+const pintarNavegador = (color) => { if (colorNavegador) colorNavegador.content = color; };
+
 onMounted(() => {
   window.addEventListener("online", alVolverLaRed);
+  window.addEventListener("pageshow", alDescongelar);
   cargar();
 });
 
 onUnmounted(() => {
+  desmontada = true;
+  pintarNavegador(colorDeAntes);
+  window.removeEventListener("pageshow", alDescongelar);
   clearInterval(temporizadorDisponibilidad);
   clearTimeout(temporizadorAviso);
   clearTimeout(relojLento);
@@ -480,6 +539,7 @@ onUnmounted(() => {
     >
       <div class="mx-auto flex w-full max-w-[1360px] items-center justify-between gap-4 px-5 md:px-6">
         <span
+          translate="no"
           class="min-w-0 truncate font-display text-2xl transition-colors duration-500"
           :class="fueraDelHero || error ? 'text-marca' : 'text-white'"
         >{{ config["nombre-restaurante"] || "…" }}</span>
@@ -487,7 +547,7 @@ onUnmounted(() => {
         <a
           v-if="!error"
           href="#encuentranos"
-          class="inline-flex min-h-11 shrink-0 items-center rounded-full bg-acento px-5 text-[15px] font-semibold text-(--sobre-acento) transition-transform active:scale-[0.97]"
+          class="inline-flex min-h-11 shrink-0 items-center rounded-full bg-acento px-5 text-[0.9375rem] font-semibold text-(--sobre-acento) transition-transform active:scale-[0.97]"
         >{{ config["etiqueta-encuentranos"] || "Encuéntranos" }}</a>
       </div>
     </header>
@@ -504,13 +564,13 @@ onUnmounted(() => {
         ></div>
         <div class="absolute inset-0 bg-gradient-to-b from-black/55 via-black/25 to-black/75"></div>
 
-        <div ref="contenido" class="relative z-10 max-w-3xl px-6 text-center text-white">
+        <div ref="contenido" class="relative z-10 min-w-0 max-w-3xl px-6 text-center text-white">
           <p
             v-if="carrito.mesaNombre"
-            class="mb-6 inline-block rounded-full bg-acento [@media(max-height:480px)]:mb-3 px-4 py-1.5 text-[16px] font-semibold text-(--sobre-acento)"
+            class="mb-6 inline-block rounded-full bg-acento [@media(max-height:480px)]:mb-3 px-4 py-1.5 text-[1rem] font-semibold text-(--sobre-acento)"
           >{{ carrito.mesaNombre }}</p>
 
-          <h1 class="font-display text-[clamp(44px,min(15vw,19vh),132px)] break-words leading-[0.92] font-light tracking-tight">
+          <h1 class="font-display text-[clamp(28px,min(15vw,19vh),132px)] break-words leading-[0.92] font-light tracking-tight">
             {{ config["hero-titulo"] || config["nombre-restaurante"] || "" }}
           </h1>
 
@@ -520,7 +580,7 @@ onUnmounted(() => {
 
           <a
             href="#menu"
-            class="mt-10 inline-flex [@media(max-height:480px)]:mt-4 [@media(max-height:480px)]:py-3 items-center gap-2.5 rounded-full bg-lienzo px-8 py-4 text-[17px] font-semibold text-marca transition-transform active:scale-[0.97]"
+            class="mt-10 inline-flex [@media(max-height:480px)]:mt-4 [@media(max-height:480px)]:py-3 items-center gap-2.5 rounded-full bg-lienzo px-8 py-4 text-[1.0625rem] font-semibold text-marca transition-transform active:scale-[0.97]"
           >
             {{ config["hero-texto-boton"] || "Ver el menú" }}
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
@@ -532,7 +592,7 @@ onUnmounted(() => {
 
         <!-- Señal de que hay más contenido abajo -->
         <div
-          class="absolute bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 text-white/80 transition-opacity duration-500"
+          class="absolute bottom-[calc(var(--alto-barra,4rem)+1.5rem)] left-1/2 z-10 -translate-x-1/2 text-white/80 transition-opacity duration-500"
           :class="flechaOculta ? 'opacity-0' : 'opacity-100'"
           aria-hidden="true"
         >
@@ -548,7 +608,7 @@ onUnmounted(() => {
     <main id="menu" class="scroll-mt-14 md:scroll-mt-[72px]">
       <!-- Cargando: la forma de lo que viene, para que la espera se entienda. -->
       <div v-if="cargando" class="mx-auto max-w-[1360px] px-5 pt-8 pb-32 md:px-6" role="status">
-        <p class="mb-6 text-[16px] text-(--texto-2)">
+        <p class="mb-6 text-[1rem] text-(--texto-2)">
           {{ lento ? "La señal está lenta. Seguimos trayendo la carta…" : "Cargando la carta…" }}
         </p>
         <div aria-hidden="true" class="grid gap-x-6 md:grid-cols-3 md:gap-y-10 xl:grid-cols-4">
@@ -566,13 +626,13 @@ onUnmounted(() => {
       <!-- Sin carta: se dice en la primera pantalla, no debajo de una foto que
            tampoco cargó. -->
       <div v-else-if="error" class="grid min-h-[100svh] place-content-center px-6 pb-20 text-center" role="alert">
-        <h1 class="font-display text-[32px] leading-tight font-light text-balance text-marca">No pudimos traer la carta</h1>
-        <p class="mx-auto mt-3 max-w-80 text-[16px] leading-relaxed text-(--texto-2)">
+        <h1 class="font-display text-[2rem] leading-tight font-light text-balance text-marca">No pudimos traer la carta</h1>
+        <p class="mx-auto mt-3 max-w-80 text-[1rem] leading-relaxed text-(--texto-2)">
           Revise su conexión. Lo intentamos de nuevo cada pocos segundos.
         </p>
         <button
           type="button" @click="cargar"
-          class="mx-auto mt-7 min-h-13 cursor-pointer rounded-full bg-marca px-8 text-[16px] font-semibold text-lienzo transition-transform active:scale-[0.97]"
+          class="mx-auto mt-7 min-h-13 cursor-pointer rounded-full bg-marca px-8 text-[1rem] font-semibold text-lienzo transition-transform active:scale-[0.97]"
         >Intentar ahora</button>
       </div>
 
@@ -590,18 +650,18 @@ onUnmounted(() => {
               type="button" data-ficha="promociones"
               :aria-current="categoriaActiva === 'promociones' ? 'true' : undefined"
               @click="irACategoria('promociones')"
-              class="shrink-0 cursor-pointer rounded-full border px-4 text-[15px] font-semibold transition-colors"
+              class="shrink-0 cursor-pointer rounded-full border px-4 text-[0.9375rem] font-semibold transition-colors"
               :class="categoriaActiva === 'promociones'
                 ? 'border-marca bg-marca text-lienzo'
                 : 'border-acento bg-acento text-(--sobre-acento) hover:border-marca'"
             >★ {{ tituloPromociones }}</button>
             <button
-              v-for="cat in categorias"
+              v-for="cat in categoriasConPlatos"
               :key="cat.id"
               type="button" :data-ficha="cat.id"
               :aria-current="categoriaActiva === String(cat.id) ? 'true' : undefined"
               @click="irACategoria(cat.id)"
-              class="shrink-0 cursor-pointer rounded-full border px-4 text-[15px] font-semibold transition-colors"
+              class="shrink-0 cursor-pointer rounded-full border px-4 text-[0.9375rem] font-semibold transition-colors"
               :class="categoriaActiva === String(cat.id)
                 ? 'border-marca bg-marca text-lienzo'
                 : 'border-tinta/25 text-marca hover:border-marca'"
@@ -620,17 +680,17 @@ onUnmounted(() => {
             <template v-if="promociones.length">
               <h2
                 id="cat-promociones" data-categoria="promociones"
-                class="col-span-full scroll-mt-[136px] md:scroll-mt-[164px] border-tinta/12 pt-9 font-display text-[clamp(34px,4.4vw,52px)] leading-none font-light text-balance text-marca first:pt-0 md:border-t md:pt-10 md:first:border-t-0 md:first:pt-0"
+                class="col-span-full scroll-mt-[136px] md:scroll-mt-[164px] border-tinta/12 pt-9 font-display text-[clamp(min(34px,12vw),4.4vw,52px)] wrap-anywhere leading-none font-light text-balance text-marca first:pt-0 md:border-t md:pt-10 md:first:border-t-0 md:first:pt-0"
               >{{ tituloPromociones }}</h2>
 
               <article
                 v-for="p in promociones" :key="p.id"
                 :id="`plato-${p.id}`"
-                class="grid scroll-mt-[136px] md:scroll-mt-[164px] grid-cols-[1fr_112px] gap-4 border-b border-tinta/12 py-5 md:flex md:flex-col md:border-b-0 md:py-0"
+                class="grid scroll-mt-[136px] md:scroll-mt-[164px] grid-cols-1 gap-4 min-[18rem]:grid-cols-[1fr_112px] border-b border-tinta/12 py-5 md:flex md:flex-col md:border-b-0 md:py-0"
                 :class="{ agotado: !p.disponible, 'md:gap-0': promociones.length > 1, 'md:col-span-2 md:flex-row md:items-center md:gap-6': promociones.length === 1 }"
               >
                 <figure
-                  class="relative order-2 aspect-square w-28 rounded-[14px] bg-lienzo-alt md:order-none md:aspect-[4/3] md:rounded-foto"
+                  class="relative order-2 aspect-square w-[112px] rounded-[14px] bg-lienzo-alt md:order-none md:aspect-[4/3] md:rounded-foto"
                   :class="{ 'promo-halo': p.disponible,
                     'md:mb-4 md:w-full': promociones.length > 1,
                     'md:w-[calc(50%-0.75rem)] md:shrink-0': promociones.length === 1 }"
@@ -653,11 +713,11 @@ onUnmounted(() => {
                   </button>
 
                   <span
-                    class="pointer-events-none absolute top-1.5 left-1.5 rounded-full bg-acento px-2.5 py-0.5 text-[13px] font-bold text-(--sobre-acento) md:top-3 md:left-3 md:px-3 md:py-1"
+                    class="pointer-events-none absolute top-1.5 left-1.5 rounded-full bg-acento px-2.5 py-0.5 text-[0.8125rem] font-bold text-(--sobre-acento) md:top-3 md:left-3 md:px-3 md:py-1"
                   >★ {{ config["texto-insignia-promo"] || "Promo" }}</span>
 
                   <div v-if="!p.disponible" class="pointer-events-none absolute inset-0 grid place-items-center rounded-[inherit] bg-lienzo/75">
-                    <span class="rounded-full bg-marca px-3 py-1.5 text-center text-[13px] leading-tight font-semibold text-lienzo md:px-4 md:py-2 md:text-[15px]">
+                    <span class="rounded-full bg-marca px-3 py-1.5 text-center text-[0.8125rem] leading-tight font-semibold text-lienzo md:px-4 md:py-2 md:text-[0.9375rem]">
                       {{ config["texto-plato-agotado"] || "Agotado hoy" }}
                     </span>
                   </div>
@@ -667,61 +727,65 @@ onUnmounted(() => {
                     type="button"
                     @click="carrito.agregar(p)"
                     :aria-label="etiquetaAgregar(p)"
-                    class="absolute right-1.5 bottom-1.5 grid size-11 cursor-pointer place-items-center rounded-full text-[17px] font-bold shadow-[0_2px_8px_rgba(0,0,0,.22)] transition-transform active:scale-90 md:right-2.5 md:bottom-2.5"
+                    class="absolute right-1.5 bottom-1.5 grid size-11 cursor-pointer place-items-center rounded-full text-[1.0625rem] font-bold shadow-[0_2px_8px_rgba(0,0,0,.22)] transition-transform active:scale-90 md:right-2.5 md:bottom-2.5"
                     :class="carrito.cantidadDe(p.id) ? 'bg-marca text-lienzo' : 'bg-acento text-(--sobre-acento)'"
                   ><MasOCantidad :n="carrito.cantidadDe(p.id)" /></button>
                 </figure>
 
                 <div class="order-1 min-w-0 md:order-none md:flex-1">
-                  <div class="flex items-start justify-between gap-3.5">
+                  <div class="flex flex-wrap items-start justify-between gap-x-3.5 gap-y-1">
                     <!-- El nombre abre la hoja (decisión 5). Sigue siendo el encabezado de la
                          tarjeta; el botón mide 44 px por relleno y margen negativo. -->
-                    <h3 class="min-w-0 text-[17px] leading-tight font-semibold md:text-[18px]">
+                    <h3 class="min-w-0 flex-1 basis-20 text-[1.0625rem] leading-tight font-semibold md:text-[1.125rem]">
                       <button
                         type="button" aria-haspopup="dialog"
                         @click="abrirPlato(p)"
-                        class="-mx-1 -my-3 block min-w-11 cursor-pointer px-1 py-3 text-left break-words transition-colors hover:text-marca"
+                        class="-mx-1 -my-3 block min-w-11 cursor-pointer px-1 py-3 text-left wrap-anywhere transition-colors hover:text-marca"
                       >{{ p.nombre }}</button>
                     </h3>
-                    <span class="shrink-0 text-[16px] leading-[1.35] font-semibold whitespace-nowrap text-marca">
+                    <span class="shrink-0 text-[1rem] leading-[1.35] font-semibold whitespace-nowrap text-marca">
                       {{ moneda.format(p.precio) }}
                     </span>
                   </div>
 
                   <!-- Lo que incluye va en lugar de la descripción: es lo que decide la compra -->
-                  <p class="mt-1.5 text-[15px] leading-snug text-(--texto-2)">
+                  <p class="mt-1.5 text-[0.9375rem] leading-snug text-(--texto-2)">
                     {{ resumenComponentes(p) }}
                   </p>
-                  <p v-if="p.disponible && textoVigencia(p, prefijoVigencia)" class="mt-1.5 text-[14px] font-semibold text-marca">
+                  <p v-if="p.disponible && textoVigencia(p, prefijoVigencia)" class="mt-1.5 text-[0.875rem] font-semibold text-marca">
                     {{ textoVigencia(p, prefijoVigencia) }}
                   </p>
 
                   <button
                     type="button" aria-haspopup="dialog"
                     @click="abrirPlato(p)"
-                    class="-ml-1 mt-1 inline-flex min-h-11 cursor-pointer items-center px-1 text-[15px] font-semibold text-marca underline decoration-acento decoration-2 underline-offset-4"
+                    class="-ml-1 mt-1 inline-flex min-h-11 cursor-pointer items-center px-1 text-[0.9375rem] font-semibold text-marca underline decoration-acento decoration-2 underline-offset-4"
                   >{{ config["texto-ver-promo"] || "Ver qué incluye" }}</button>
                 </div>
               </article>
             </template>
 
-            <template v-for="cat in categorias" :key="cat.id">
+            <p v-if="!promociones.length && !categoriasConPlatos.length" class="col-span-full py-12 text-center text-[1.0625rem] leading-relaxed text-(--texto-2)">
+              Todavía no hay platos en la carta. Pregunte a alguien del equipo qué hay para hoy.
+            </p>
+
+            <template v-for="cat in categoriasConPlatos" :key="cat.id">
               <h2
                 :id="`cat-${cat.id}`"
                 :data-categoria="String(cat.id)"
-                class="col-span-full scroll-mt-[136px] md:scroll-mt-[164px] border-tinta/12 pt-9 font-display text-[clamp(34px,4.4vw,52px)] leading-none font-light text-balance text-marca first:pt-0 md:border-t md:pt-10 md:first:border-t-0 md:first:pt-0"
+                class="col-span-full scroll-mt-[136px] md:scroll-mt-[164px] border-tinta/12 pt-9 font-display text-[clamp(min(34px,12vw),4.4vw,52px)] wrap-anywhere leading-none font-light text-balance text-marca first:pt-0 md:border-t md:pt-10 md:first:border-t-0 md:first:pt-0"
               >{{ cat.nombre }}</h2>
 
               <article
                 v-for="p in platosPorCategoria.get(cat.id)"
                 :key="p.id"
                 :id="`plato-${p.id}`"
-                class="grid scroll-mt-[136px] md:scroll-mt-[164px] grid-cols-[1fr_112px] gap-4 border-b border-tinta/12 py-5 md:flex md:flex-col md:gap-0 md:border-b-0 md:py-0"
+                class="grid scroll-mt-[136px] md:scroll-mt-[164px] grid-cols-1 gap-4 min-[18rem]:grid-cols-[1fr_112px] border-b border-tinta/12 py-5 md:flex md:flex-col md:gap-0 md:border-b-0 md:py-0"
                 :class="{ agotado: !p.disponible }"
               >
                 <!-- Foto: cuadrada, radio 20px, sin sombra (Sistema de Diseño) -->
                 <figure
-                  class="relative order-2 aspect-square w-28 overflow-hidden rounded-[14px] bg-lienzo-alt md:order-none md:mb-4 md:aspect-[4/3] md:w-full md:rounded-foto"
+                  class="relative order-2 aspect-square w-[112px] overflow-hidden rounded-[14px] bg-lienzo-alt md:order-none md:mb-4 md:aspect-[4/3] md:w-full md:rounded-foto"
                 >
                   <!-- SPEC-026 (D13): la foto abre la hoja con el dedo o el ratón; para el
                        lector y el teclado, el control es el nombre, así que va fuera del
@@ -744,12 +808,12 @@ onUnmounted(() => {
                   <div v-if="p.etiquetas?.length" class="pointer-events-none absolute inset-x-1.5 top-1.5 flex flex-wrap gap-1 md:inset-x-3 md:top-3 md:gap-1.5">
                     <span
                       v-for="et in p.etiquetas" :key="et"
-                       class="rounded-full inline-block max-w-full truncate first-letter:uppercase bg-lienzo px-2.5 py-0.5 text-[13px] font-semibold text-marca md:px-3 md:py-1"
+                       class="rounded-full inline-block max-w-full truncate first-letter:uppercase bg-lienzo px-2.5 py-0.5 text-[0.8125rem] font-semibold text-marca md:px-3 md:py-1"
                     >{{ et }}</span>
                   </div>
 
                   <div v-if="!p.disponible" class="pointer-events-none absolute inset-0 grid place-items-center bg-lienzo/75">
-                    <span class="rounded-full bg-marca px-3 py-1.5 text-center text-[13px] leading-tight font-semibold text-lienzo md:px-4 md:py-2 md:text-[15px]">
+                    <span class="rounded-full bg-marca px-3 py-1.5 text-center text-[0.8125rem] leading-tight font-semibold text-lienzo md:px-4 md:py-2 md:text-[0.9375rem]">
                        {{ config["texto-plato-agotado"] || "Agotado hoy" }}
                     </span>
                   </div>
@@ -759,7 +823,7 @@ onUnmounted(() => {
                     type="button"
                     @click="carrito.agregar(p)"
                     :aria-label="etiquetaAgregar(p)"
-                    class="absolute right-1.5 bottom-1.5 grid size-11 cursor-pointer place-items-center rounded-full text-[17px] font-bold shadow-[0_2px_8px_rgba(0,0,0,.22)] transition-transform active:scale-90 md:right-2.5 md:bottom-2.5"
+                    class="absolute right-1.5 bottom-1.5 grid size-11 cursor-pointer place-items-center rounded-full text-[1.0625rem] font-bold shadow-[0_2px_8px_rgba(0,0,0,.22)] transition-transform active:scale-90 md:right-2.5 md:bottom-2.5"
                     :class="carrito.cantidadDe(p.id)
                       ? 'bg-marca text-lienzo'
                       : 'bg-lienzo text-marca md:hover:bg-acento'"
@@ -767,35 +831,35 @@ onUnmounted(() => {
                 </figure>
 
                 <div class="order-1 min-w-0 md:order-none">
-                  <div class="flex items-start justify-between gap-3.5">
+                  <div class="flex flex-wrap items-start justify-between gap-x-3.5 gap-y-1">
                     <!-- El nombre abre la hoja (decisión 5) y es el control accesible (D13).
                          Sigue siendo el encabezado de la tarjeta; el botón mide 44 px por
                          relleno y margen negativo (SPEC-022, regla 4). -->
-                    <h3 class="min-w-0 text-[17px] leading-tight font-semibold md:text-[18px]">
+                    <h3 class="min-w-0 flex-1 basis-20 text-[1.0625rem] leading-tight font-semibold md:text-[1.125rem]">
                       <button
                         type="button" aria-haspopup="dialog"
                         @click="abrirPlato(p)"
-                        class="-mx-1 -my-3 block min-w-11 cursor-pointer px-1 py-3 text-left break-words transition-colors hover:text-marca"
+                        class="-mx-1 -my-3 block min-w-11 cursor-pointer px-1 py-3 text-left wrap-anywhere transition-colors hover:text-marca"
                       >{{ p.nombre }}</button>
                     </h3>
-                    <span class="shrink-0 text-[16px] leading-[1.35] font-semibold whitespace-nowrap text-marca">
+                    <span class="shrink-0 text-[1rem] leading-[1.35] font-semibold whitespace-nowrap text-marca">
                       {{ moneda.format(p.precio) }}
                     </span>
                   </div>
 
                   <!-- La descripción es la lista de ingredientes, no una frase publicitaria -->
-                  <p class="mt-1.5 text-[15px] leading-snug text-(--texto-2)">
+                  <p class="mt-1.5 text-[0.9375rem] leading-snug text-(--texto-2)">
                     {{ p.descripcion }}
                   </p>
 
-                  <p v-if="p.alergenos" class="mt-1.5 text-[14px] leading-snug text-(--texto-2)">
+                  <p v-if="p.alergenos" class="mt-1.5 text-[0.875rem] leading-snug text-(--texto-2)">
                     {{ p.alergenos }}
                   </p>
 
                   <div v-if="p.estadisticas?.length" class="mt-2.5 flex flex-wrap gap-x-4 gap-y-1">
                     <div v-for="(dato, i) in p.estadisticas" :key="i" class="flex items-baseline gap-1">
-                      <b class="text-[14px] font-semibold text-tinta">{{ dato[0] }}</b>
-                      <span class="text-[14px] text-(--texto-2)">
+                      <b class="text-[0.875rem] font-semibold text-tinta">{{ dato[0] }}</b>
+                      <span class="text-[0.875rem] text-(--texto-2)">
                         {{ dato[1] }}
                       </span>
                     </div>
@@ -811,9 +875,9 @@ onUnmounted(() => {
     <!-- ===== Encuéntranos ===== -->
     <!-- El relleno de abajo suma el alto de la barra de mesa/domicilio
          (SPEC-027 §3), que es fija: sin él tapaba el pie del sitio. -->
-    <section v-show="!error" id="encuentranos" class="scroll-mt-14 bg-marca px-5 pt-20 pb-[calc(2.75rem+4.5rem+env(safe-area-inset-bottom))] text-lienzo md:scroll-mt-[72px] md:px-6 md:pt-24">
+    <section v-show="!error" id="encuentranos" class="scroll-mt-14 bg-marca px-5 pt-20 pb-[calc(var(--alto-barra,4rem)+3.25rem)] text-lienzo md:scroll-mt-[72px] md:px-6 md:pt-24">
       <div class="mx-auto max-w-[1360px]">
-        <p class="mb-5 inline-block rounded-full bg-acento px-4 py-1.5 text-[15px] font-semibold text-(--sobre-acento)">
+        <p class="mb-5 inline-block rounded-full bg-acento px-4 py-1.5 text-[0.9375rem] font-semibold text-(--sobre-acento)">
           {{ config["etiqueta-visitanos"] || "Visítanos" }}
         </p>
         <h2 class="mb-12 font-display text-[clamp(32px,7vw,90px)] leading-[0.95] font-light">
@@ -833,7 +897,7 @@ onUnmounted(() => {
             :class="img.ancho ? 'col-span-2 md:aspect-[2/1]' : ''"
           >
             <img :src="img.url" :alt="img.pie" class="h-full w-full object-cover" loading="lazy" />
-            <figcaption class="absolute bottom-3.5 left-3.5 rounded-full bg-lienzo px-3 py-1 text-[14px] font-semibold text-tinta">
+            <figcaption class="absolute bottom-3.5 left-3.5 rounded-full bg-lienzo px-3 py-1 text-[0.875rem] font-semibold text-tinta">
               {{ img.pie }}
             </figcaption>
           </figure>
@@ -841,7 +905,7 @@ onUnmounted(() => {
 
         <div class="grid grid-cols-1 gap-8 border-t border-lienzo/20 pt-12 md:grid-cols-2 lg:grid-cols-4">
           <div>
-            <h3 class="mb-3 text-[15px] font-semibold">
+            <h3 class="mb-3 text-[0.9375rem] font-semibold">
               {{ config["etiqueta-direccion"] || "Dirección" }}
             </h3>
             <p class="text-lg leading-snug">
@@ -850,7 +914,7 @@ onUnmounted(() => {
           </div>
 
           <div>
-            <h3 class="mb-3 text-[15px] font-semibold">
+            <h3 class="mb-3 text-[0.9375rem] font-semibold">
               {{ config["etiqueta-horario"] || "Horario" }}
             </h3>
             <ul class="text-base">
@@ -869,7 +933,7 @@ onUnmounted(() => {
           </div>
 
           <div>
-            <h3 class="mb-3 text-[15px] font-semibold">
+            <h3 class="mb-3 text-[0.9375rem] font-semibold">
               {{ config["etiqueta-contacto"] || "Contacto" }}
             </h3>
             <!-- Cada dato se pinta solo si existe: un restaurante sin correo
@@ -884,7 +948,7 @@ onUnmounted(() => {
           </div>
 
           <div>
-            <h3 class="mb-3 text-[15px] font-semibold">
+            <h3 class="mb-3 text-[0.9375rem] font-semibold">
               {{ config["etiqueta-como-llegar"] || "Cómo llegar" }}
             </h3>
             <MapaUbicacion
@@ -896,7 +960,7 @@ onUnmounted(() => {
         </div>
 
         <footer class="mt-16 border-t border-lienzo/15 pt-7">
-          <p class="text-[14px]">
+          <p class="text-[0.875rem]">
             {{ config["texto-pie-sitio"] || config["nombre-restaurante"] }}
           </p>
         </footer>
@@ -904,8 +968,8 @@ onUnmounted(() => {
     </section>
 
     <!-- ===== Carrito flotante =====
-         Va por encima de la barra de mesa/domicilio, que ocupa el borde de
-         abajo (≈4,5 rem más el área segura del iPhone). -->
+         Va por encima de la barra de mesa/domicilio, que ella misma dice cuánto
+         mide: con la letra grande del teléfono crece, y le quedaba encima. -->
     <Transition
       enter-from-class="translate-y-6 opacity-0" leave-to-class="translate-y-6 opacity-0"
       enter-active-class="transition duration-300" leave-active-class="transition duration-300"
@@ -913,11 +977,11 @@ onUnmounted(() => {
       <button
         v-if="(carrito.totalUnidades > 0 || carrito.envio) && !cargando && !error"
         type="button" aria-haspopup="dialog"
-        @click="carritoAbierto = true"
-        class="fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 mx-auto flex min-h-13 w-fit cursor-pointer items-center gap-2.5 rounded-full bg-marca px-5 text-[16px] font-semibold whitespace-nowrap text-lienzo shadow-[0_0_0_2px_var(--color-lienzo),0_8px_24px_rgba(0,0,0,.28)] active:scale-[0.97]"
+        @click="abrirCarrito"
+        class="fixed inset-x-0 bottom-[calc(var(--alto-barra,4rem)+0.75rem)] z-40 mx-auto flex min-h-13 w-fit max-w-[calc(100%-1.5rem)] cursor-pointer flex-wrap items-center justify-center gap-x-2.5 gap-y-1 rounded-[1.75rem] py-1.5 bg-marca px-5 text-[1rem] font-semibold whitespace-nowrap text-lienzo shadow-[0_0_0_2px_var(--color-lienzo),0_8px_24px_rgba(0,0,0,.28)] active:scale-[0.97]"
       >
         Ver pedido
-        <span class="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-acento px-1.5 text-[14px] font-bold text-(--sobre-acento)">
+        <span class="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-acento px-1.5 text-[0.875rem] font-bold text-(--sobre-acento)">
           {{ carrito.totalUnidades }}
         </span>
         <span class="tabular-nums">{{ moneda.format(carrito.totalPrecio) }}</span>
@@ -928,7 +992,7 @@ onUnmounted(() => {
          el lector de pantalla anuncie el texto cuando aparece. -->
     <div
       role="status"
-      class="pointer-events-none fixed inset-x-0 bottom-[calc(9.5rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-6"
+      class="pointer-events-none fixed inset-x-0 bottom-[calc(var(--alto-barra,4rem)+5.5rem)] z-40 flex justify-center px-6"
     >
       <Transition
         enter-from-class="translate-y-3 opacity-0" leave-to-class="translate-y-3 opacity-0"
@@ -936,7 +1000,7 @@ onUnmounted(() => {
       >
         <p
           v-if="avisoHoja"
-          class="max-w-md rounded-2xl bg-tinta px-5 py-3 text-center text-[15px] leading-snug text-lienzo shadow-lg"
+          class="max-w-md rounded-2xl bg-tinta px-5 py-3 text-center text-[0.9375rem] leading-snug text-lienzo shadow-lg"
         >{{ avisoHoja }}</p>
       </Transition>
     </div>
@@ -958,16 +1022,18 @@ onUnmounted(() => {
     </Transition>
 
     <!-- Dónde está el cliente y cómo llamar al mesero (SPEC-027 §3 y §4).
-         Siempre visible: en mesa ofrece llamar; en domicilio solo lo dice. -->
-    <BarraMesa />
+         Siempre visible: en mesa ofrece llamar; en domicilio solo lo dice.
+         Mientras no se sabe en qué mesa está no aparece: a quien acababa de leer
+         el QR, sin señal, le decía «Domicilio». -->
+    <BarraMesa v-if="carrito.mesaCodigo || (!cargando && !error)" />
 
     <!-- Las clases de la transición «panel» viven en HojaInferior.vue. -->
     <Transition name="panel">
       <CarritoPanel
-        v-if="carritoAbierto"
+        v-if="carritoAbierto && !cargando && !error"
         :observaciones-rapidas="observacionesRapidas"
         :config="config"
-        @cerrar="carritoAbierto = false"
+        @cerrar="cerrarCarrito"
         @refrescar="refrescarDisponibilidad"
       />
     </Transition>
@@ -983,27 +1049,28 @@ onUnmounted(() => {
 
 /* Halo de las promociones (SPEC-023, revisado 2026-09-16). Un anillo con el
    color de acento del tema que respira despacio: se nota sin gritar, y no
-   parpadea ni cambia de tamaño. El anillo quieto va en la clase y la
-   animación solo lo suaviza; con `prefers-reduced-motion` la regla global de
-   style.css corta la animación y queda el anillo quieto, así la promo se
-   sigue distinguiendo por el color. */
+   parpadea ni cambia de tamaño. El anillo va quieto en la clase y lo que
+   respira es otro, encima, que solo cambia de opacidad: animar la sombra
+   obligaba al teléfono a repintarla sin parar. Con `prefers-reduced-motion`
+   la regla global de style.css corta la animación y queda el anillo. */
 .promo-halo {
   box-shadow:
     0 0 0 2px var(--color-acento),
-    0 0 14px 1px color-mix(in srgb, var(--color-acento) 45%, transparent);
+    0 0 6px 0 color-mix(in srgb, var(--color-acento) 25%, transparent);
+}
+.promo-halo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 3px var(--color-acento),
+    0 0 22px 4px color-mix(in srgb, var(--color-acento) 55%, transparent);
   animation: respiro-promo 3.2s ease-in-out infinite alternate;
 }
 @keyframes respiro-promo {
-  from {
-    box-shadow:
-      0 0 0 2px var(--color-acento),
-      0 0 6px 0 color-mix(in srgb, var(--color-acento) 25%, transparent);
-  }
-  to {
-    box-shadow:
-      0 0 0 3px var(--color-acento),
-      0 0 22px 4px color-mix(in srgb, var(--color-acento) 55%, transparent);
-  }
+  from { opacity: 0; }
 }
 </style>
 
@@ -1015,5 +1082,10 @@ onUnmounted(() => {
   outline: 3px solid var(--color-marca);
   outline-offset: 2px;
   box-shadow: 0 0 0 7px var(--color-lienzo);
+}
+/* Dos toques rápidos en «+» suman dos: que el navegador no los tome por zoom. */
+.pagina-cliente :is(a, button, summary) {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 </style>

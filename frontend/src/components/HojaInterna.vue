@@ -1,9 +1,3 @@
-<script>
-// Las hojas abiertas, la de encima al final. Del módulo: una confirmación se
-// abre sobre otra hoja, y Escape solo puede cerrar la de arriba.
-const pila = [];
-</script>
-
 <script setup>
 /**
  * La hoja de las pantallas del personal: sube desde abajo en el teléfono, al
@@ -11,7 +5,8 @@ const pila = [];
  * queda abajo también ahí, como la de la mesa en el Salón).
  *
  * Existe para que todas se porten igual, que antes cada una lo hacía a medias:
- * - se cierra con la ×, tocando afuera, con Escape o arrastrándola hacia abajo;
+ * - se cierra con la ×, tocando afuera, con Escape, arrastrándola hacia abajo o
+ *   con el botón «Atrás» del teléfono (`lib/capas`);
  * - el foco entra al abrir, no se escapa con Tab y vuelve a donde estaba;
  * - la página de atrás no se desplaza mientras tanto.
  *
@@ -23,6 +18,7 @@ const pila = [];
  */
 import { nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { bloquearScroll, liberarScroll } from "../lib/bloqueoScroll";
+import { abrirCapa } from "../lib/capas";
 
 const props = defineProps({
   abierta: { type: Boolean, required: true },
@@ -38,13 +34,12 @@ const emit = defineEmits(["cerrar"]);
 const hoja = ref(null);
 const id = useId();
 let volverA = null;
-let activa = false;
+let capa = null; // no nula mientras está abierta
 
 function activar() {
-  if (activa) return;
-  activa = true;
+  if (capa) return;
+  capa = abrirCapa(() => emit("cerrar"));
   volverA = document.activeElement;
-  pila.push(id);
   bloquearScroll();
   document.addEventListener("keydown", teclado);
   // Al contenedor y no al primer botón: un Enter que venía en camino no debe
@@ -53,9 +48,9 @@ function activar() {
 }
 
 function desactivar() {
-  if (!activa) return;
-  activa = false;
-  pila.splice(pila.indexOf(id), 1);
+  if (!capa) return;
+  capa.quitar();
+  capa = null;
   liberarScroll();
   document.removeEventListener("keydown", teclado);
   if (volverA?.isConnected) volverA.focus({ preventScroll: true });
@@ -69,7 +64,7 @@ const ENFOCABLES = "a[href], button:not(:disabled), input:not(:disabled), select
 
 function teclado(e) {
   // La alerta de llamado es un <dialog> por encima de todo: su teclado es suyo.
-  if (pila.at(-1) !== id || document.querySelector("dialog[open]")) return;
+  if (!capa?.esLaDeEncima() || document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") {
     e.preventDefault();
     emit("cerrar");
@@ -165,7 +160,7 @@ function alSoltar(e) {
         </header>
 
         <div
-          class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1"
+          class="in-hoja__cuerpo min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1"
           :class="$slots.pie ? 'pb-4' : 'pb-[calc(1.25rem+env(safe-area-inset-bottom))]'"
         ><slot /></div>
 

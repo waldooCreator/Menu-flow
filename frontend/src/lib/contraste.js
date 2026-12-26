@@ -21,7 +21,19 @@ function leer(color) {
   return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3);
 }
 
-function luminancia(rgb) {
+/**
+ * `#rgb` o `#rrggbb` → [r, g, b]; `null` si está a medio escribir. Sin lienzo:
+ * lo usa Ajustes con cada tecla del campo de color.
+ */
+export function rgbDeHex(hex) {
+  const h = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex ?? "").trim())?.[1];
+  if (!h) return null;
+  const seis = h.length === 3 ? [...h].map((x) => x + x).join("") : h;
+  return [0, 2, 4].map((i) => parseInt(seis.slice(i, i + 2), 16));
+}
+
+/** Luminancia relativa (WCAG) de un [r, g, b]. */
+export function luminancia(rgb) {
   const [r, g, b] = rgb.map((v) => {
     const x = v / 255;
     return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
@@ -29,7 +41,8 @@ function luminancia(rgb) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-function contraste(a, b) {
+/** Contraste WCAG entre dos [r, g, b]: de 1 (iguales) a 21 (negro y blanco). */
+export function contraste(a, b) {
   const [claro, oscuro] = [luminancia(a), luminancia(b)].sort((x, y) => y - x);
   return (claro + 0.05) / (oscuro + 0.05);
 }
@@ -66,6 +79,8 @@ export function coloresLegibles() {
   const sobreSuave = [de("--c-brand"), tinta, lienzo, NEGRO, BLANCO];
 
   return {
+    // Lo que dibuja el navegador (barras, el cursor) va con el fondo.
+    "color-scheme": luminancia(lienzo) < 0.18 ? "dark" : "light",
     // La marca pinta textos sobre el lienzo y botones con letra color lienzo:
     // el contraste es el mismo en los dos sentidos, y se arregla de una.
     "--color-marca": css(acercar(de("--c-brand"), texto, lienzo)),

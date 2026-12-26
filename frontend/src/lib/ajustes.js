@@ -7,11 +7,13 @@
  * y el diálogo que pregunta al salir.
  */
 import { computed, onBeforeUnmount, reactive, ref, watchEffect } from "vue";
-import { onBeforeRouteLeave } from "vue-router";
+import { onBeforeRouteLeave, useRouter } from "vue-router";
 import {
   actualizarParametro, listarParametros, subirImagenParametro,
 } from "../api/configuracion";
 import { useAuthStore } from "../stores/auth";
+import { tomarAtras } from "./capas";
+import { contraste, luminancia, rgbDeHex } from "./contraste";
 import { aplicarTemaCliente } from "./tema";
 import { PERMISOS_AJUSTES, cumple } from "./permisos";
 
@@ -273,22 +275,10 @@ export const esSi = (valor) => VALORES_SI.includes(String(valor ?? "").trim().to
 
 /* --- Colores que no se leen -------------------------------------------- */
 
-/** Luminancia de un #rrggbb (WCAG), o null si está a medio escribir. */
-function luminancia(hex) {
-  const partes = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex ?? "").trim());
-  if (!partes) return null;
-  const [r, g, b] = partes.slice(1).map((p) => {
-    const x = parseInt(p, 16) / 255;
-    return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
 /** ¿Se lee uno sobre el otro (AA, 4,5:1)? A medio escribir no se opina. */
 export function seLee(a, b) {
-  const [x, y] = [luminancia(a), luminancia(b)];
-  if (x === null || y === null) return true;
-  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) >= 4.5;
+  const [x, y] = [rgbDeHex(a), rgbDeHex(b)];
+  return !x || !y || contraste(x, y) >= 4.5;
 }
 
 /**
@@ -301,7 +291,8 @@ export function seLee(a, b) {
 export function avisosDeColor(valor) {
   const avisos = {};
   const fondo = valor("color-bg");
-  const tono = (luminancia(fondo) ?? 1) > 0.18 ? "oscuro" : "claro";
+  const rgb = rgbDeHex(fondo);
+  const tono = !rgb || luminancia(rgb) > 0.18 ? "oscuro" : "claro";
   const arreglo = `La página lo pondrá más ${tono} para que se lea; si lo quiere exacto, escoja usted uno más ${tono}.`;
   if (!seLee(valor("color-primario"), fondo)) {
     avisos["color-primario"] = `Los títulos y los precios casi no se leen con este color sobre el fondo. ${arreglo}`;
@@ -337,12 +328,14 @@ export function useAviso() {
 export const cambiosPorSeccion = reactive({});
 
 /**
- * El diálogo de «¿salir sin guardar?». Uno solo para todo Ajustes, que lo
- * pinta el marco; las secciones lo piden y esperan la respuesta.
+ * El diálogo de «¿salir sin guardar?». Uno solo para todo el personal, que lo
+ * pinta el marco; las pantallas lo piden y esperan la respuesta.
  */
 export const dialogo = ref(null);
 
 export function preguntar({ titulo, texto, aceptar, cancelar = "Seguir editando", peligro = true }) {
+  // Dos preguntas a la vez no se pueden leer: la de antes queda en «no».
+  dialogo.value?.responder(false);
   return new Promise((resolver) => {
     dialogo.value = {
       titulo, texto, aceptar, cancelar, peligro,
@@ -358,21 +351,61 @@ const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 export const textoCambios = (n) => `${plural(n, "cambio", "cambios")} sin guardar`;
 
 /**
- * Pregunta antes de salir de una sección con cambios: al cambiar de
- * sección o de pantalla (guardia del enrutador) y al cerrar o recargar la
- * pestaña (`beforeunload`, el único aviso que el navegador permite ahí).
+ * Antes de irse de una pantalla con algo a medias. `hayQuePreguntar()` lo dice
+ * al instante; `preguntarle()` pregunta y promete `true` si se va.
+ *
+ * Con el botón «Atrás» la dirección ya cambió cuando esto corre: se devuelve
+ * primero y se pregunta después, y si la persona dice que sí se vuelve a ir.
+ * Preguntando con la dirección cambiada, un segundo «Atrás» sacaba de la
+ * pantalla con la pregunta puesta.
  *
  * «Salir» cierra la sesión y luego navega, así que al llegar aquí ya no hay
  * sesión: quien contestaba «Seguir editando» se quedaba en la pantalla sin
  * poder guardar nada. Mientras se pregunta se le devuelve, y se vuelve a
- * cerrar solo si de verdad sale.
+ * cerrar solo si de verdad sale. `preguntarle` recibe si se está cerrando.
  */
-export function useAvisoAlSalir(seccion, cantidad) {
+export function useGuardiaAlSalir(hayQuePreguntar, preguntarle) {
+  const router = useRouter();
   const auth = useAuthStore();
   let sesion = null; // la última que hubo abierta
   watchEffect(() => {
     if (auth.token) sesion = { token: auth.token, perfil: auth.perfil };
   }, { flush: "sync" });
+  // Ya contestó que sí: si el enrutador lo desvía (sin sesión, a entrar), esta
+  // guardia vuelve a pasar y no se pregunta dos veces lo mismo.
+  let contestado = false;
+  async function preguntarUnaVez() {
+    const cerrando = !auth.autenticado && !auth.vencida && !!sesion;
+    if (cerrando) {
+      auth.guardarToken(sesion.token);
+      auth.guardarPerfil(sesion.perfil);
+    }
+    contestado = await preguntarle(cerrando);
+    if (contestado && cerrando) auth.cerrarSesion();
+    if (contestado) setTimeout(() => (contestado = false), 1000);
+    return contestado;
+  }
+  onBeforeRouteLeave(() => {
+    const atras = tomarAtras();
+    if (atras === "capa") return false;
+    if (contestado || !hayQuePreguntar()) return true;
+    if (!atras) return preguntarUnaVez();
+    preguntarUnaVez().then((si) => si && router.back());
+    return false;
+  });
+}
+
+/**
+ * Pregunta antes de salir de una sección con cambios: al cambiar de
+ * sección o de pantalla (guardia del enrutador) y al cerrar o recargar la
+ * pestaña (`beforeunload`, el único aviso que el navegador permite ahí).
+ *
+ * Si la sesión la cerró el servidor (se venció) no hay nada que devolver:
+ * guardar fallaría otra vez. Se dice tal cual, y puede quedarse a copiar lo
+ * que escribió.
+ */
+export function useAvisoAlSalir(seccion, cantidad) {
+  const auth = useAuthStore();
   function alDescargar(evento) {
     if (!cantidad.value) return;
     evento.preventDefault();
@@ -381,21 +414,20 @@ export function useAvisoAlSalir(seccion, cantidad) {
   window.addEventListener("beforeunload", alDescargar);
   onBeforeUnmount(() => window.removeEventListener("beforeunload", alDescargar));
 
-  onBeforeRouteLeave(async () => {
+  useGuardiaAlSalir(() => cantidad.value > 0, (cerrando) => {
     const n = cantidad.value;
-    if (!n) return true;
-    const cerrando = !auth.autenticado && !!sesion;
-    if (cerrando) {
-      auth.guardarToken(sesion.token);
-      auth.guardarPerfil(sesion.perfil);
+    if (auth.vencida) {
+      return preguntar({
+        titulo: "Su sesión se venció",
+        texto: `Hay que entrar de nuevo, y ${textoCambios(n).replace("sin guardar", "de esta pantalla")} se ${n === 1 ? "pierde" : "pierden"}. Si escribió algo largo, quédese y cópielo antes.`,
+        aceptar: "Ir a entrar", cancelar: "Quedarme a copiar", peligro: false,
+      });
     }
-    const sale = await preguntar({
+    return preguntar({
       titulo: cerrando ? "¿Cerrar sesión sin guardar?" : "¿Salir sin guardar?",
       texto: `Tiene ${textoCambios(n)} en «${SECCIONES[seccion]?.nombre ?? "esta sección"}». Si sale ahora, se pierden.`,
       aceptar: cerrando ? "Cerrar sesión" : "Salir sin guardar",
     });
-    if (sale && cerrando) auth.cerrarSesion();
-    return sale;
   });
 }
 

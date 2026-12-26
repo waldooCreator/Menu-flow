@@ -1,3 +1,5 @@
+import { ref } from "vue";
+
 /**
  * Aplica la paleta, tipografías e identidad del restaurante sobre :root.
  *
@@ -22,15 +24,31 @@ const MAPA = {
 };
 
 // El último nombre aplicado — para componentes que lo necesitan fuera del
-// flujo de props (texto del mensaje de WhatsApp, nombre del archivo del QR).
-let nombreActual = "";
+// flujo de props (texto del mensaje de WhatsApp, nombre del archivo del QR). Es
+// reactivo: al cambiarlo en Ajustes, la barra lateral lo muestra ya.
+const nombreActual = ref("");
 let localeActual = "es-CO";
 let formateadorMoneda = new Intl.NumberFormat("es-CO", {
   style: "currency", currency: "COP", maximumFractionDigits: 0,
 });
 
 export function nombreRestaurante() {
-  return nombreActual;
+  return nombreActual.value;
+}
+
+// La pantalla del personal que está abierta («Salón»). En la página del
+// cliente queda vacía y la pestaña lleva solo el nombre del restaurante.
+let pantallaActual = "";
+
+function titular() {
+  const titulo = [pantallaActual, nombreActual.value].filter(Boolean).join(" · ");
+  if (titulo) document.title = titulo;
+}
+
+/** Con cinco pestañas abiertas, «Caja» y «Salón» tienen que distinguirse. */
+export function ponerPantalla(nombre) {
+  pantallaActual = nombre;
+  titular();
 }
 
 /** El formato regional del restaurante, para fechas y horas (SPEC-023). */
@@ -52,8 +70,8 @@ export function aplicarTemaCliente(config) {
   // La pestaña también es parte de la marca: nada de "Terra" fijo (regla
   // del proyecto: ningún texto de negocio escrito a mano).
   if (config["nombre-restaurante"]) {
-    nombreActual = config["nombre-restaurante"];
-    document.title = nombreActual;
+    nombreActual.value = config["nombre-restaurante"];
+    titular();
   }
 
   const locale = config.locale || "es-CO";

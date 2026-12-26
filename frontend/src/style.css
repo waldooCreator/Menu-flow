@@ -104,6 +104,16 @@
   input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) {
     min-height: 2.75rem; /* 44px */
   }
+  /* Dos toques seguidos son dos toques, no un acercamiento de la página. */
+  a,
+  button,
+  input,
+  label,
+  select,
+  summary,
+  textarea {
+    touch-action: manipulation;
+  }
 }
 
 /* ==========================================================================
@@ -182,6 +192,7 @@
   /* Respuesta inmediata: todo lo que se presiona cede un poco en 100 ms. */
   .aj-pulsa,
   .aj-boton,
+  .aj-boton-peligro,
   .aj-boton-suave,
   .aj-boton-claro,
   .aj-boton-punteado,
@@ -189,11 +200,12 @@
     cursor: pointer;
     transition: transform 100ms ease-out, background-color 150ms, color 150ms, opacity 150ms, box-shadow 150ms, border-color 150ms;
   }
-  :is(.aj-pulsa, .aj-boton, .aj-boton-suave, .aj-boton-claro, .aj-boton-punteado, .aj-chip):active:not(:disabled):not([aria-disabled="true"]) {
+  :is(.aj-pulsa, .aj-boton, .aj-boton-peligro, .aj-boton-suave, .aj-boton-claro, .aj-boton-punteado, .aj-chip):active:not(:disabled):not([aria-disabled="true"]) {
     transform: scale(0.97);
   }
 
   .aj-boton,
+  .aj-boton-peligro,
   .aj-boton-suave,
   .aj-boton-claro,
   .aj-boton-punteado {
@@ -210,8 +222,25 @@
   }
   .aj-boton { background: var(--color-panel-marca); color: #fff; }
   .aj-boton:hover { background: #00332B; }
+  /* Lo que no tiene vuelta atrás: el mismo botón lleno, en rojo. */
+  .aj-boton-peligro { background: var(--color-alerta); color: #fff; }
+  .aj-boton-peligro:hover { background: #8E001A; }
   .aj-boton-suave { background: var(--color-ajustes-suave); color: var(--color-panel-marca); }
   .aj-boton-suave:hover { background: #D8E7DD; }
+  /* La papelera o la × de una fila: callada hasta que se busca. */
+  .aj-borrar {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 999px;
+    color: var(--color-ajustes-texto-3);
+    cursor: pointer;
+    transition: transform 100ms ease-out, background-color 150ms, color 150ms;
+  }
+  .aj-borrar:hover { background: rgb(176 0 32 / 0.1); color: var(--color-alerta); }
+  .aj-borrar:active { transform: scale(0.94); }
   .aj-boton-claro { background: transparent; color: var(--color-panel-tinta); font-weight: 700; }
   .aj-boton-claro:hover { background: rgb(0 0 0 / 0.05); }
   .aj-boton-punteado {
@@ -220,7 +249,7 @@
     color: var(--color-panel-marca);
   }
   .aj-boton-punteado:hover { background: rgb(0 71 60 / 0.05); }
-  :is(.aj-boton, .aj-boton-suave, .aj-boton-claro, .aj-boton-punteado):disabled { opacity: 0.5; cursor: default; }
+  :is(.aj-boton, .aj-boton-peligro, .aj-boton-suave, .aj-boton-claro, .aj-boton-punteado):disabled { opacity: 0.5; cursor: default; }
 
   /* Campo de texto, lista o área: 16 px de letra para que el iPhone no
      haga zoom al tocarlo, y un halo suave de la marca al enfocarlo. */
@@ -236,12 +265,12 @@
     outline: none;
     transition: border-color 150ms, box-shadow 150ms, background-color 150ms;
   }
-  .aj-campo:focus {
+  .aj-campo:is(:focus, :has(> input:focus)) {
     border-color: var(--color-panel-marca);
     background: #fff;
     box-shadow: 0 0 0 4px rgb(0 71 60 / 0.12);
   }
-  .aj-campo[aria-invalid="true"] { border-color: var(--color-alerta); }
+  .aj-campo:is([aria-invalid="true"], :has(> [aria-invalid="true"])) { border-color: var(--color-alerta); }
   textarea.aj-campo { padding: 0.625rem 0.875rem; line-height: 1.45; resize: vertical; }
   select.aj-campo { cursor: pointer; }
 
@@ -335,7 +364,7 @@
   .aj-dialogo-leave-active .aj-hoja {
     animation: aj-aparece 120ms ease reverse both !important;
   }
-  :is(.aj-pulsa, .aj-boton, .aj-boton-suave, .aj-boton-claro, .aj-boton-punteado, .aj-chip):active { transform: none !important; }
+  :is(.aj-pulsa, .aj-boton, .aj-boton-peligro, .aj-boton-suave, .aj-boton-claro, .aj-boton-punteado, .aj-chip):active { transform: none !important; }
 }
 
 /* Sin transparencias: superficies sólidas. */
@@ -373,12 +402,31 @@
   --color-acento: #FFE08A;
   --font-sans: var(--font-ajustes);
   --font-display: var(--font-ajustes);
-  /* Alto de la barra de arriba: lo usan las cabeceras que se pegan debajo. */
-  --marco-cabecera: 3.5rem;
+  /* Alto de lo que queda pegado arriba (la barra y, sin red, su franja): lo
+     usan las cabeceras que se pegan debajo y las hojas para no taparlo. */
+  --marco-barra: 3.5rem;
+  --marco-franja: 2.25rem;
+  --marco-cabecera: var(--marco-barra);
 }
 @media (min-width: 40rem) {
-  .marco-interno { --marco-cabecera: 4rem; }
+  .marco-interno { --marco-barra: 4rem; }
 }
+.marco-interno[data-sin-red] { --marco-cabecera: calc(var(--marco-barra) + var(--marco-franja)); }
+
+/* Con el teclado, lo primero que se alcanza: sin él, llegar al contenido eran
+   quince saltos por la barra lateral en cada pantalla. */
+.saltar {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 80;
+  padding: 0.75rem 1.25rem;
+  border-radius: var(--radius-control);
+  background: var(--color-panel-marca);
+  color: #fff;
+  font-weight: 800;
+}
+.saltar:not(:focus) { transform: translateY(-200%); }
 
 @layer components {
   /* Tarjeta blanca sobre el fondo gris, como los grupos de Ajustes. */
@@ -410,6 +458,7 @@
     font-weight: 600;
   }
   .in-aviso--mal { background: rgb(176 0 32 / 0.08); color: var(--color-alerta); }
+  .in-aviso--ojo { background: #FFF1D6; color: #6B4600; }
   .in-aviso--bien { background: #E7F6EE; color: #065F46; }
   /* Vacío: dice qué pasa sin gritar. */
   .in-vacio {
@@ -420,6 +469,37 @@
     font-size: 1rem;
     color: var(--color-ajustes-texto-2);
   }
+  /* Una respuesta para escoger, con su círculo: a quién, qué turno, sí o no. */
+  .in-opcion {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    min-height: 4rem;
+    padding: 0.75rem 1rem;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.12);
+    cursor: pointer;
+    transition: background-color 150ms, box-shadow 150ms;
+  }
+  .in-opcion:active { background: var(--color-ajustes-chip); }
+  .in-opcion > input { width: 1.375rem; height: 1.375rem; flex: none; accent-color: var(--color-panel-marca); }
+  .in-opcion:has(> input:checked) { background: var(--color-ajustes-suave); box-shadow: 0 0 0 2px var(--color-panel-marca); }
+  .in-opcion:has(> input:disabled) { background: var(--color-ajustes-lista); cursor: not-allowed; }
+  /* Una acción que se lee dentro de un texto o al lado de un dato. */
+  .in-enlace {
+    min-height: 2.75rem;
+    padding: 0 0.5rem;
+    border-radius: var(--radius-control);
+    font-size: 0.9375rem;
+    font-weight: 700;
+    color: var(--color-panel-marca);
+    text-decoration: underline;
+    text-decoration-color: rgb(0 71 60 / 0.4);
+    text-underline-offset: 4px;
+    cursor: pointer;
+  }
+  .in-enlace:hover { text-decoration-color: currentcolor; }
   /* Elegir una de varias: gris con la elegida en blanco. */
   .in-segmentos {
     display: grid;
@@ -455,6 +535,12 @@
 
 /* La hoja (HojaInterna): sube desde abajo en el teléfono y se va por el mismo
    camino. En una pantalla ancha la tarjeta queda en el centro. */
+/* Con el teléfono acostado, el pie fijo (total y botón) no dejaba ver ni un
+   plato: ahí se desplaza la hoja entera y el botón queda al final. */
+@media (max-height: 30rem) {
+  .in-hoja { overflow-y: auto; overscroll-behavior: contain; }
+  .in-hoja__cuerpo { flex: none; overflow: visible; }
+}
 /* Al soltarla sin cerrar vuelve a su sitio con el mismo resorte. Mientras se
    arrastra va pegada al dedo: la hoja apaga esta transición. */
 .in-hoja { transition: transform 380ms var(--ease-resorte); }

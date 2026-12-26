@@ -19,7 +19,8 @@ let pidiendoPerfil = null;
 export const useAuthStore = defineStore("auth", {
   state: () => ({
     token: localStorage.getItem(CLAVE_TOKEN) || null,
-    perfil: perfilGuardado(), // usuario, rol, rol_nombre, roles y permisos
+    perfil: perfilGuardado(), // usuario, nombre, rol, rol_nombre, roles y permisos
+    vencida: false, // la cerró el servidor, no la persona
   }),
 
   getters: {
@@ -28,6 +29,8 @@ export const useAuthStore = defineStore("auth", {
     rolNombre: (s) => s.perfil?.rol_nombre ?? null,
     roles: (s) => s.perfil?.roles ?? (s.perfil?.rol ? [s.perfil.rol] : []),
     usuario: (s) => s.perfil?.usuario ?? null,
+    /** «Ana Pérez», o el usuario si nadie le ha puesto nombre. */
+    nombre: (s) => s.perfil?.nombre || s.perfil?.usuario || "",
     /** Los códigos de permiso del rol (SPEC-027 §2). */
     permisos: (s) => (Array.isArray(s.perfil?.permisos) ? s.perfil.permisos : []),
     /**
@@ -50,10 +53,13 @@ export const useAuthStore = defineStore("auth", {
   actions: {
     guardarToken(token) {
       this.token = token;
+      this.vencida = false;
       localStorage.setItem(CLAVE_TOKEN, token);
     },
 
     guardarPerfil(perfil) {
+      // Un perfil que venía en camino cuando se cerró la sesión no la revive.
+      if (!this.token) return;
       this.perfil = perfil;
       localStorage.setItem(CLAVE_PERFIL, JSON.stringify(perfil));
     },
@@ -65,7 +71,8 @@ export const useAuthStore = defineStore("auth", {
       return this.perfil;
     },
 
-    cerrarSesion() {
+    cerrarSesion({ vencida = false } = {}) {
+      this.vencida = vencida;
       this.token = null;
       this.perfil = null;
       localStorage.removeItem(CLAVE_TOKEN);

@@ -22,6 +22,7 @@
  */
 import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
 import { bloquearScroll, liberarScroll } from "../lib/bloqueoScroll";
+import { useDobleToque } from "../lib/dobleToque";
 
 defineProps({
   // El id del título de la hoja: le da al diálogo su nombre para el lector de pantalla.
@@ -31,6 +32,7 @@ defineProps({
 const emit = defineEmits(["cerrar"]);
 
 const dialogo = useTemplateRef("dialogo");
+const { frenar: frenarDobleToque } = useDobleToque();
 
 function alCancelar(evento) {
   evento.preventDefault();
@@ -70,6 +72,7 @@ onBeforeUnmount(liberarScroll);
     class="fixed inset-0 z-[60] m-0 h-dvh max-h-none w-full max-w-none items-end justify-center overflow-clip border-0 bg-black/55 p-0 text-tinta open:flex backdrop:bg-transparent sm:items-center"
     @cancel="alCancelar"
     @close="emit('cerrar')"
+    @click.capture="frenarDobleToque"
     @pointerdown="alPresionar"
     @click="alSoltar"
   >

@@ -227,7 +227,7 @@ watch(necesitaQr, async (necesita) => {
 
       <span
         v-if="vigencia"
-        class="absolute bottom-3 left-3 rounded-full bg-acento px-3.5 py-1.5 text-[13px] font-semibold text-(--sobre-acento)"
+        class="absolute bottom-3 left-3 rounded-full bg-acento px-3.5 py-1.5 text-[0.8125rem] font-semibold text-(--sobre-acento)"
       >{{ vigencia }}</span>
 
       <!-- El ícono de AR (spec §2.1): solo con modelo publicado y el interruptor general en Sí,
@@ -255,15 +255,15 @@ watch(necesitaQr, async (necesita) => {
          lector de pantalla anuncie el cambio (A10). -->
     <p
       role="status"
-      class="text-[15px] leading-snug font-medium text-tinta"
+      class="text-[0.9375rem] leading-snug font-medium text-tinta"
       :class="{ 'mb-3': estadoVisor }"
     >{{ estadoVisor }}</p>
 
-    <div v-if="en3d" class="mb-5 flex flex-col gap-2.5 border-b border-marca/15 pb-5 text-[15px] leading-snug">
+    <div v-if="en3d" class="mb-5 flex flex-col gap-2.5 border-b border-marca/15 pb-5 text-[0.9375rem] leading-snug">
       <button
         v-if="errorVisor"
         type="button"
-        class="min-h-11 self-start cursor-pointer rounded-full border border-marca px-5 text-[15px] font-semibold text-marca"
+        class="min-h-11 self-start cursor-pointer rounded-full border border-marca px-5 text-[0.9375rem] font-semibold text-marca"
         @click="reintentar"
       >{{ textos.reintentar }}</button>
       <p v-else>{{ textos.instrucciones }}</p>
@@ -271,7 +271,7 @@ watch(necesitaQr, async (necesita) => {
       <!-- Con AR: la nota junto a «Ver en tu mesa» (spec §2.5) y la de la presentación. -->
       <template v-if="ar === 'con' && !arFallida">
         <p>{{ textos.ayudaMesa }}</p>
-        <p v-if="textos.avisoPresentacion" class="text-[14px] text-(--texto-2)">{{ textos.avisoPresentacion }}</p>
+        <p v-if="textos.avisoPresentacion" class="text-[0.875rem] text-(--texto-2)">{{ textos.avisoPresentacion }}</p>
       </template>
 
       <!-- Sin AR, o la cámara no se abrió: el aviso y el QR a este plato (spec §3 y §4). -->
@@ -283,12 +283,12 @@ watch(necesitaQr, async (necesita) => {
         <button
           v-if="arFallida"
           type="button"
-          class="min-h-11 cursor-pointer rounded-full bg-marca px-5 text-[15px] font-semibold text-lienzo"
+          class="min-h-11 cursor-pointer rounded-full bg-marca px-5 text-[0.9375rem] font-semibold text-lienzo"
           @click="volverAIntentar"
         >{{ textos.volverAIntentar }}</button>
         <figure v-if="qr" class="flex flex-col items-center gap-2">
           <img :src="qr" :alt="textos.qr" width="160" height="160" class="size-40 rounded-lg [image-rendering:pixelated]" />
-          <figcaption aria-hidden="true" class="max-w-[30ch] text-[14px]">{{ textos.qr }}</figcaption>
+          <figcaption aria-hidden="true" class="max-w-[30ch] text-[0.875rem]">{{ textos.qr }}</figcaption>
         </figure>
       </section>
     </div>
@@ -296,7 +296,7 @@ watch(necesitaQr, async (necesita) => {
     <div class="flex items-start justify-between gap-4">
       <h2
         :id="tituloId"
-        class="min-w-0 font-display text-[30px] leading-[1.05] font-light break-words text-marca sm:text-[36px]"
+        class="min-w-0 font-display text-[1.875rem] leading-[1.05] font-light break-words text-marca sm:text-[2.25rem]"
       >{{ plato.nombre }}</h2>
       <span class="shrink-0 pt-1 text-lg font-semibold whitespace-nowrap text-marca">
         {{ formatearMoneda(plato.precio) }}
@@ -304,39 +304,39 @@ watch(necesitaQr, async (necesita) => {
     </div>
 
     <!-- La descripción es la lista de ingredientes (SPEC-003), no una frase publicitaria -->
-    <p v-if="plato.descripcion" class="mt-2.5 text-[16px] leading-relaxed text-tinta">{{ plato.descripcion }}</p>
+    <p v-if="plato.descripcion" class="mt-2.5 text-[1rem] leading-relaxed text-tinta">{{ plato.descripcion }}</p>
 
     <!-- Lo que incluye una promo, cada cosa con su cantidad y su especificación (SPEC-023) -->
     <template v-if="promo">
-      <h3 class="mt-6 mb-2 text-[15px] font-semibold text-tinta">
+      <h3 class="mt-6 mb-2 text-[0.9375rem] font-semibold text-tinta">
         {{ textos.incluye }}
       </h3>
       <ul class="divide-y divide-marca/10 border-y border-marca/10">
         <li v-for="c in plato.componentes" :key="c.id" class="flex gap-3.5 py-3.5">
-          <span class="grid size-9 shrink-0 place-items-center rounded-full bg-marca-suave text-[15px] font-bold text-(--sobre-suave)">
+          <span class="grid size-9 shrink-0 place-items-center rounded-full bg-marca-suave text-[0.9375rem] font-bold text-(--sobre-suave)">
             {{ c.cantidad }}
           </span>
           <div class="min-w-0">
-            <p class="text-[16px] leading-tight font-medium break-words">{{ c.nombre }}</p>
-            <p v-if="c.especificacion" class="mt-1 text-[14px] leading-snug text-(--texto-2)">{{ c.especificacion }}</p>
+            <p class="text-[1rem] leading-tight font-medium break-words">{{ c.nombre }}</p>
+            <p v-if="c.especificacion" class="mt-1 text-[0.875rem] leading-snug text-(--texto-2)">{{ c.especificacion }}</p>
           </div>
         </li>
       </ul>
     </template>
 
-    <p v-if="plato.alergenos" class="mt-3 text-[14px] leading-snug text-(--texto-2)">{{ plato.alergenos }}</p>
+    <p v-if="plato.alergenos" class="mt-3 text-[0.875rem] leading-snug text-(--texto-2)">{{ plato.alergenos }}</p>
 
     <div v-if="plato.estadisticas?.length" class="mt-4 flex flex-wrap gap-x-6 gap-y-3 border-t border-marca/15 pt-4">
       <div v-for="(dato, i) in plato.estadisticas" :key="i" class="flex flex-col gap-1">
-        <b class="text-[17px] font-medium text-marca">{{ dato[0] }}</b>
-        <span class="text-[13px] text-(--texto-2)">{{ dato[1] }}</span>
+        <b class="text-[1.0625rem] font-medium text-marca">{{ dato[0] }}</b>
+        <span class="text-[0.8125rem] text-(--texto-2)">{{ dato[1] }}</span>
       </div>
     </div>
 
     <ul v-if="plato.etiquetas?.length" class="mt-4 flex flex-wrap gap-1.5">
       <li
         v-for="et in plato.etiquetas" :key="et"
-        class="inline-block rounded-full bg-marca-suave px-3 py-1.5 first-letter:uppercase text-[13px] font-semibold text-(--sobre-suave)"
+        class="inline-block rounded-full bg-marca-suave px-3 py-1.5 first-letter:uppercase text-[0.8125rem] font-semibold text-(--sobre-suave)"
       >{{ et }}</li>
     </ul>
 
@@ -344,14 +344,14 @@ watch(necesitaQr, async (necesita) => {
       <button
         v-if="plato.disponible"
         type="button"
-        class="min-h-13 w-full cursor-pointer rounded-full bg-marca px-5 text-[16px] font-semibold text-lienzo transition-transform active:scale-[0.98]"
+        class="min-h-13 w-full cursor-pointer rounded-full bg-marca px-5 text-[1rem] font-semibold text-lienzo transition-transform active:scale-[0.98]"
         @click="emit('agregar', plato)"
       >
         {{ textos.agregar }}<template v-if="cantidad"> · {{ cantidad }} {{ textos.enElPedido }}</template>
       </button>
       <p
         v-else
-        class="rounded-full bg-marca-suave py-3 text-center text-[16px] font-semibold text-(--sobre-suave)"
+        class="rounded-full bg-marca-suave py-3 text-center text-[1rem] font-semibold text-(--sobre-suave)"
       >{{ textos.agotado }}</p>
     </template>
   </HojaDetalle>

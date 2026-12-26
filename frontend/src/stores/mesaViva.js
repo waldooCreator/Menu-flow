@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { estadoLlamado, estadoPedidoDirecto, llamarMesero } from "../api/pedidos";
+import { conLimite } from "../lib/conLimite";
 import { useCarritoStore } from "./carrito";
 
 /**
@@ -12,6 +13,11 @@ import { useCarritoStore } from "./carrito";
  *
  * Con la pestaña escondida no se consulta nada; al volver, de una.
  */
+
+// Sin tope, una consulta que no vuelve frena todas las siguientes: la mesa se
+// quedaba en «Un momento…» o «Avisando…» hasta recargar.
+const ESPERA_CONSULTA_MS = 8000;
+const ESPERA_LLAMAR_MS = 15000;
 
 const CADA_LLAMADO_MS = { pendiente: 4000, en_camino: 6000 };
 
@@ -28,6 +34,8 @@ let encendido = false;
 // Sube con cada llamado propio y cada cambio de mesa: una consulta que salió
 // antes trae lo de antes, y se descarta.
 let version = 0;
+// Lo mismo para el pedido directo: solo vale la última pregunta que se hizo.
+let vuelta = 0;
 
 export const useMesaVivaStore = defineStore("mesaViva", {
   state: () => ({
@@ -96,7 +104,7 @@ export const useMesaVivaStore = defineStore("mesaViva", {
       version += 1;
       const anterior = this.llamado;
       try {
-        const nuevo = await llamarMesero(mesaCodigo, motivo);
+        const nuevo = await conLimite(llamarMesero(mesaCodigo, motivo), ESPERA_LLAMAR_MS);
         if (useCarritoStore().mesaCodigo !== mesaCodigo) return;
         version += 1;
         // Ya venía alguien y el servidor contestó con ese mismo llamado.
@@ -116,7 +124,9 @@ export const useMesaVivaStore = defineStore("mesaViva", {
         }
       } finally {
         this.llamando = null;
-        this.programarLlamado();
+        // Con error se pregunta de una: quizás el aviso sí llegó y se perdió la respuesta.
+        if (this.errorLlamado) this.consultarLlamado();
+        else this.programarLlamado();
       }
     },
 
@@ -126,8 +136,10 @@ export const useMesaVivaStore = defineStore("mesaViva", {
       if (!encendido || !mesaCodigo || document.hidden) return;
       const v = version;
       try {
-        const llamado = await estadoLlamado(mesaCodigo);
+        const llamado = await conLimite(estadoLlamado(mesaCodigo), ESPERA_CONSULTA_MS);
         if (v !== version) return; // quien cambió la versión ya programó lo suyo
+        // El aviso que dimos por perdido sí había llegado.
+        if (llamado && llamado.id !== this.llamado?.id) this.errorLlamado = "";
         this.llamado = llamado;
       } catch {
         // Se conserva lo último sabido y se reintenta en la siguiente vuelta.
@@ -144,14 +156,16 @@ export const useMesaVivaStore = defineStore("mesaViva", {
 
     async consultarDirecto() {
       clearTimeout(relojDirecto);
+      vuelta += 1;
       const { mesaCodigo } = useCarritoStore();
       if (!encendido || !mesaCodigo || document.hidden) return;
+      const esta = vuelta;
       try {
-        const { activo = false, habilitado = false } = await estadoPedidoDirecto(mesaCodigo);
-        if (useCarritoStore().mesaCodigo !== mesaCodigo) return;
+        const { activo = false, habilitado = false } = await conLimite(estadoPedidoDirecto(mesaCodigo), ESPERA_CONSULTA_MS);
+        if (esta !== vuelta) return; // la pregunta más nueva programa lo suyo
         this.directo = { activo: !!activo, habilitado: !!activo && !!habilitado, sabido: true };
       } catch (e) {
-        if (useCarritoStore().mesaCodigo !== mesaCodigo) return;
+        if (esta !== vuelta) return;
         // 404: la mesa ya no existe. Con la red caída se conserva lo sabido.
         if (e.response?.status === 404) this.directo = { activo: false, habilitado: false, sabido: true };
         else this.directoSinRespuesta = true;

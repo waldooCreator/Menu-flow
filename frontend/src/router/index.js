@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { useAuthStore } from "../stores/auth";
+import { anotarAtras, tomarAtras } from "../lib/capas";
 import { GRUPOS } from "../lib/navegacion";
 import { PERMISOS_ADMIN, PERMISOS_AJUSTES, cumple } from "../lib/permisos";
 
@@ -29,8 +30,13 @@ function seccionAjustes(id, component, meta = {}) {
   };
 }
 
+// Antes de crear el enrutador: así este aviso llega primero que el suyo y las
+// guardias ya saben que el cambio de página lo pidió el botón «Atrás».
+const historial = createWebHistory();
+historial.listen(anotarAtras);
+
 const router = createRouter({
-  history: createWebHistory(),
+  history: historial,
   routes: [
     {
       path: "/",
@@ -217,12 +223,22 @@ export function inicioDe(permisos) {
 // sin hacer esperar; si no hay señal, sigue valiendo lo guardado.
 let perfilRepasado = false;
 
+/**
+ * «Atrás» con algo abierto encima —una hoja, el menú, una pregunta— lo cierra
+ * y deja la pantalla donde estaba, como en cualquier app del teléfono. (Donde
+ * hay cambios sin guardar responde antes `useGuardiaAlSalir`.)
+ */
+router.beforeEach(() => tomarAtras() !== "capa");
+
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
   const protegida = to.matched.some((r) => r.meta.permiso || r.meta.sesion);
 
   if (!protegida && to.name !== "admin-login") return;
-  if (!auth.autenticado) return to.name === "admin-login" ? undefined : { name: "admin-login" };
+  // Se recuerda a dónde iba: quien abre un enlace guardado, o se le venció la
+  // sesión, entra y llega ahí.
+  const entrar = { name: "admin-login", query: { volver: to.fullPath } };
+  if (!auth.autenticado) return to.name === "admin-login" ? undefined : entrar;
 
   // Sesión de antes de los roles a la medida (perfil sin `permisos`): se
   // pide el perfil una vez. Si el token ya no sirve, a iniciar sesión.
@@ -231,7 +247,7 @@ router.beforeEach(async (to) => {
       await auth.refrescarPerfil();
     } catch {
       auth.cerrarSesion();
-      return to.name === "admin-login" ? undefined : { name: "admin-login" };
+      return to.name === "admin-login" ? undefined : entrar;
     }
   } else if (!perfilRepasado) {
     auth.refrescarPerfil().catch(() => {});

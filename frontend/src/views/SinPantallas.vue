@@ -29,6 +29,7 @@ async function revisar() {
     }
     aviso.value = "Su rol sigue sin pantallas. Pídale al administrador que le encienda al menos una.";
   } catch {
+    if (!auth.autenticado) return void router.push({ name: "admin-login" });
     aviso.value = "No se pudo revisar. Revise la conexión e intente de nuevo.";
   } finally {
     revisando.value = false;
