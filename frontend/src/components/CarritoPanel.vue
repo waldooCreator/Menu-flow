@@ -1,19 +1,24 @@
 <script setup>
 /**
- * Vista previa del pedido antes de generar el QR (SPEC-002/003).
- * Port del modal de Fase 0: pantalla completa en móvil, panel centrado en
- * escritorio, con etiquetas rápidas de observación y comentario general.
+ * Vista previa del pedido antes de generar el QR (SPEC-002/003), en una hoja
+ * que sube desde abajo.
+ *
+ * De cada plato se ve lo que se revisa antes de pedir: qué es, cómo lo quiere,
+ * cuántos y cuánto vale. Las etiquetas y la nota se abren con «Indicaciones»,
+ * de a un plato: abiertas todas, cada uno llenaba la pantalla del teléfono y el
+ * pedido no se alcanzaba a leer.
  *
  * Con el pedido directo encendido (SPEC-028 §C) la mesa no genera QR: el pie
  * dice «Llame al mesero para que le habilite el pedido» hasta que la habiliten
- * y desde ahí es «Enviar a cocina». Con el modo apagado, o en domicilio, todo
- * sigue igual que siempre.
+ * y desde ahí es «Enviar a cocina». Con el modo apagado, o en domicilio, sale
+ * el código como siempre.
  */
-import { ref, computed, nextTick, onMounted, onUnmounted, useTemplateRef, watch } from "vue";
+import { ref, computed, nextTick, onUnmounted, useTemplateRef, watch } from "vue";
 import { useCarritoStore } from "../stores/carrito";
 import { useMesaVivaStore } from "../stores/mesaViva";
 import { firmarPedido } from "../api/pedidos";
 import { formatearMoneda, nombreRestaurante } from "../lib/tema";
+import HojaInferior from "./HojaInferior.vue";
 import QRCode from "qrcode";
 
 const props = defineProps({
@@ -22,7 +27,8 @@ const props = defineProps({
   // vienen de la base (SPEC-007), nunca escritos a mano.
   config: { type: Object, default: () => ({}) },
 });
-const emit = defineEmits(["cerrar"]);
+// `refrescar`: el servidor dijo que algo se agotó; la carta tiene que saberlo.
+const emit = defineEmits(["cerrar", "refrescar"]);
 
 const carrito = useCarritoStore();
 const moneda = { format: formatearMoneda };
@@ -69,12 +75,11 @@ const generando = ref(false);
 const error = ref(null);
 const qrDataUrl = ref(null);
 const qrArchivo = ref(null); // el mismo File que se ofrece a compartir
-const textoQr = ref(null);
 const modo = ref(null); // "lugar" | "distancia" — cuál botón se pulsó
 // El domicilio pasa primero por el formulario; "en el lugar" no.
 const pidiendoDatos = ref(false);
 const entrega = ref(leerDatosEntrega());
-const errorEntrega = ref(null);
+const errorEntrega = ref({}); // { nombre, telefono, direccion }: qué falta en cada uno
 const compartiendo = ref(false);
 const avisoCompartir = ref(null);
 const tieneAgotados = computed(() => carrito.itemsAgotados.length > 0);
@@ -100,30 +105,44 @@ function elegirModo(modoElegido) {
   generarQr(modoElegido);
 }
 
-function confirmarDatosEntrega() {
+async function confirmarDatosEntrega() {
   const nombre = entrega.value.nombre.trim();
   const telefono = entrega.value.telefono.trim();
   const direccion = entrega.value.direccion.trim();
-  if (!nombre || !direccion || !telefono) {
-    errorEntrega.value = "Necesitamos tu nombre, teléfono y dirección exacta para llevarte el pedido.";
-    return;
-  }
-  // Se avisa, NO se bloquea: exigir 10 digitos rechazaria fijos y extranjeros,
-  // y dejar a alguien sin poder pedir por una validacion nuestra es peor que
-  // guardar un numero raro (SPEC-019).
-  const digitos = telefono.replace(/\D/g, "");
-  if (digitos.length < 7) {
-    errorEntrega.value = "Ese teléfono se ve muy corto. Revísalo, por favor.";
+  // El largo se revisa por lo bajo: exigir 10 dígitos rechazaría fijos y
+  // extranjeros, y dejar a alguien sin poder pedir por una validación nuestra
+  // es peor que guardar un número raro (SPEC-019).
+  const digitos = telefono.replace(/\D/g, "").length;
+  const faltas = {};
+  if (!nombre) faltas.nombre = "Escriba a nombre de quién va el pedido.";
+  if (!telefono) faltas.telefono = "Escriba un teléfono para poder llamarle.";
+  else if (digitos < 7) faltas.telefono = "Ese teléfono se ve muy corto. Revíselo, por favor.";
+  if (!direccion) faltas.direccion = "Escriba la dirección a donde lo llevamos.";
+  errorEntrega.value = faltas;
+
+  const [primera] = Object.keys(faltas);
+  if (primera) {
+    await nextTick();
+    document.getElementById(`entrega-${primera}`)?.focus();
     return;
   }
   entrega.value = { nombre, telefono, direccion };
   guardarDatosEntrega(entrega.value);
-  errorEntrega.value = null;
-  pidiendoDatos.value = false;
-  generarQr("distancia");
+  await generarQr("distancia");
+  // Si falló, los datos siguen a la vista con el error debajo.
+  if (qrDataUrl.value) pidiendoDatos.value = false;
 }
 
+// Con la red a medias la petición puede no volver nunca, y «Generando…» no
+// puede quedarse para siempre.
+const ESPERA_FIRMA_MS = 20000;
+const conLimite = (promesa) => Promise.race([
+  promesa,
+  new Promise((_, falla) => setTimeout(() => falla(new Error("sin respuesta")), ESPERA_FIRMA_MS)),
+]);
+
 async function generarQr(modoElegido) {
+  if (generando.value) return;
   error.value = null;
   generando.value = true;
   modo.value = modoElegido;
@@ -131,10 +150,10 @@ async function generarQr(modoElegido) {
     const esDomicilio = modoElegido === "distancia";
     // Un domicilio va sin mesa. El nombre sí viaja: el campo ya existía en
     // el QR, así que no cuesta nada y le da al mesero a quién pertenece.
-    // Telefono y direccion viajan DENTRO del QR firmado desde SPEC-019: asi
+    // Teléfono y dirección viajan DENTRO del QR firmado desde SPEC-019: así
     // el mesero no tiene que teclear nada al confirmar, y el cliente los
     // escribe una sola vez en su vida (su navegador los recuerda).
-    const texto = await firmarPedido(
+    const datos = [
       esDomicilio ? "" : carrito.mesaCodigo,
       esDomicilio ? entrega.value.nombre : carrito.nombreCliente,
       carrito.aItemsParaFirmar(),
@@ -142,8 +161,17 @@ async function generarQr(modoElegido) {
       esDomicilio ? entrega.value.telefono : "",
       esDomicilio ? entrega.value.direccion : "",
       carrito.comentario.trim(),
-    );
-    textoQr.value = texto;
+    ];
+    // Cerrar y volver a abrir, o recargar, muestra el MISMO código: con otro,
+    // un pedido que el mesero ya leyó podría entrar dos veces.
+    const huella = JSON.stringify(datos);
+    let texto = carrito.qrVigente(huella);
+    if (!texto) {
+      texto = await conLimite(firmarPedido(...datos));
+      carrito.recordarQr(huella, texto);
+    }
+    // El margen blanco va en la imagen: sin él, sobre un fondo oscuro o
+    // reenviado por WhatsApp, a la cámara le cuesta leerlo.
     qrDataUrl.value = await QRCode.toDataURL(texto, { errorCorrectionLevel: "M", scale: 8 });
 
     const blob = await (await fetch(qrDataUrl.value)).blob();
@@ -153,11 +181,38 @@ async function generarQr(modoElegido) {
     } catch {
       compartirDisponible.value = false;
     }
+    await nextTick();
+    tituloPaso.value?.focus({ preventScroll: true });
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo generar el QR.";
+    error.value = e.response?.data?.detalle
+      || "No pudimos generar el código. Revise su conexión e inténtelo de nuevo. Su pedido sigue aquí.";
+    if (e.response) emit("refrescar"); // quizás un plato se acaba de agotar
   } finally {
     generando.value = false;
   }
+}
+
+/** Del código de vuelta a la lista, para agregar o cambiar algo. */
+function cambiarPedido() {
+  qrDataUrl.value = null;
+  modo.value = null;
+  avisoCompartir.value = null;
+}
+
+// El mesero leyó el código, o el cliente ya lo mandó por WhatsApp. Solo él lo
+// sabe: esta página no se entera. Se vacía al cerrar y no antes, por si fue un
+// toque sin querer. Sin esto, la segunda ronda volvía a pedir la primera.
+const entregado = ref(false);
+
+async function marcarEntregado() {
+  entregado.value = true;
+  await nextTick();
+  tituloPaso.value?.focus({ preventScroll: true });
+}
+
+function cerrar() {
+  if (entregado.value) carrito.vaciar();
+  emit("cerrar");
 }
 
 /**
@@ -178,7 +233,7 @@ function rellenarPlantilla(plantilla, valores) {
 const mensajeWhatsApp = computed(() => {
   const plantilla =
     props.config["whatsapp-mensaje"] ||
-    `Hola, quiero confirmar mi pedido a domicilio en ${nombreRestaurante() || "el restaurante"} 👋`;
+    `Hola, quiero confirmar mi pedido a domicilio en ${nombreRestaurante() || "el restaurante"}.`;
   return rellenarPlantilla(plantilla, {
     nombre: entrega.value.nombre,
     direccion: entrega.value.direccion,
@@ -233,13 +288,12 @@ async function compartirPorWhatsApp() {
       });
     } else {
       avisoCompartir.value =
-        "Tu navegador no permite adjuntar la imagen automáticamente. " +
-        "Guarda esta captura y envíala por WhatsApp manualmente.";
+        "Su navegador no permite adjuntar la imagen. Descargue el código y adjúntelo en el chat.";
     }
   } catch (e) {
     // El usuario cerró el panel de compartir sin elegir nada: no es un error.
     if (e?.name !== "AbortError") {
-      avisoCompartir.value = "No se pudo abrir el panel para compartir.";
+      avisoCompartir.value = "No se pudo abrir el panel para compartir. Descargue el código y adjúntelo en el chat.";
     }
   } finally {
     compartiendo.value = false;
@@ -255,485 +309,641 @@ const habilitada = computed(() => directo.value && vivo.directo.habilitado);
 const sinRespuesta = computed(() => !carrito.enviando && !!carrito.envio?.incierto);
 // Mientras se envía, o sin saber si llegó, la lista no se toca: lo que se
 // reintenta es lo que se mandó.
-const listaFija = computed(() => directo.value && !!carrito.envio);
+const listaFija = computed(() => !!carrito.envio);
+
+// La mesa todavía no contestó cómo se pide aquí. Se espera un momento en vez de
+// ofrecer un código que en un segundo cambia por «Enviar a cocina».
+const averiguando = computed(() =>
+  !!carrito.mesaCodigo && !vivo.directo.sabido && !vivo.directoSinRespuesta);
 
 const confirmando = ref(false);
 const recienHabilitada = ref(false);
 const enCocina = ref(null); // { pedido, mesa, total }
-const errorEnvio = ref("");
 const cajaConfirmar = useTemplateRef("cajaConfirmar");
-const tituloEnCocina = useTemplateRef("tituloEnCocina");
+const tituloPaso = useTemplateRef("tituloPaso");
 
 const unidades = (n) => `${n} ${n === 1 ? "plato" : "platos"}`;
 
 watch(habilitada, (si) => {
   recienHabilitada.value = si;
   confirmando.value = false;
-  if (si) errorEnvio.value = "";
+  if (si) carrito.falloEnvio = null;
+});
+
+/**
+ * Por qué no salió. Sale del carrito y no de `enviar`: el envío también se
+ * reintenta solo al volver la señal o al recargar.
+ */
+const errorEnvio = computed(() => {
+  const { motivo, detalle } = carrito.falloEnvio ?? {};
+  if (motivo === "no_habilitada") return "Su mesa ya no está habilitada para pedir. Su pedido sigue aquí guardado.";
+  // Los agotados quedan marcados en la lista, con su aviso; aquí solo se dice
+  // algo si el servidor nombró uno que no está en ella.
+  if (motivo === "agotado") return detalle;
+  if (motivo === "otro") return detalle || "No se pudo enviar el pedido. Inténtelo de nuevo o llame al mesero.";
+  return "";
 });
 
 /** Un paso breve antes de enviar: a cocina no hay cómo devolverse solo. */
 async function pedirConfirmacion() {
-  errorEnvio.value = "";
+  carrito.falloEnvio = null;
   confirmando.value = true;
   await nextTick();
   cajaConfirmar.value?.focus({ preventScroll: true });
 }
 
 async function enviar() {
-  errorEnvio.value = "";
   const r = await carrito.enviarACocina();
-  if (!r) return; // ya iba uno en camino
-  confirmando.value = false;
-  if (r.ok) {
-    recienHabilitada.value = false;
-    enCocina.value = r.pedido;
-    await nextTick();
-    tituloEnCocina.value?.focus({ preventScroll: true });
-  } else if (r.motivo === "no_habilitada") {
-    errorEnvio.value = "Su mesa ya no está habilitada para pedir. Su pedido sigue aquí guardado.";
-    vivo.darPorCerrada();
-  } else if (r.motivo === "agotado") {
-    // Los platos quedan marcados en la lista, con su aviso; aquí solo se dice
-    // algo si el servidor nombró uno que no está en ella.
-    errorEnvio.value = r.detalle;
-  } else if (r.motivo === "otro") {
-    errorEnvio.value = r.detalle || "No se pudo enviar el pedido. Inténtelo de nuevo o llame al mesero.";
-  }
+  if (r) confirmando.value = false;
 }
 
-// El scroll de fondo se bloquea mientras el panel está abierto
-onMounted(() => { document.body.style.overflow = "hidden"; });
-onUnmounted(() => { document.body.style.overflow = ""; });
+watch(() => carrito.ultimoPedido, async (pedido) => {
+  if (!pedido) return;
+  recienHabilitada.value = false;
+  confirmando.value = false;
+  enCocina.value = pedido;
+  await nextTick();
+  tituloPaso.value?.focus({ preventScroll: true });
+});
+
+/* --- La lista ------------------------------------------------------------------ */
+
+const abierto = ref(null); // el plato con las indicaciones a la vista
+
+const etiquetasDe = (item) => item.plato.observaciones ?? props.observacionesRapidas;
+const resumenDe = (item) => [...item.observaciones, item.nota.trim()].filter(Boolean).join(", ");
+
+// Con uno solo, «−» lo saca de la lista: se puede deshacer por si fue sin querer.
+const quitado = ref(null); // { item, indice }
+let relojQuitado = null;
+
+function restar(item) {
+  if (item.cantidad > 1) return carrito.cambiarCantidad(item.plato.id, -1);
+  clearTimeout(relojQuitado);
+  quitado.value = { item, indice: carrito.items.indexOf(item) };
+  carrito.quitar(item.plato.id);
+  relojQuitado = setTimeout(() => { quitado.value = null; }, 8000);
+}
+
+function deshacerQuitar() {
+  clearTimeout(relojQuitado);
+  carrito.devolver(quitado.value.item, quitado.value.indice);
+  quitado.value = null;
+}
+
+onUnmounted(() => clearTimeout(relojQuitado));
+
+const hayLista = computed(() =>
+  !qrDataUrl.value && !pidiendoDatos.value && !enCocina.value && !entregado.value);
+
+/** Qué va a pasar al tocar el botón. Va al final de la lista, no en el pie:
+ *  ahí le quitaba al pedido la cuarta parte de la pantalla. */
+const ayudaFinal = computed(() => {
+  if (carrito.envio || averiguando.value) return "";
+  if (!carrito.mesaCodigo) {
+    return "Sigue con los datos de entrega. Después envía el código por WhatsApp para confirmar su domicilio.";
+  }
+  if (!directo.value) return "Su mesero escanea el código en la mesa y el pedido pasa a la cocina.";
+  return habilitada.value ? "Su pedido pasa directo a la cocina y le avisamos a su mesero." : "";
+});
+
+const titulo = computed(() => {
+  if (enCocina.value) return "Pedido enviado";
+  if (pidiendoDatos.value) return "¿A dónde lo llevamos?";
+  return "Su pedido";
+});
 </script>
 
 <template>
-  <div
-    class="fixed inset-0 z-50 flex items-end justify-center bg-tinta/55 backdrop-blur-sm sm:items-center"
-    @click.self="emit('cerrar')"
-  >
-    <div class="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[26px] bg-lienzo sm:max-w-[760px] sm:rounded-[26px]">
-
-      <!-- Cabecera -->
-      <header class="flex shrink-0 items-start justify-between gap-4 border-b border-marca/15 px-5 pt-5 pb-4 sm:px-7 sm:pt-6.5 sm:pb-5">
-        <div>
+  <HojaInferior titulo-id="carrito-titulo" ancho="680px" @cerrar="cerrar">
+    <template #cabecera>
+      <header class="flex items-center justify-between gap-4 border-b border-tinta/12 px-5 pt-2.5 pb-3 sm:px-7 sm:pt-5 sm:pb-4">
+        <div class="min-w-0">
           <!-- Mesa o domicilio: el cliente sabe desde el título a dónde va su pedido. -->
-          <p class="mb-1.5 text-[11px] font-semibold tracking-[0.16em] text-marca/60 uppercase">
-            {{ carrito.mesaNombre || "Domicilio" }}
-          </p>
-          <h2 class="font-display text-[28px] leading-none font-light text-marca sm:text-[34px]">{{ directo ? "Su pedido" : "Tu pedido" }}</h2>
+          <p class="text-[13px] font-semibold text-(--texto-2)">{{ carrito.mesaNombre || "Domicilio" }}</p>
+          <h2 id="carrito-titulo" class="mt-0.5 font-display text-[26px] leading-[1.05] font-light text-marca sm:text-[32px]">{{ titulo }}</h2>
         </div>
         <button
-          @click="emit('cerrar')"
-          aria-label="Cerrar"
-          class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border border-marca/15 text-marca transition-colors hover:bg-marca hover:text-lienzo"
+          type="button" aria-label="Cerrar" @click="cerrar"
+          class="pulsa grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-tinta/8 text-tinta"
         >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none" />
           </svg>
         </button>
       </header>
+    </template>
 
-      <!-- Cuerpo desplazable -->
-      <div class="flex-1 overflow-y-auto overscroll-contain px-5 pt-2 pb-5 sm:px-7 sm:pb-6">
+    <div class="px-5 pb-5 sm:px-7 sm:pb-6">
+      <!-- Pedido directo: ya está en cocina -->
+      <div v-if="enCocina" class="py-8 text-center">
+        <span class="sello mx-auto grid size-20 place-items-center rounded-full bg-marca text-lienzo" aria-hidden="true">
+          <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7" /></svg>
+        </span>
+        <h3 ref="tituloPaso" tabindex="-1" class="mt-5 font-display text-[30px] leading-tight font-light text-marca outline-none">
+          Su pedido ya está en cocina
+        </h3>
+        <p class="mx-auto mt-2.5 max-w-80 text-[16px] leading-snug text-(--texto-2)">
+          Su mesero ya lo sabe. Si quiere algo más, puede volver a pedir desde aquí.
+        </p>
+        <p v-if="enCocina.total != null" class="mt-4 text-[17px] font-semibold text-tinta">
+          <template v-if="enCocina.pedido">Pedido #{{ enCocina.pedido }} · </template>{{ moneda.format(enCocina.total) }}
+        </p>
+      </div>
 
-        <!-- Pedido directo: ya está en cocina -->
-        <div v-if="enCocina" class="py-8 text-center">
-          <span class="mx-auto grid size-20 place-items-center rounded-full bg-marca text-lienzo" aria-hidden="true">
-            <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7" /></svg>
-          </span>
-          <h3 ref="tituloEnCocina" tabindex="-1" class="mt-5 font-display text-[32px] leading-tight font-light text-marca outline-none">
-            Su pedido ya está en cocina
-          </h3>
-          <p class="mx-auto mt-2.5 max-w-80 text-[15px] leading-snug text-marca/75">
-            Su mesero ya lo sabe. Si quiere algo más, puede volver a pedir desde aquí.
+      <!-- Ya lo leyó el mesero, o ya se mandó por WhatsApp -->
+      <div v-else-if="entregado" class="py-8 text-center">
+        <span class="sello mx-auto grid size-20 place-items-center rounded-full bg-marca text-lienzo" aria-hidden="true">
+          <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7" /></svg>
+        </span>
+        <h3 ref="tituloPaso" tabindex="-1" class="mt-5 font-display text-[30px] leading-tight font-light text-marca outline-none">
+          Todo listo
+        </h3>
+        <p class="mx-auto mt-2.5 max-w-80 text-[16px] leading-snug text-(--texto-2)">
+          {{ modo === "lugar"
+            ? "Su mesero tiene su pedido. Si quiere algo más, puede armar otro."
+            : "El restaurante le confirma por WhatsApp. Si quiere algo más, puede armar otro pedido." }}
+        </p>
+      </div>
+
+      <!-- QR generado -->
+      <div v-else-if="qrDataUrl" class="py-5 text-center">
+        <h3 ref="tituloPaso" tabindex="-1" class="mx-auto max-w-80 text-[18px] leading-snug font-semibold text-balance text-tinta outline-none">
+          {{ modo === "lugar"
+            ? "Muestre este código a su mesero para que lo escanee"
+            : "Guarde el código y envíelo por WhatsApp" }}
+        </h3>
+        <img
+          :src="qrDataUrl" alt="Código QR de su pedido"
+          class="mx-auto mt-4 rounded-foto bg-white [image-rendering:pixelated]"
+          :class="modo === 'lugar' ? 'w-full max-w-[300px]' : 'size-52'"
+        />
+
+        <!-- Domicilio: dos pasos numerados. WhatsApp solo admite texto en
+             su enlace, así que la imagen la adjunta el cliente — por eso
+             el orden importa y se muestra como una secuencia, no como dos
+             botones sueltos entre los que hay que adivinar. -->
+        <template v-if="modo !== 'lugar'">
+          <p class="mx-auto mt-3 max-w-80 text-[15px] leading-snug text-(--texto-2)">
+            Sus datos ya van escritos en el mensaje.
           </p>
-          <p v-if="enCocina.total != null" class="mt-4 text-[17px] font-semibold text-marca">
-            <template v-if="enCocina.pedido">Pedido #{{ enCocina.pedido }} · </template>{{ moneda.format(enCocina.total) }}
+          <div class="mx-auto mt-4 grid max-w-80 gap-2.5">
+            <button type="button" @click="descargarQr" class="boton-claro">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" stroke-linecap="round" />
+              </svg>
+              1. Descargar el código
+            </button>
+
+            <a v-if="enlaceWhatsApp" :href="enlaceWhatsApp" target="_blank" rel="noopener" class="boton-directo">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <path d="M12 2a10 10 0 00-8.5 15.2L2 22l4.9-1.5A10 10 0 1012 2zm5.4 14.2c-.2.6-1.3 1.2-1.8 1.3-.5.1-1 .1-3.3-.7-2.8-1.1-4.6-4-4.7-4.2-.1-.2-1.1-1.5-1.1-2.9 0-1.4.7-2 1-2.3.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5.2.5.7 1.8.8 1.9.1.1.1.3 0 .5-.1.2-.2.3-.3.5-.2.2-.3.3-.1.6.2.3.9 1.5 2 2.4 1.4 1.2 2.5 1.6 2.8 1.7.3.1.5.1.7-.1.2-.2.8-.9 1-1.2.2-.3.4-.2.7-.1.3.1 1.8.9 2.1 1 .3.1.5.2.6.3.1.2.1.9-.1 1.5z" />
+              </svg>
+              2. Enviar por WhatsApp
+            </a>
+
+            <!-- El panel nativo adjunta la imagen solo, pero únicamente
+                 existe sobre HTTPS. Se ofrece como atajo cuando el
+                 navegador de verdad puede cumplirlo — nunca como el
+                 camino principal, que debe funcionar siempre. -->
+            <button
+              v-if="compartirDisponible"
+              type="button" @click="compartirPorWhatsApp" :disabled="compartiendo"
+              class="min-h-11 cursor-pointer text-[15px] font-semibold text-marca underline underline-offset-4 disabled:opacity-50"
+            >
+              {{ compartiendo ? "Abriendo…" : "O comparta el código directamente" }}
+            </button>
+          </div>
+
+          <p class="mx-auto mt-3 max-w-80 text-[14px] leading-snug text-(--texto-2)">
+            Si la descarga no funciona en su teléfono, mantenga presionada la imagen para
+            guardarla y adjúntela en el chat.
           </p>
-          <button
-            @click="emit('cerrar')"
-            class="mx-auto mt-7 flex min-h-14 w-full max-w-80 cursor-pointer items-center justify-center rounded-full bg-marca text-[13px] font-semibold tracking-[0.06em] text-lienzo uppercase transition-transform active:scale-[0.98]"
-          >Volver al menú</button>
-        </div>
+          <p v-if="avisoCompartir" role="alert" class="mx-auto mt-3 max-w-80 text-[14px] leading-snug font-semibold text-tinta">{{ avisoCompartir }}</p>
+        </template>
+      </div>
 
-        <!-- QR generado -->
-        <div v-else-if="qrDataUrl" class="py-6 text-center">
-          <img :src="qrDataUrl" alt="QR del pedido" class="mx-auto size-56 rounded-foto" />
-
-          <p v-if="modo === 'lugar'" class="mt-5 text-base text-marca">
-            Muéstrale esto a tu mesero para que lo escanee.
-          </p>
-          <!-- Domicilio: dos pasos numerados. WhatsApp solo admite texto en
-               su enlace, así que la imagen la adjunta el cliente — por eso
-               el orden importa y se muestra como una secuencia, no como dos
-               botones sueltos entre los que hay que adivinar. -->
-          <template v-else>
-            <p class="mx-auto mt-5 max-w-80 text-[15px] leading-snug text-marca">
-              Guarda el código y envíalo por WhatsApp. Tus datos ya van escritos en el mensaje.
-            </p>
-
-            <div class="mx-auto mt-5 grid max-w-80 gap-2.5">
-              <button
-                @click="descargarQr"
-                class="flex min-h-13 items-center justify-center gap-2.5 rounded-full border-2 border-marca px-6 text-sm font-semibold tracking-[0.06em] text-marca uppercase transition-transform active:scale-[0.98]"
-              >
-                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5" stroke-linecap="round" stroke-linejoin="round" />
-                  <path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" stroke-linecap="round" />
-                </svg>
-                1 · Descargar el código
-              </button>
-
-              <a
-                v-if="enlaceWhatsApp"
-                :href="enlaceWhatsApp" target="_blank" rel="noopener"
-                class="flex min-h-13 items-center justify-center gap-2.5 rounded-full bg-marca px-6 text-sm font-semibold tracking-[0.06em] text-lienzo uppercase transition-transform active:scale-[0.98]"
-              >
-                <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
-                  <path d="M12 2a10 10 0 00-8.5 15.2L2 22l4.9-1.5A10 10 0 1012 2zm5.4 14.2c-.2.6-1.3 1.2-1.8 1.3-.5.1-1 .1-3.3-.7-2.8-1.1-4.6-4-4.7-4.2-.1-.2-1.1-1.5-1.1-2.9 0-1.4.7-2 1-2.3.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5.2.5.7 1.8.8 1.9.1.1.1.3 0 .5-.1.2-.2.3-.3.5-.2.2-.3.3-.1.6.2.3.9 1.5 2 2.4 1.4 1.2 2.5 1.6 2.8 1.7.3.1.5.1.7-.1.2-.2.8-.9 1-1.2.2-.3.4-.2.7-.1.3.1 1.8.9 2.1 1 .3.1.5.2.6.3.1.2.1.9-.1 1.5z" />
-                </svg>
-                2 · Enviar por WhatsApp
-              </a>
-
-              <!-- El panel nativo adjunta la imagen solo, pero únicamente
-                   existe sobre HTTPS. Se ofrece como atajo cuando el
-                   navegador de verdad puede cumplirlo — nunca como el
-                   camino principal, que debe funcionar siempre. -->
-              <button
-                v-if="compartirDisponible"
-                @click="compartirPorWhatsApp" :disabled="compartiendo"
-                class="min-h-11 cursor-pointer text-[13px] font-semibold text-marca underline-offset-2 hover:underline disabled:opacity-50"
-              >
-                {{ compartiendo ? "Abriendo…" : "O compartir el código directamente" }}
-              </button>
-            </div>
-
-            <p class="mx-auto mt-3 max-w-80 text-[12.5px] leading-snug text-marca/60">
-              Si la descarga no funciona en tu teléfono, mantén presionada la imagen de arriba
-              para guardarla. Después adjúntala en el chat.
-            </p>
-
-            <p v-if="avisoCompartir" class="mt-3 text-[13px] text-marca/70">{{ avisoCompartir }}</p>
-          </template>
-
-          <p class="mt-2 text-[11px] text-marca/50">{{ textoQr.length }} caracteres codificados</p>
-        </div>
-
-        <!-- Formulario de entrega: va ANTES del QR (SPEC-002). Sin nombre y
-             dirección no hay domicilio posible, así que ambos son
-             obligatorios. Quedan guardados en este teléfono para la próxima. -->
-        <div v-else-if="pidiendoDatos" class="py-6">
-          <h3 class="font-display text-[26px] leading-none font-light text-marca">¿A dónde lo llevamos?</h3>
-          <p class="mt-2 text-[14px] leading-snug text-marca/65">
-            Estos datos van escritos en el mensaje de WhatsApp. Los guardamos en tu teléfono
-            para que la próxima vez no los tengas que escribir.
-          </p>
-
-          <label for="entrega-nombre" class="mt-6 mb-2 block text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">
-            Nombre de quien recibe
-          </label>
+      <!-- Formulario de entrega: va ANTES del QR (SPEC-002). Sin nombre,
+           teléfono y dirección no hay domicilio posible. Quedan guardados en
+           este teléfono para la próxima. -->
+      <form v-else-if="pidiendoDatos" id="datos-entrega" novalidate class="grid gap-4 py-5" @submit.prevent="confirmarDatosEntrega">
+        <div>
+          <label for="entrega-nombre" class="rotulo">Nombre de quien recibe</label>
           <input
             id="entrega-nombre" v-model="entrega.nombre" type="text" maxlength="80"
-            autocomplete="name" placeholder="Tu nombre"
-            class="w-full rounded-[14px] border border-marca/15 bg-white px-4 py-3.5 text-[15px] text-tinta outline-none placeholder:text-marca/35 focus:border-marca"
+            autocomplete="name" class="campo"
+            :aria-invalid="!!errorEntrega.nombre" aria-describedby="falta-nombre"
           />
-
-          <label for="entrega-telefono" class="mt-5 mb-2 block text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">
-            Teléfono
-          </label>
-          <input
-            id="entrega-telefono" v-model="entrega.telefono" type="tel" maxlength="20"
-            autocomplete="tel" inputmode="tel" placeholder="320 123 4567"
-            class="w-full rounded-[14px] border border-marca/15 bg-white px-4 py-3.5 text-[15px] text-tinta outline-none placeholder:text-marca/35 focus:border-marca"
-          />
-          <p class="mt-1.5 text-[12px] leading-snug text-tinta/50">
-            Para llamarte si no encontramos la dirección.
-          </p>
-
-          <label for="entrega-direccion" class="mt-5 mb-2 block text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">
-            Dirección exacta
-          </label>
-          <textarea
-            id="entrega-direccion" v-model="entrega.direccion" maxlength="200" rows="3"
-            autocomplete="street-address"
-            placeholder="Calle, número, barrio, apartamento, punto de referencia…"
-            class="w-full resize-y rounded-[14px] border border-marca/15 bg-white px-4 py-3.5 text-[15px] leading-relaxed text-tinta outline-none placeholder:text-marca/35 focus:border-marca"
-          ></textarea>
-
-          <p v-if="errorEntrega" class="mt-3 text-[13px] font-semibold text-alerta">{{ errorEntrega }}</p>
-
-          <!-- Desde SPEC-019 estos datos SI se guardan en el servidor del
-               restaurante. La Ley 1581 exige informarlo al titular; antes no
-               hacia falta porque no salian de este navegador. -->
-          <p class="mt-4 text-[11.5px] leading-snug text-tinta/45">
-            Guardamos tu nombre, teléfono y dirección para que no tengas que escribirlos
-            la próxima vez. Puedes pedir que los borremos cuando quieras.
-          </p>
-
-          <div class="mt-6 grid gap-2.5 sm:grid-cols-2">
-            <button
-              @click="pidiendoDatos = false; modo = null"
-              class="min-h-13 cursor-pointer rounded-full border border-marca/20 text-[13px] font-semibold tracking-[0.06em] text-marca uppercase transition-colors hover:border-marca"
-            >Volver</button>
-            <button
-              @click="confirmarDatosEntrega"
-              class="min-h-13 cursor-pointer rounded-full bg-marca text-[13px] font-semibold tracking-[0.06em] text-lienzo uppercase transition-transform active:scale-[0.98]"
-            >Generar el código</button>
-          </div>
+          <p id="falta-nombre" class="falta">{{ errorEntrega.nombre }}</p>
         </div>
 
-        <template v-else>
-          <div v-if="carrito.items.length === 0" class="py-14 text-center text-marca">
-            <b class="mb-2 block font-display text-2xl font-light">Tu pedido está vacío</b>
-            <span class="text-[15px] opacity-65">Agrega platos del menú con el botón +</span>
-          </div>
+        <div>
+          <label for="entrega-telefono" class="rotulo">Teléfono</label>
+          <input
+            id="entrega-telefono" v-model="entrega.telefono" type="tel" maxlength="20"
+            autocomplete="tel" inputmode="tel" class="campo"
+            :aria-invalid="!!errorEntrega.telefono" aria-describedby="falta-telefono ayuda-telefono"
+          />
+          <p id="falta-telefono" class="falta">{{ errorEntrega.telefono }}</p>
+          <p id="ayuda-telefono" class="mt-1.5 text-[14px] leading-snug text-(--texto-2)">
+            Para llamarle si no encontramos la dirección.
+          </p>
+        </div>
 
-          <ul v-else :inert="listaFija" :class="{ 'opacity-60': listaFija }">
-            <li
-              v-for="item in carrito.items"
-              :key="item.plato.id"
-              class="grid grid-cols-[64px_1fr] gap-3.5 border-b border-marca/15 py-4.5 last:border-b-0 sm:grid-cols-[76px_1fr] sm:gap-4 sm:py-5.5"
-              :class="{ 'bg-alerta/5': !item.plato.disponible }"
-            >
+        <div>
+          <label for="entrega-direccion" class="rotulo">Dirección exacta</label>
+          <textarea
+            id="entrega-direccion" v-model="entrega.direccion" maxlength="200" rows="3"
+            autocomplete="street-address" placeholder="Calle, número, barrio, apartamento, punto de referencia"
+            class="campo resize-y leading-snug"
+            :aria-invalid="!!errorEntrega.direccion" aria-describedby="falta-direccion"
+          ></textarea>
+          <p id="falta-direccion" class="falta">{{ errorEntrega.direccion }}</p>
+        </div>
+
+        <!-- Desde SPEC-019 estos datos SÍ se guardan en el servidor del
+             restaurante. La Ley 1581 exige informarlo al titular; antes no
+             hacía falta porque no salían de este navegador. -->
+        <p class="text-[14px] leading-snug text-(--texto-2)">
+          Guardamos su nombre, teléfono y dirección para que no tenga que escribirlos la próxima
+          vez. Puede pedir que los borremos cuando quiera.
+        </p>
+      </form>
+
+      <template v-else>
+        <div v-if="carrito.items.length === 0" class="py-12 text-center">
+          <b class="mb-2 block font-display text-2xl font-light text-marca">Su pedido está vacío</b>
+          <p class="text-[16px] text-(--texto-2)">Agregue platos de la carta con el botón +</p>
+          <button type="button" @click="cerrar" class="boton-claro mx-auto mt-6 max-w-60">Ver la carta</button>
+        </div>
+
+        <ul v-else :inert="listaFija" :class="{ 'opacity-60': listaFija }">
+          <li
+            v-for="item in carrito.items"
+            :key="item.plato.id"
+            class="border-b border-tinta/12 py-3.5 last:border-b-0"
+          >
+            <div class="grid grid-cols-[60px_1fr] gap-x-3.5 sm:grid-cols-[72px_1fr]">
               <img
-                v-if="item.plato.foto" :src="item.plato.foto" :alt="item.plato.nombre"
-                class="size-16 rounded-[14px] object-cover sm:size-19"
+                v-if="item.plato.foto" :src="item.plato.foto" alt=""
+                class="size-15 rounded-[14px] object-cover sm:size-18"
+                :class="{ 'opacity-70 grayscale-[0.75]': !item.plato.disponible }"
               />
-              <div v-else class="grid size-16 place-items-center rounded-[14px] bg-marca-suave font-display text-2xl text-marca sm:size-19">
+              <div v-else aria-hidden="true" class="grid size-15 place-items-center rounded-[14px] bg-marca-suave font-display text-2xl text-(--inicial) sm:size-18">
                 {{ item.plato.nombre.charAt(0) }}
               </div>
 
               <div class="min-w-0">
                 <div class="flex items-start justify-between gap-3">
-                  <h3 class="text-[15px] leading-tight font-medium tracking-[0.03em] uppercase sm:text-base">
-                    {{ item.plato.nombre }}
-                  </h3>
-                  <span class="shrink-0 text-[15px] font-medium whitespace-nowrap text-marca">
+                  <h3 class="min-w-0 text-[16px] leading-tight font-semibold break-words text-tinta">{{ item.plato.nombre }}</h3>
+                  <span class="shrink-0 text-[16px] leading-tight font-semibold whitespace-nowrap text-tinta">
                     {{ moneda.format(item.plato.precio * item.cantidad) }}
                   </span>
                 </div>
+                <p v-if="!item.plato.disponible" class="mt-1 text-[14px] font-semibold text-alerta">
+                  {{ config["texto-plato-agotado"] || "Agotado hoy" }}
+                </p>
+                <p v-if="resumenDe(item) && abierto !== item.plato.id" class="mt-1 text-[14px] leading-snug break-words text-(--texto-2)">
+                  {{ resumenDe(item) }}
+                </p>
 
-                <!-- Etiquetas rápidas: dan datos limpios a las estaciones -->
-                <div class="mt-3 flex flex-wrap gap-1.5">
+                <div class="mt-1 flex items-center justify-between gap-2">
+                  <!-- `-ml-2`: el texto queda en la línea del nombre y el toque, de 44 px. -->
                   <button
-                    v-for="obs in (item.plato.observaciones ?? observacionesRapidas)" :key="obs.id"
-                    @click="carrito.alternarObservacion(item.plato.id, obs.texto)"
-                    class="cursor-pointer rounded-full border px-3 py-2 text-[11px] font-semibold tracking-[0.06em] uppercase transition-colors"
-                    :class="item.observaciones.includes(obs.texto)
-                      ? 'border-marca bg-marca text-lienzo'
-                      : 'border-marca/15 text-marca hover:border-marca'"
-                  >{{ obs.texto }}</button>
-                </div>
+                    type="button"
+                    :aria-expanded="abierto === item.plato.id"
+                    :aria-controls="`indicaciones-${item.plato.id}`"
+                    :aria-label="`Indicaciones de ${item.plato.nombre}`"
+                    @click="abierto = abierto === item.plato.id ? null : item.plato.id"
+                    class="pulsa -ml-2 inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full px-2 text-[14px] font-semibold text-marca"
+                  >
+                    Indicaciones
+                    <svg
+                      viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+                      class="transition-transform duration-200" :class="{ 'rotate-180': abierto === item.plato.id }"
+                    ><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none" /></svg>
+                  </button>
 
-                <input
-                  v-model="item.nota" type="text" maxlength="80"
-                  placeholder="Otra indicación para este plato…"
-                  class="mt-2.5 w-full border-b border-marca/15 bg-transparent py-2 text-sm text-tinta outline-none placeholder:text-marca/40 focus:border-marca"
-                />
-
-                <div class="mt-3.5 inline-flex items-center gap-0.5 rounded-full border border-marca/15 p-0.5">
-                  <button
-                    @click="carrito.cambiarCantidad(item.plato.id, -1)"
-                    aria-label="Quitar uno"
-                    class="grid size-11.5 cursor-pointer place-items-center rounded-full text-[17px] font-semibold text-[#8A3B18] transition-colors hover:bg-marca-suave"
-                  >−</button>
-                  <span class="min-w-7.5 text-center text-[15px] font-semibold">{{ item.cantidad }}</span>
-                  <button
-                    @click="carrito.cambiarCantidad(item.plato.id, 1)"
-                    aria-label="Agregar uno"
-                    class="grid size-11.5 cursor-pointer place-items-center rounded-full text-[17px] font-semibold text-marca transition-colors hover:bg-marca-suave"
-                  >+</button>
+                  <div class="inline-flex items-center rounded-full bg-tinta/8" role="group" :aria-label="`Cantidad de ${item.plato.nombre}`">
+                    <button
+                      type="button" @click="restar(item)"
+                      :aria-label="item.cantidad > 1 ? `Quitar uno de ${item.plato.nombre}` : `Quitar ${item.plato.nombre} del pedido`"
+                      class="pulsa grid size-11 cursor-pointer place-items-center rounded-full text-tinta"
+                    >
+                      <svg v-if="item.cantidad > 1" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" /></svg>
+                      <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5" /></svg>
+                    </button>
+                    <span class="min-w-6 text-center text-[16px] font-semibold tabular-nums" aria-live="polite">{{ item.cantidad }}</span>
+                    <button
+                      type="button" @click="carrito.cambiarCantidad(item.plato.id, 1)"
+                      :disabled="!item.plato.disponible"
+                      :aria-label="`Agregar uno de ${item.plato.nombre}`"
+                      class="pulsa grid size-11 cursor-pointer place-items-center rounded-full text-tinta disabled:opacity-40"
+                    >
+                      <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M5 12h14M12 5v14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" /></svg>
+                    </button>
+                  </div>
                 </div>
               </div>
-            </li>
-          </ul>
+            </div>
 
-          <p
-            v-if="tieneAgotados"
-            class="mt-4 rounded-xl bg-alerta/10 px-3.5 py-2.5 text-[13px] font-semibold text-alerta"
-          >
-            <template v-if="!directo">{{ nombresAgotados }} se agotó. Quita {{ nombresAgotados }} del pedido para generar el código.</template>
-            <template v-else>
-              Se agotó: {{ nombresAgotados }}.
-              <button
-                @click="carrito.quitarAgotados()"
-                class="mt-1.5 flex min-h-11 w-full cursor-pointer items-center justify-center rounded-full border border-alerta px-4 text-[14px] font-semibold"
-              >Quitarlo y seguir con lo demás</button>
-            </template>
-          </p>
+            <!-- Etiquetas rápidas: dan datos limpios a las estaciones. -->
+            <div v-if="abierto === item.plato.id" :id="`indicaciones-${item.plato.id}`" class="abre pt-2.5 pb-1">
+              <div v-if="etiquetasDe(item).length" class="flex flex-wrap gap-2" role="group" :aria-label="`Cómo quiere ${item.plato.nombre}`">
+                <button
+                  v-for="obs in etiquetasDe(item)" :key="obs.id"
+                  type="button"
+                  :aria-pressed="item.observaciones.includes(obs.texto)"
+                  @click="carrito.alternarObservacion(item.plato.id, obs.texto)"
+                  class="pulsa inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-4 text-[14px] font-semibold"
+                  :class="item.observaciones.includes(obs.texto)
+                    ? 'border-marca bg-marca text-lienzo'
+                    : 'border-tinta/35 text-tinta'"
+                >
+                  <svg v-if="item.observaciones.includes(obs.texto)" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12l5 5L20 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  {{ obs.texto }}
+                </button>
+              </div>
+              <label :for="`nota-${item.plato.id}`" class="rotulo mt-3">Otra indicación</label>
+              <input :id="`nota-${item.plato.id}`" v-model="item.nota" type="text" maxlength="80" enterkeyhint="done" class="campo" @keydown.enter="$event.target.blur()" />
+            </div>
+          </li>
+        </ul>
 
-          <div v-if="carrito.items.length" class="mt-6.5 border-t border-marca/15 pt-6">
-            <label for="comentario" class="mb-3 block text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">
-              Comentario para la cocina
-            </label>
-            <textarea
-              id="comentario" v-model="carrito.comentario" maxlength="200"
-              placeholder="Alergias, preferencias, algo que debamos saber…"
-              class="min-h-21 w-full resize-y rounded-[14px] border border-marca/15 bg-white px-4 py-3.5 text-[15px] leading-relaxed text-tinta outline-none placeholder:text-marca/40 focus:border-marca"
-            ></textarea>
-            <span class="mt-1.5 block text-right text-xs text-marca/55">{{ carrito.comentario.length }} / 200</span>
-          </div>
-
-          <p v-if="error" class="mt-4 text-sm text-alerta">{{ error }}</p>
-        </template>
-      </div>
-
-      <!-- Pie fijo -->
-      <footer
-        v-if="!qrDataUrl && !pidiendoDatos && !enCocina && carrito.items.length"
-        class="shrink-0 border-t border-marca/15 bg-lienzo px-5 pt-4 pb-[calc(1.125rem+env(safe-area-inset-bottom))] sm:px-7 sm:pt-5 sm:pb-[calc(1.375rem+env(safe-area-inset-bottom))]"
-      >
-        <div class="mb-4 flex items-baseline justify-between">
-          <span class="text-xs font-semibold tracking-[0.14em] text-marca/65 uppercase">Total</span>
-          <b class="text-[25px] font-medium text-marca sm:text-[28px]">{{ moneda.format(carrito.totalPrecio) }}</b>
+        <div v-if="quitado" role="status" class="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-tinta/8 py-1 pr-2 pl-4 text-[15px]">
+          <span class="min-w-0 truncate">Quitó {{ quitado.item.plato.nombre }}</span>
+          <button type="button" @click="deshacerQuitar" class="min-h-11 shrink-0 cursor-pointer px-3 font-semibold text-marca underline underline-offset-4">Deshacer</button>
         </div>
 
-        <!-- ===== Pedido directo desde la mesa (SPEC-028 §C) ===== -->
-        <template v-if="directo">
-          <p v-if="errorEnvio" role="alert" class="mb-3 rounded-2xl bg-alerta/10 px-4 py-3 text-[14px] leading-snug font-semibold text-alerta">
-            {{ errorEnvio }}
-          </p>
+        <div v-if="tieneAgotados && !listaFija" role="status" class="mt-3 rounded-2xl bg-alerta/10 px-4 py-3 text-[15px] leading-snug text-tinta">
+          <strong class="font-semibold text-alerta">Se agotó: {{ nombresAgotados }}.</strong>
+          <button type="button" @click="carrito.quitarAgotados()" class="boton-claro mt-2.5">
+            {{ carrito.itemsAgotados.length > 1 ? "Quitarlos" : "Quitarlo" }}{{ carrito.itemsAgotados.length < carrito.items.length ? " y seguir con lo demás" : "" }}
+          </button>
+        </div>
 
-          <!-- No se supo si llegó: reintentar manda lo mismo, sin duplicar. -->
+        <div v-if="carrito.items.length && !listaFija" class="mt-2 border-t border-tinta/12 pt-4">
+          <label for="comentario" class="rotulo">Comentario para la cocina</label>
+          <textarea
+            id="comentario" v-model="carrito.comentario" maxlength="200" rows="2"
+            placeholder="Alergias, preferencias, algo que debamos saber"
+            class="campo resize-y leading-snug"
+          ></textarea>
+          <!-- El contador solo cuando importa: cerca del tope. -->
+          <p v-if="carrito.comentario.length > 150" class="mt-1 text-right text-[13px] text-(--texto-2)">{{ carrito.comentario.length }} de 200</p>
+        </div>
+
+        <p v-if="carrito.items.length && ayudaFinal" class="mt-4 text-[14px] leading-snug text-(--texto-2)">{{ ayudaFinal }}</p>
+      </template>
+    </div>
+
+    <!-- ===== Pie: lo que sigue, siempre a la vista ===== -->
+    <template #pie>
+      <div v-if="!hayLista || carrito.items.length || carrito.envio" class="border-t border-tinta/12 px-5 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:px-7 sm:pt-4 sm:pb-5">
+        <button v-if="enCocina || entregado" type="button" @click="cerrar" class="boton-directo">Volver a la carta</button>
+        <button v-if="entregado" type="button" @click="entregado = false" class="mt-1 min-h-11 w-full cursor-pointer text-[15px] font-semibold text-marca">
+          No, volver al código
+        </button>
+
+        <div v-else-if="!enCocina && qrDataUrl" class="grid grid-cols-2 gap-2.5">
+          <button type="button" @click="cambiarPedido" class="boton-claro">Cambiar algo</button>
+          <!-- En domicilio lo principal es enviarlo por WhatsApp, arriba. -->
+          <button type="button" @click="marcarEntregado" :class="modo === 'lugar' ? 'boton-directo' : 'boton-claro'">
+            {{ modo === "lugar" ? "Ya lo escanearon" : "Ya lo envié" }}
+          </button>
+        </div>
+
+        <template v-else-if="!enCocina && pidiendoDatos">
+          <p v-if="error" role="alert" class="aviso-error">{{ error }}</p>
+          <div class="grid grid-cols-[1fr_1.8fr] gap-2.5">
+            <button type="button" @click="pidiendoDatos = false; modo = null; error = null" class="boton-claro">Volver</button>
+            <button type="submit" form="datos-entrega" :disabled="generando" class="boton-directo">
+              {{ generando ? "Generando…" : "Generar el código" }}
+            </button>
+          </div>
+        </template>
+
+        <template v-else-if="hayLista && (carrito.items.length || carrito.envio)">
+          <div v-if="!carrito.envio" class="mb-2.5 flex items-baseline justify-between gap-3">
+            <span class="text-[15px] text-(--texto-2)">Total, {{ unidades(carrito.totalUnidades) }}</span>
+            <b class="text-[22px] leading-none font-semibold text-tinta tabular-nums">{{ moneda.format(carrito.totalPrecio) }}</b>
+          </div>
+
+          <!-- No se supo si llegó: reintentar manda lo mismo, sin duplicar. Va
+               primero que todo: mientras no se resuelva, no hay otro pedido. -->
           <template v-if="sinRespuesta">
-            <p role="alert" class="mb-3 rounded-2xl bg-alerta/10 px-4 py-3 text-[14px] leading-snug text-tinta">
-              <strong class="block text-[15px] font-semibold text-alerta">Se fue la conexión al enviar</strong>
-              Toque «Reintentar». Si su pedido ya había llegado, no se repite.
+            <p role="alert" class="mb-3 rounded-2xl bg-alerta/10 px-4 py-3 text-[15px] leading-snug text-tinta">
+              <strong class="block text-[16px] font-semibold text-alerta">Se fue la conexión al enviar</strong>
+              Su pedido está guardado. Toque «Reintentar»: si ya había llegado, no se repite.
             </p>
-            <button @click="enviar" class="boton-directo">
+            <button type="button" @click="enviar" class="boton-directo">
               Reintentar · {{ moneda.format(carrito.envio.total) }}
             </button>
           </template>
 
-          <button v-else-if="carrito.enviando" disabled class="boton-directo opacity-70" aria-live="polite">
-            Enviando a cocina…
+          <template v-else-if="carrito.enviando">
+            <button type="button" disabled class="boton-directo boton-directo--ocupado" aria-live="polite">
+              <span class="giro" aria-hidden="true"></span>
+              Enviando a cocina…
+            </button>
+            <p class="mt-2.5 text-center text-[14px] leading-snug text-(--texto-2)">Con poca señal puede tardar unos segundos.</p>
+          </template>
+
+          <button v-else-if="averiguando" type="button" disabled class="boton-directo boton-directo--ocupado">
+            <span class="giro" aria-hidden="true"></span>
+            Un momento…
           </button>
 
-          <!-- Mesa sin habilitar: se dice y se resuelve ahí mismo. -->
-          <div v-else-if="!habilitada">
-            <div role="status" class="mb-3">
-              <p class="text-[17px] leading-snug font-semibold text-marca">
-                {{ vivo.fase === "nada" ? "Llame al mesero para que le habilite el pedido" : vivo.textoFase }}
-              </p>
-              <p class="mt-1 text-[14px] leading-snug text-marca/75">
-                {{ vivo.fase === "nada"
-                  ? "Lo que escogió queda guardado aquí mientras tanto."
-                  : "Cuando le habilite el pedido, aquí mismo podrá enviarlo a cocina." }}
-              </p>
+          <!-- ===== Pedido directo desde la mesa (SPEC-028 §C) ===== -->
+          <template v-else-if="directo">
+            <p v-if="errorEnvio" role="alert" class="aviso-error">{{ errorEnvio }}</p>
+
+            <!-- Mesa sin habilitar: se dice y se resuelve ahí mismo. -->
+            <div v-if="!habilitada">
+              <div role="status" class="mb-3">
+                <p class="text-[17px] leading-snug font-semibold text-tinta">
+                  {{ vivo.fase === "nada" ? "Llame al mesero para que le habilite el pedido" : vivo.textoFase }}
+                </p>
+                <p class="mt-0.5 text-[14px] leading-snug text-(--texto-2)">
+                  {{ vivo.fase === "nada"
+                    ? "Lo que escogió queda guardado aquí mientras tanto."
+                    : "Cuando le habilite el pedido, aquí mismo podrá enviarlo a cocina." }}
+                </p>
+              </div>
+              <p v-if="vivo.errorLlamado" role="alert" class="aviso-error">{{ vivo.errorLlamado }}</p>
+              <button
+                v-if="vivo.fase === 'nada'"
+                type="button" @click="vivo.llamar('atencion')" :disabled="!!vivo.llamando"
+                class="boton-directo"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
+                {{ vivo.llamando ? "Avisando…" : "Llamar al mesero" }}
+              </button>
             </div>
-            <p v-if="vivo.errorLlamado" role="alert" class="mb-3 text-[14px] leading-snug font-semibold text-alerta">{{ vivo.errorLlamado }}</p>
+
+            <!-- Última mirada antes de enviar. -->
+            <div
+              v-else-if="confirmando"
+              ref="cajaConfirmar" tabindex="-1" role="group" aria-labelledby="confirmar-envio"
+              class="outline-none"
+            >
+              <p id="confirmar-envio" class="mb-3 text-[17px] leading-snug font-semibold text-tinta">
+                ¿Enviamos {{ unidades(carrito.totalUnidades) }} a cocina?
+              </p>
+              <div class="grid grid-cols-[1fr_1.8fr] gap-2.5">
+                <button type="button" @click="confirmando = false" class="boton-claro">Revisar</button>
+                <button type="button" @click="enviar" :disabled="tieneAgotados" class="boton-directo">Sí, enviar</button>
+              </div>
+            </div>
+
+            <template v-else>
+              <p v-if="recienHabilitada" role="status" class="mb-3 rounded-2xl bg-marca-suave px-4 py-2.5 text-[15px] leading-snug font-semibold text-(--sobre-suave)">
+                ¡Listo! Su mesa ya puede pedir. Revise y envíe.
+              </p>
+              <button type="button" @click="pedirConfirmacion" :disabled="tieneAgotados" class="boton-directo">Enviar a cocina</button>
+            </template>
+          </template>
+
+          <!-- Ya no se pregunta «en el local o a distancia» (SPEC-027 §3): lo
+               dice por dónde entró. Por el QR de una mesa → el código para el
+               mesero, de un toque. Por el enlace general → domicilio: primero
+               los datos de entrega, luego el código y WhatsApp. -->
+          <template v-else>
+            <p v-if="error" role="alert" class="aviso-error">{{ error }}</p>
             <button
-              v-if="vivo.fase === 'nada'"
-              @click="vivo.llamar('atencion')" :disabled="!!vivo.llamando"
+              type="button"
+              @click="elegirModo(carrito.mesaCodigo ? 'lugar' : 'distancia')"
+              :disabled="generando || tieneAgotados"
               class="boton-directo"
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
-              {{ vivo.llamando ? "Avisando…" : "Llamar al mesero" }}
+              <template v-if="generando">Generando…</template>
+              <template v-else>{{ carrito.mesaCodigo ? "Generar el código" : "Continuar con la entrega" }}</template>
             </button>
-          </div>
-
-          <!-- Última mirada antes de enviar. -->
-          <div
-            v-else-if="confirmando"
-            ref="cajaConfirmar" tabindex="-1" role="group" aria-labelledby="confirmar-envio"
-            class="outline-none"
-          >
-            <p id="confirmar-envio" class="mb-3 text-[17px] leading-snug font-semibold text-marca">
-              ¿Enviamos {{ unidades(carrito.totalUnidades) }} a cocina?
-            </p>
-            <div class="grid grid-cols-[1fr_1.6fr] gap-2.5">
-              <button
-                @click="confirmando = false"
-                class="min-h-14 cursor-pointer rounded-full border border-marca/35 text-[14px] font-semibold text-marca transition-transform active:scale-[0.98]"
-              >Revisar</button>
-              <button @click="enviar" :disabled="tieneAgotados" class="boton-directo">Sí, enviar</button>
-            </div>
-          </div>
-
-          <template v-else>
-            <p v-if="recienHabilitada" role="status" class="mb-3 rounded-2xl bg-marca-suave px-4 py-3 text-[15px] leading-snug font-semibold text-marca">
-              ¡Listo! Su mesa ya puede pedir. Revise y envíe.
-            </p>
-            <button @click="pedirConfirmacion" :disabled="tieneAgotados" class="boton-directo">Enviar a cocina</button>
-            <p class="mt-3 text-center text-[13px] leading-snug text-marca/75">
-              Su pedido pasa directo a la cocina y le avisamos a su mesero.
-            </p>
           </template>
         </template>
-
-        <template v-else>
-        <!-- Ya no se pregunta «en el local o a distancia» (SPEC-027 §3): lo
-             dice por dónde entró. Por el QR de una mesa → el código para el
-             mesero, de un toque. Por el enlace general → domicilio: primero
-             los datos de entrega, luego el código y WhatsApp. -->
-        <button
-          v-if="carrito.mesaCodigo"
-          @click="elegirModo('lugar')" :disabled="generando || tieneAgotados"
-          class="flex min-h-14 w-full cursor-pointer items-center justify-center gap-2.5 rounded-full bg-marca text-[13px] font-semibold tracking-[0.06em] text-lienzo uppercase transition-transform active:scale-[0.985] disabled:opacity-40"
-        >
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-            <path d="M12 21s-7-6.1-7-11a7 7 0 0114 0c0 4.9-7 11-7 11z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" />
-            <circle cx="12" cy="10" r="2.4" stroke="currentColor" stroke-width="2" fill="none" />
-          </svg>
-          {{ generando ? "Generando…" : "Generar el código" }}
-        </button>
-
-        <button
-          v-else
-          @click="elegirModo('distancia')" :disabled="generando || tieneAgotados"
-          class="flex min-h-14 w-full cursor-pointer items-center justify-center gap-2.5 rounded-full bg-marca text-[13px] font-semibold tracking-[0.06em] text-lienzo uppercase transition-transform active:scale-[0.985] disabled:opacity-40"
-        >
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-            <path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" />
-            <circle cx="7" cy="18" r="1.6" stroke="currentColor" stroke-width="2" fill="none" />
-            <circle cx="17" cy="18" r="1.6" stroke="currentColor" stroke-width="2" fill="none" />
-          </svg>
-          {{ generando ? "Generando…" : "Continuar con la entrega" }}
-        </button>
-
-        <p class="mt-3 text-center text-[12.5px] leading-snug text-marca/65">
-          {{ carrito.mesaCodigo
-            ? "Tu mesero escanea el código en la mesa y tu pedido pasa a la cocina."
-            : "Te pedimos los datos de entrega y luego envías el código por WhatsApp para confirmar tu domicilio." }}
-        </p>
-        </template>
-      </footer>
-    </div>
-  </div>
+      </div>
+    </template>
+  </HojaInferior>
 </template>
 
 <style scoped>
-/* El botón principal del pedido directo: el mismo en cada paso, para que el
-   cliente siempre sepa dónde está lo que sigue. */
-.boton-directo {
+/* El botón principal: el mismo en cada paso, para que el cliente siempre sepa
+   dónde está lo que sigue. */
+.boton-directo,
+.boton-claro {
   display: flex;
   width: 100%;
-  min-height: 3.5rem;
+  min-height: 3.25rem;
   align-items: center;
   justify-content: center;
   gap: 0.625rem;
   border-radius: 9999px;
-  background: var(--color-marca);
-  color: var(--color-lienzo);
+  padding: 0.375rem 0.75rem;
+  text-align: center;
+  line-height: 1.2;
   font-size: 16px;
   font-weight: 600;
   cursor: pointer;
   transition: transform 100ms ease-out, opacity 150ms;
 }
-.boton-directo:active:not(:disabled) {
+.boton-directo {
+  background: var(--color-marca);
+  color: var(--color-lienzo);
+}
+.boton-claro {
+  border: 1.5px solid var(--color-marca);
+  background: var(--color-lienzo);
+  color: var(--color-marca);
+}
+:is(.boton-directo, .boton-claro):active:not(:disabled) {
   transform: scale(0.98);
 }
-.boton-directo:disabled {
+:is(.boton-directo, .boton-claro):disabled {
   cursor: default;
 }
-.boton-directo:disabled:not(.opacity-70) {
+.boton-directo:disabled:not(.boton-directo--ocupado) {
   opacity: 0.45;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .boton-directo:active:not(:disabled) {
-    transform: none;
-  }
+.pulsa {
+  transition: transform 100ms ease-out, background-color 150ms, color 150ms;
+}
+.pulsa:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.rotulo {
+  display: block;
+  margin-bottom: 0.375rem;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-tinta);
+}
+/* 16 px de letra: con menos, el iPhone amplía la página al tocar el campo. */
+.campo {
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--color-tinta) 50%, transparent);
+  border-radius: 14px;
+  background: var(--campo, #fff);
+  padding: 0.6875rem 0.875rem;
+  font-size: 16px;
+  color: var(--color-tinta);
+  outline: none;
+  transition: border-color 150ms, box-shadow 150ms;
+}
+.campo::placeholder {
+  color: var(--texto-2);
+  opacity: 1;
+}
+.campo:focus {
+  border-color: var(--color-marca);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-marca) 30%, transparent);
+}
+.campo[aria-invalid="true"] {
+  border-color: var(--color-alerta);
+}
+.falta:not(:empty) {
+  margin-top: 0.375rem;
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--color-alerta);
+}
+.aviso-error {
+  margin-bottom: 0.75rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--color-alerta) 10%, transparent);
+  padding: 0.625rem 1rem;
+  font-size: 15px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--color-alerta);
+}
+
+/* Las indicaciones aparecen donde se tocó, sin empujar de golpe la lectura. */
+.abre {
+  animation: abre 220ms var(--ease-suave);
+}
+@keyframes abre {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+/* El único festejo de la página: el pedido quedó hecho. */
+.sello {
+  animation: sello 420ms var(--ease-resorte);
+}
+@keyframes sello {
+  from { opacity: 0; transform: scale(0.6); }
+}
+.giro {
+  width: 1.125rem;
+  height: 1.125rem;
+  border: 2.5px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: giro 800ms linear infinite;
+}
+@keyframes giro {
+  to { transform: rotate(1turn); }
 }
 </style>

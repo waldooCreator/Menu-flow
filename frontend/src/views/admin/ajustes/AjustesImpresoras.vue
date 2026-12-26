@@ -18,16 +18,16 @@ import {
   quitarPuente, reintentarTrabajo,
 } from "../../../api/impresion";
 import { obtenerConfiguracionPublica } from "../../../api/configuracion";
-import { preguntar } from "../../../lib/ajustes";
+import { preguntar, useAviso } from "../../../lib/ajustes";
 import { PAPELES_CAJA, errorDe, haceCuanto } from "../../../lib/impresoras";
 import AjustesAviso from "../../../components/ajustes/AjustesAviso.vue";
 import AjustesFila from "../../../components/ajustes/AjustesFila.vue";
 import AjustesGrupo from "../../../components/ajustes/AjustesGrupo.vue";
+import AjustesHoja from "../../../components/ajustes/AjustesHoja.vue";
 import AjustesInterruptor from "../../../components/ajustes/AjustesInterruptor.vue";
 import AsistenteImpresora from "../../../components/ajustes/impresoras/AsistenteImpresora.vue";
 import ConectarComputador from "../../../components/ajustes/impresoras/ConectarComputador.vue";
 import EstadoPunto from "../../../components/ajustes/impresoras/EstadoPunto.vue";
-import HojaImpresoras from "../../../components/ajustes/impresoras/HojaImpresoras.vue";
 import LugarEstacion from "../../../components/ajustes/impresoras/LugarEstacion.vue";
 import PapelFallido from "../../../components/ajustes/impresoras/PapelFallido.vue";
 import TarjetaImpresora from "../../../components/ajustes/impresoras/TarjetaImpresora.vue";
@@ -41,13 +41,7 @@ const cargando = ref(true);
 const errorCarga = ref("");
 const ahora = ref(Date.now());
 
-const mensaje = ref(null);
-let temporizadorMensaje = null;
-function avisar(texto, error = false) {
-  clearTimeout(temporizadorMensaje);
-  mensaje.value = { texto, error };
-  temporizadorMensaje = setTimeout(() => (mensaje.value = null), error ? 6000 : 3500);
-}
+const { mensaje, avisar } = useAviso();
 
 /* --- Carga y refresco ----------------------------------------------------- */
 
@@ -89,7 +83,6 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   clearInterval(sondeo);
-  clearTimeout(temporizadorMensaje);
 });
 
 /* --- La guía: qué falta, en orden ------------------------------------------ */
@@ -269,7 +262,7 @@ function cambiarImpresoraCaja(evento) {
 function cambiarPapel(papel, sale) {
   guardarCaja(
     { papeles: { ...lugares.value.caja.papeles, [papel.clave]: sale } },
-    sale ? `${papel.nombre} sale solo.` : `${papel.nombre} sale solo si lo piden.`,
+    `${papel.nombre}: ${sale ? "ahora sale solo." : "ya no sale solo. Se imprime a mano."}`,
   );
 }
 
@@ -294,6 +287,36 @@ function reintentar(trabajo, otra) {
   conPapel(trabajo, () => reintentarTrabajo(trabajo.id, otra), cual ? `Va otra vez para «${cual}».` : "Va otra vez para la impresora.");
 }
 
+// Tras una noche sin impresora pueden ser treinta: con los últimos basta para
+// saber qué pasó, y lo demás de la pantalla sigue a mano.
+const POCOS = 3;
+const verTodosFallidos = ref(false);
+const fallidosALaVista = computed(() => (
+  verTodosFallidos.value || fallidos.value.length <= POCOS + 1 ? fallidos.value : fallidos.value.slice(0, POCOS)
+));
+
+/** Casi siempre fallan todos por lo mismo: arreglada la impresora, van juntos. */
+const reintentandoTodos = ref(false);
+async function reintentarTodos() {
+  if (reintentandoTodos.value) return;
+  reintentandoTodos.value = true;
+  const lista = [...fallidos.value];
+  let bien = 0;
+  for (const t of lista) {
+    try {
+      await reintentarTrabajo(t.id, null);
+      fallidos.value = fallidos.value.filter((x) => x.id !== t.id);
+      bien += 1;
+    } catch {
+      // Se queda en la lista con su motivo.
+    }
+  }
+  reintentandoTodos.value = false;
+  if (bien === lista.length) avisar(`Van otra vez los ${bien} papeles.`);
+  else avisar(bien ? `Van otra vez ${bien} de ${lista.length}. Los demás siguen en la lista.` : "No se pudo reintentar. Intente de nuevo.", true);
+  refrescarSinRuido();
+}
+
 async function descartar(trabajo) {
   const si = await preguntar({
     titulo: "¿Descartar este papel?",
@@ -305,7 +328,7 @@ async function descartar(trabajo) {
 </script>
 
 <template>
-  <div class="flex flex-col gap-8">
+  <div class="@container flex flex-col gap-8">
     <AjustesAviso :mensaje="mensaje" />
 
     <div v-if="cargando" class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando">
@@ -350,29 +373,38 @@ async function descartar(trabajo) {
         v-if="fallidos.length" titulo="Papeles que no salieron"
         ayuda="Revise la impresora y toque «Reintentar». Los pedidos y las ventas están guardados: solo falta el papel."
       >
+        <template v-if="fallidos.length > 1" #accion>
+          <button type="button" class="aj-boton px-4" :disabled="reintentandoTodos" @click="reintentarTodos">{{ reintentandoTodos ? "Reintentando…" : "Reintentar todos" }}</button>
+        </template>
         <PapelFallido
-          v-for="t in fallidos" :key="t.id" :trabajo="t" :impresoras="impresoras" :ahora="ahora" :ocupado="ocupadas.has(`t${t.id}`)"
+          v-for="t in fallidosALaVista" :key="t.id" :trabajo="t" :impresoras="impresoras" :ahora="ahora" :ocupado="reintentandoTodos || ocupadas.has(`t${t.id}`)"
           @reintentar="reintentar(t, $event)" @descartar="descartar(t)"
         />
+        <button
+          v-if="fallidosALaVista.length < fallidos.length" type="button"
+          class="aj-boton-claro w-full rounded-none text-panel-marca" @click="verTodosFallidos = true"
+        >Ver los {{ fallidos.length }}</button>
       </AjustesGrupo>
 
       <!-- ===== Computador que imprime ===== -->
       <AjustesGrupo
         v-if="puentes.length" titulo="Computador que imprime"
-        ayuda="MenúFlow funciona en internet y no alcanza a ver sus impresoras: este computador las conecta. Déjelo encendido mientras el restaurante esté abierto."
+        ayuda="Conecta MenúFlow con sus impresoras. Déjelo encendido mientras el restaurante esté abierto."
       >
         <template #accion>
-          <button type="button" class="aj-boton-claro px-3 text-panel-marca" @click="abrirConectar">Conectar otro</button>
+          <button type="button" class="aj-boton-suave px-4" @click="abrirConectar">+ Conectar otro</button>
         </template>
-        <div v-for="p in puentes" :key="p.id" class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:px-5">
-          <div class="min-w-0 flex-1 basis-44">
-            <p class="text-[16px] leading-snug font-bold break-words">{{ p.nombre }}</p>
+        <div v-for="p in puentes" :key="p.id" class="flex items-center gap-3 py-3 pr-2 pl-4 sm:pl-5">
+          <div class="min-w-0 flex-1">
+            <p class="mb-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[16px] leading-snug font-bold break-words">
+              {{ p.nombre }}
+              <EstadoPunto :tono="p.conectado ? 'bien' : 'mal'" :texto="p.conectado ? 'Conectado' : 'Sin conexión'" />
+            </p>
             <p v-if="p.conectado" class="text-[13px] text-ajustes-texto-3">{{ p.sistema }}</p>
             <p v-else class="text-[13px] leading-snug text-ajustes-texto-2">
               Se vio {{ haceCuanto(p.visto_en, ahora) }}. Revise que esté encendido, con internet y con el programa abierto.
             </p>
           </div>
-          <EstadoPunto :tono="p.conectado ? 'bien' : 'mal'" :texto="p.conectado ? 'Conectado' : 'Sin conexión'" />
           <button type="button" class="aj-boton-claro px-3 text-alerta" :aria-label="`Quitar el computador ${p.nombre}`" @click="quitarComputador(p)">Quitar</button>
         </div>
       </AjustesGrupo>
@@ -380,7 +412,7 @@ async function descartar(trabajo) {
       <!-- ===== Impresoras ===== -->
       <AjustesGrupo v-if="impresoras.length" titulo="Impresoras" sin-tarjeta>
         <template v-if="puentes.length" #accion>
-          <button type="button" class="aj-boton-suave px-4" @click="abrirNueva">+ Agregar impresora</button>
+          <button type="button" class="aj-boton-suave px-4" @click="abrirNueva">+ Agregar<span class="sr-only"> impresora</span></button>
         </template>
         <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3">
           <TarjetaImpresora
@@ -392,10 +424,10 @@ async function descartar(trabajo) {
       </AjustesGrupo>
 
       <!-- ===== Quién imprime dónde ===== -->
-      <div v-if="impresoras.length" ref="seccionLugares" tabindex="-1" class="flex scroll-mt-[calc(var(--aj-cabecera,4.5rem)+1rem)] flex-col gap-8 outline-none!">
+      <div v-if="impresoras.length" ref="seccionLugares" tabindex="-1" class="grid scroll-mt-[calc(var(--aj-cabecera,4.5rem)+1rem)] items-start gap-8 outline-none! @3xl:grid-cols-2 @3xl:gap-7">
         <AjustesGrupo
           titulo="Quién imprime dónde"
-          ayuda="Escoja si cada lugar ve los pedidos en la pantalla, en papel o en los dos. Si la impresora falla, el pedido vuelve a salir en la pantalla: no se pierde ninguno."
+          ayuda="Por dónde le llegan los pedidos a cada lugar. Si la impresora falla, el pedido vuelve a salir en la pantalla: no se pierde ninguno."
         >
           <p v-if="unificadas" class="bg-[#FFF8E8] px-4 py-3 text-[14px] leading-snug sm:px-5">
             <strong>Las estaciones están unificadas:</strong> todo llega a la estación por defecto y sale en su impresora.
@@ -408,7 +440,7 @@ async function descartar(trabajo) {
           <p v-if="!lugares.estaciones.length" class="px-5 py-4 text-[15px] text-ajustes-texto-2">Todavía no hay estaciones. Se crean en la sección Estaciones.</p>
         </AjustesGrupo>
 
-        <AjustesGrupo titulo="Caja" ayuda="Lo que esté en «Sí» sale solo. Lo demás se puede imprimir a mano cuando haga falta.">
+        <AjustesGrupo titulo="Caja" ayuda="Lo que esté encendido sale solo. Lo demás se puede imprimir a mano cuando haga falta.">
           <AjustesFila etiqueta="Impresora de caja" para="impresora-caja">
             <select id="impresora-caja" :value="lugares.caja.impresora ?? ''" class="aj-campo font-semibold" @change="cambiarImpresoraCaja">
               <option value="">Ninguna</option>
@@ -427,14 +459,14 @@ async function descartar(trabajo) {
       </div>
     </template>
 
-    <HojaImpresoras :abierta="hojaConectar" titulo="Conectar un computador" @cerrar="hojaConectar = false">
+    <AjustesHoja :abierta="hojaConectar" titulo="Conectar un computador" ancho="sm:max-w-[34rem]" gris @cerrar="hojaConectar = false">
       <ConectarComputador :conocidos="puentes" :hay-impresoras="impresoras.length > 0" @conectado="alConectar" @seguir="seguirConImpresora" @cerrar="hojaConectar = false" />
-    </HojaImpresoras>
-    <HojaImpresoras :abierta="hojaImpresora" :titulo="editada ? 'Cambiar impresora' : 'Agregar impresora'" @cerrar="hojaImpresora = false">
+    </AjustesHoja>
+    <AjustesHoja :abierta="hojaImpresora" :titulo="editada ? 'Cambiar impresora' : 'Agregar impresora'" ancho="sm:max-w-[34rem]" gris @cerrar="hojaImpresora = false">
       <AsistenteImpresora
         :impresora="editada" :puentes="puentes" :impresoras="impresoras" :lugares="nombresLugares"
         @cambio="refrescarSinRuido" @listo="alTerminar"
       />
-    </HojaImpresoras>
+    </AjustesHoja>
   </div>
 </template>

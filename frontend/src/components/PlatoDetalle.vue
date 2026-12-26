@@ -63,21 +63,21 @@ const textos = computed(() => {
     reintentar: c["texto-reintentar"] || "Reintentar",
     // SPEC-026, grupo «Realidad aumentada» (etapa 4).
     ver3d: c["texto-ver-en-3d"] || "Ver en 3D",
-    verEnTuMesa: c["texto-ver-en-tu-mesa"] || "Ver en tu mesa",
-    preparando: c["texto-ar-preparando"] || "Preparando el plato para tu mesa…",
-    ayudaMesa: c["texto-ar-ayuda-mesa"] || "Se ve a tamaño real: para verlo de cerca, acerca el celular.",
+    verEnTuMesa: c["texto-ver-en-tu-mesa"] || "Ver en su mesa",
+    preparando: c["texto-ar-preparando"] || "Preparando el plato para su mesa…",
+    ayudaMesa: c["texto-ar-ayuda-mesa"] || "Se ve a tamaño real: para verlo de cerca, acerque el celular.",
     // Pregunta 23: si el restaurante lo deja vacío, no se muestra.
     avisoPresentacion: c["texto-ar-aviso-presentacion"] ?? "La presentación puede variar ligeramente.",
-    instrucciones: c["texto-ar-instrucciones-3d"] || "Gíralo con un dedo y acércalo con dos.",
+    instrucciones: c["texto-ar-instrucciones-3d"] || "Gírelo con un dedo y acérquelo con dos.",
     cargando: c["texto-ar-cargando"] || "Cargando el plato en 3D…",
     error: c["texto-ar-error"] || "No se pudo cargar el plato en 3D.",
-    noCompatible: c["texto-ar-no-compatible"] || "Este equipo no puede mostrar el plato en tu mesa.",
+    noCompatible: c["texto-ar-no-compatible"] || "Este equipo no puede mostrar el plato en su mesa.",
     falloCamara: c["texto-ar-fallo-camara"]
-      || "No se pudo abrir la cámara. Revisa el permiso de cámara del navegador y vuelve a intentarlo.",
+      || "No se pudo abrir la cámara. Revise el permiso de cámara del navegador y vuelva a intentarlo.",
     volverAIntentar: c["texto-ar-volver-a-intentar"] || "Volver a intentar",
     avisoRecarga: c["texto-ar-aviso-recarga"]
-      || "Para volver a intentarlo hay que recargar la página, y se perderá el pedido que no has enviado. ¿Seguir?",
-    qr: c["texto-ar-qr"] || "Escanea este código con tu celular para verlo en tu mesa.",
+      || "Para volver a intentarlo hay que recargar la página, y se perderá el pedido que no ha enviado. ¿Seguir?",
+    qr: c["texto-ar-qr"] || "Escanee este código con su celular para verlo en su mesa.",
     salir: c["texto-ar-salir"] || "Salir",
     alt: `${c["texto-ar-alt"] || "Modelo 3D de"} ${props.plato.nombre}`,
   };
@@ -157,11 +157,11 @@ const estadoVisor = computed(() => {
 
 /**
  * La cámara no se abrió (D28): en Android, model-viewer no deja reintentar sin recargar, así
- * que se recarga la página en este mismo plato y en 3D. El pedido vive solo en memoria
- * (SPEC-002): si hay algo, se avisa antes (pregunta 21).
+ * que se recarga la página en este mismo plato y en 3D. El pedido vuelve con ella; solo si el
+ * navegador no deja guardarlo se avisa antes (pregunta 21).
  */
 function volverAIntentar() {
-  if (carrito.totalUnidades > 0 && !window.confirm(textos.value.avisoRecarga)) return;
+  if (carrito.totalUnidades > 0 && !carrito.sobreviveRecarga() && !window.confirm(textos.value.avisoRecarga)) return;
   location.replace(urlDelPlato(router, route, props.plato.id, { vista: "3d" }));
 }
 
@@ -227,7 +227,7 @@ watch(necesitaQr, async (necesita) => {
 
       <span
         v-if="vigencia"
-        class="absolute bottom-3 left-3 rounded-full bg-acento px-3.5 py-1.5 text-[11px] font-semibold tracking-[0.08em] text-tinta uppercase"
+        class="absolute bottom-3 left-3 rounded-full bg-acento px-3.5 py-1.5 text-[13px] font-semibold text-(--sobre-acento)"
       >{{ vigencia }}</span>
 
       <!-- El ícono de AR (spec §2.1): solo con modelo publicado y el interruptor general en Sí,
@@ -255,40 +255,40 @@ watch(necesitaQr, async (necesita) => {
          lector de pantalla anuncie el cambio (A10). -->
     <p
       role="status"
-      class="text-[13.5px] leading-snug font-medium text-marca"
+      class="text-[15px] leading-snug font-medium text-tinta"
       :class="{ 'mb-3': estadoVisor }"
     >{{ estadoVisor }}</p>
 
-    <div v-if="en3d" class="mb-5 flex flex-col gap-2.5 border-b border-marca/15 pb-5 text-[13.5px] leading-snug">
+    <div v-if="en3d" class="mb-5 flex flex-col gap-2.5 border-b border-marca/15 pb-5 text-[15px] leading-snug">
       <button
         v-if="errorVisor"
         type="button"
-        class="min-h-11 self-start cursor-pointer rounded-full border border-marca px-5 text-[12px] font-semibold tracking-[0.10em] text-marca uppercase"
+        class="min-h-11 self-start cursor-pointer rounded-full border border-marca px-5 text-[15px] font-semibold text-marca"
         @click="reintentar"
       >{{ textos.reintentar }}</button>
-      <p v-else class="opacity-80">{{ textos.instrucciones }}</p>
+      <p v-else>{{ textos.instrucciones }}</p>
 
       <!-- Con AR: la nota junto a «Ver en tu mesa» (spec §2.5) y la de la presentación. -->
       <template v-if="ar === 'con' && !arFallida">
-        <p class="opacity-80">{{ textos.ayudaMesa }}</p>
-        <p v-if="textos.avisoPresentacion" class="text-[12.5px] opacity-65">{{ textos.avisoPresentacion }}</p>
+        <p>{{ textos.ayudaMesa }}</p>
+        <p v-if="textos.avisoPresentacion" class="text-[14px] text-(--texto-2)">{{ textos.avisoPresentacion }}</p>
       </template>
 
       <!-- Sin AR, o la cámara no se abrió: el aviso y el QR a este plato (spec §3 y §4). -->
       <section
         v-if="necesitaQr"
-        class="mt-1 flex flex-col items-center gap-3 rounded-2xl bg-marca-suave px-4 py-4 text-center"
+        class="mt-1 flex flex-col items-center gap-3 rounded-2xl bg-marca-suave px-4 py-4 text-center text-(--sobre-suave)"
       >
-        <p class="max-w-[32ch] font-medium text-marca">{{ arFallida ? textos.falloCamara : textos.noCompatible }}</p>
+        <p class="max-w-[32ch] font-medium">{{ arFallida ? textos.falloCamara : textos.noCompatible }}</p>
         <button
           v-if="arFallida"
           type="button"
-          class="min-h-11 cursor-pointer rounded-full bg-marca px-5 text-[12px] font-semibold tracking-[0.10em] text-lienzo uppercase"
+          class="min-h-11 cursor-pointer rounded-full bg-marca px-5 text-[15px] font-semibold text-lienzo"
           @click="volverAIntentar"
         >{{ textos.volverAIntentar }}</button>
         <figure v-if="qr" class="flex flex-col items-center gap-2">
           <img :src="qr" :alt="textos.qr" width="160" height="160" class="size-40 rounded-lg [image-rendering:pixelated]" />
-          <figcaption aria-hidden="true" class="max-w-[30ch] text-[12.5px] opacity-75">{{ textos.qr }}</figcaption>
+          <figcaption aria-hidden="true" class="max-w-[30ch] text-[14px]">{{ textos.qr }}</figcaption>
         </figure>
       </section>
     </div>
@@ -304,39 +304,39 @@ watch(necesitaQr, async (necesita) => {
     </div>
 
     <!-- La descripción es la lista de ingredientes (SPEC-003), no una frase publicitaria -->
-    <p v-if="plato.descripcion" class="mt-2.5 text-[15px] leading-snug opacity-80">{{ plato.descripcion }}</p>
+    <p v-if="plato.descripcion" class="mt-2.5 text-[16px] leading-relaxed text-tinta">{{ plato.descripcion }}</p>
 
     <!-- Lo que incluye una promo, cada cosa con su cantidad y su especificación (SPEC-023) -->
     <template v-if="promo">
-      <h3 class="mt-6 mb-2 text-[11px] font-semibold tracking-[0.16em] text-marca/60 uppercase">
+      <h3 class="mt-6 mb-2 text-[15px] font-semibold text-tinta">
         {{ textos.incluye }}
       </h3>
       <ul class="divide-y divide-marca/10 border-y border-marca/10">
         <li v-for="c in plato.componentes" :key="c.id" class="flex gap-3.5 py-3.5">
-          <span class="grid size-9 shrink-0 place-items-center rounded-full bg-marca-suave text-[14px] font-bold text-marca">
+          <span class="grid size-9 shrink-0 place-items-center rounded-full bg-marca-suave text-[15px] font-bold text-(--sobre-suave)">
             {{ c.cantidad }}
           </span>
           <div class="min-w-0">
-            <p class="text-[15px] leading-tight font-medium tracking-[0.02em] break-words uppercase">{{ c.nombre }}</p>
-            <p v-if="c.especificacion" class="mt-1 text-[13.5px] leading-snug opacity-75">{{ c.especificacion }}</p>
+            <p class="text-[16px] leading-tight font-medium break-words">{{ c.nombre }}</p>
+            <p v-if="c.especificacion" class="mt-1 text-[14px] leading-snug text-(--texto-2)">{{ c.especificacion }}</p>
           </div>
         </li>
       </ul>
     </template>
 
-    <p v-if="plato.alergenos" class="mt-3 text-xs text-marca/70">{{ plato.alergenos }}</p>
+    <p v-if="plato.alergenos" class="mt-3 text-[14px] leading-snug text-(--texto-2)">{{ plato.alergenos }}</p>
 
     <div v-if="plato.estadisticas?.length" class="mt-4 flex flex-wrap gap-x-6 gap-y-3 border-t border-marca/15 pt-4">
       <div v-for="(dato, i) in plato.estadisticas" :key="i" class="flex flex-col gap-1">
         <b class="text-[17px] font-medium text-marca">{{ dato[0] }}</b>
-        <span class="text-[11px] font-medium tracking-[0.13em] text-marca/60 uppercase">{{ dato[1] }}</span>
+        <span class="text-[13px] text-(--texto-2)">{{ dato[1] }}</span>
       </div>
     </div>
 
     <ul v-if="plato.etiquetas?.length" class="mt-4 flex flex-wrap gap-1.5">
       <li
         v-for="et in plato.etiquetas" :key="et"
-        class="rounded-full bg-marca-suave px-3 py-1.5 text-[10px] font-semibold tracking-[0.10em] text-marca uppercase"
+        class="inline-block rounded-full bg-marca-suave px-3 py-1.5 first-letter:uppercase text-[13px] font-semibold text-(--sobre-suave)"
       >{{ et }}</li>
     </ul>
 
@@ -344,14 +344,14 @@ watch(necesitaQr, async (necesita) => {
       <button
         v-if="plato.disponible"
         type="button"
-        class="min-h-13 w-full cursor-pointer rounded-full bg-marca px-5 text-[13px] font-medium tracking-[0.10em] text-lienzo uppercase transition-transform active:scale-[0.98]"
+        class="min-h-13 w-full cursor-pointer rounded-full bg-marca px-5 text-[16px] font-semibold text-lienzo transition-transform active:scale-[0.98]"
         @click="emit('agregar', plato)"
       >
         {{ textos.agregar }}<template v-if="cantidad"> · {{ cantidad }} {{ textos.enElPedido }}</template>
       </button>
       <p
         v-else
-        class="rounded-full bg-marca-suave py-3.5 text-center text-[12px] font-semibold tracking-[0.12em] text-marca uppercase"
+        class="rounded-full bg-marca-suave py-3 text-center text-[16px] font-semibold text-(--sobre-suave)"
       >{{ textos.agotado }}</p>
     </template>
   </HojaDetalle>

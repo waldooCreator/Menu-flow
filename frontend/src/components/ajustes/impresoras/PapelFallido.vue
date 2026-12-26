@@ -35,25 +35,29 @@ function mandarAOtra() {
 </script>
 
 <template>
-  <div class="px-4 py-4 sm:px-5">
-    <p class="text-[16px] leading-snug font-extrabold break-words">{{ nombre }}</p>
-    <p class="mt-0.5 text-[14px] leading-snug font-semibold text-alerta">{{ motivoSencillo(trabajo.error) }}</p>
-    <p class="mt-0.5 text-[13px] text-ajustes-texto-3">
-      <template v-if="impresora">Iba para «{{ impresora }}» · </template>{{ haceCuanto(trabajo.creado, ahora) }}
-    </p>
+  <div class="@container px-4 py-3.5 sm:px-5">
+    <div class="grid gap-x-5 gap-y-2.5 @2xl:grid-cols-[minmax(0,1fr)_auto] @2xl:items-center">
+      <div class="min-w-0">
+        <p class="text-[16px] leading-snug font-extrabold break-words">{{ nombre }}</p>
+        <p class="mt-0.5 text-[14px] leading-snug font-semibold text-alerta">{{ motivoSencillo(trabajo.error) }}</p>
+        <p class="mt-0.5 text-[13px] text-ajustes-texto-3">
+          <template v-if="impresora">Iba para «{{ impresora }}» · </template>{{ haceCuanto(trabajo.creado, ahora) }}
+        </p>
+      </div>
 
-    <form v-if="escogiendo" class="mt-3 flex flex-wrap gap-2" @submit.prevent="mandarAOtra">
-      <select v-model="otra" aria-label="Mandar a la impresora" class="aj-campo min-w-0 flex-1 basis-48 font-semibold">
-        <option value="" disabled>¿A cuál?</option>
-        <option v-for="i in otras" :key="i.id" :value="i.id">{{ i.nombre }}</option>
-      </select>
-      <button type="submit" class="aj-boton" :disabled="!otra || ocupado">Mandar</button>
-      <button type="button" class="aj-boton-claro px-3" @click="escogiendo = false">Cancelar</button>
-    </form>
-    <div v-else class="mt-3 flex flex-wrap gap-2">
-      <button type="button" class="aj-boton px-4" :disabled="ocupado" @click="emit('reintentar', null)">Reintentar</button>
-      <button v-if="otras.length" type="button" class="aj-boton-suave px-4" :disabled="ocupado" @click="escogiendo = true">Mandar a otra impresora</button>
-      <button type="button" class="aj-boton-claro px-3" :disabled="ocupado" @click="emit('descartar')">Descartar</button>
+      <form v-if="escogiendo" class="flex flex-wrap gap-2" @submit.prevent="mandarAOtra">
+        <select v-model="otra" aria-label="Mandar a la impresora" class="aj-campo min-w-0 flex-1 basis-48 font-semibold">
+          <option value="" disabled>¿A cuál?</option>
+          <option v-for="i in otras" :key="i.id" :value="i.id">{{ i.nombre }}</option>
+        </select>
+        <button type="submit" class="aj-boton" :disabled="!otra || ocupado">Mandar</button>
+        <button type="button" class="aj-boton-claro px-3" @click="escogiendo = false">Cancelar</button>
+      </form>
+      <div v-else class="flex flex-wrap gap-1">
+        <button type="button" class="aj-boton-suave px-3 text-[14px]" :disabled="ocupado" @click="emit('reintentar', null)">Reintentar</button>
+        <button v-if="otras.length" type="button" class="aj-boton-claro px-2.5 text-[14px]" :disabled="ocupado" @click="escogiendo = true">Mandar a otra</button>
+        <button type="button" class="aj-boton-claro px-2.5 text-[14px]" :disabled="ocupado" @click="emit('descartar')">Descartar</button>
+      </div>
     </div>
   </div>
 </template>

@@ -25,7 +25,7 @@ import AjustesFila from "../../../components/ajustes/AjustesFila.vue";
 import AjustesGrupo from "../../../components/ajustes/AjustesGrupo.vue";
 import AjustesInterruptor from "../../../components/ajustes/AjustesInterruptor.vue";
 import {
-  cambiosPorSeccion, preguntar, textoCambios, useAvisoAlSalir,
+  cambiosPorSeccion, preguntar, textoCambios, useAviso, useAvisoAlSalir,
 } from "../../../lib/ajustes";
 import { GRUPOS, gruposVisibles } from "../../../lib/navegacion";
 import { inicioDe, SIN_PANTALLAS } from "../../../router";
@@ -38,7 +38,7 @@ const roles = ref([]);
 const catalogo = ref([]);
 const cargando = ref(true);
 const errorCarga = ref("");
-const mensaje = ref(null);
+const { mensaje, avisar } = useAviso();
 
 const NUEVO = "nuevo";
 const elegidoId = ref(null); // id del rol, o NUEVO mientras se crea uno
@@ -318,11 +318,6 @@ async function borrar() {
   }
 }
 
-function avisar(texto, error = false) {
-  mensaje.value = { texto, error };
-  setTimeout(() => (mensaje.value = null), 3500);
-}
-
 const detalleDe = (r) => [
   plural(r.permisos.length, "permiso", "permisos"),
   plural(r.usuarios ?? 0, "persona", "personas"),
@@ -347,7 +342,7 @@ const detalleDe = (r) => [
     <div v-else class="flex flex-col gap-6 @2xl:flex-row @2xl:items-start">
       <!-- ===== Lista de roles ===== -->
       <div class="flex min-w-0 flex-col gap-2.5 @2xl:sticky @2xl:top-[calc(var(--aj-cabecera,4.5rem)+1.75rem)] @2xl:w-[16rem] @2xl:shrink-0">
-        <h3 class="px-1 text-[13px] font-extrabold tracking-[0.06em] text-ajustes-texto-3 uppercase">Roles</h3>
+        <h3 class="px-1 text-[18px] leading-tight font-extrabold tracking-[-0.01em]">Roles</h3>
         <ul class="divide-y divide-ajustes-separador overflow-hidden rounded-grupo bg-white shadow-grupo">
           <li v-for="r in roles" :key="r.id">
             <button
@@ -403,7 +398,7 @@ const detalleDe = (r) => [
           >
             <p class="flex min-h-11 flex-wrap items-center gap-2 text-[17px] font-extrabold">
               {{ rolElegido.etiqueta }}
-              <span class="rounded-full bg-ajustes-chip px-2.5 py-0.5 text-[12px] font-bold tracking-[0.04em] text-ajustes-texto-2 uppercase">De fábrica</span>
+              <span class="rounded-full bg-ajustes-chip px-2.5 py-0.5 text-[13px] font-bold text-ajustes-texto-2">De fábrica</span>
             </p>
           </AjustesFila>
           <AjustesFila

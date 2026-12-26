@@ -258,11 +258,12 @@
     font-weight: 600;
     font-size: 0.875rem;
   }
+  .aj-chip[aria-pressed="true"] { background: var(--color-panel-marca); color: #fff; box-shadow: none; }
 }
 
 /* El foco del teclado se ve siempre, también sobre el verde de la marca.
    Solo en lo que no es campo: los campos ya tienen su halo propio. */
-.aj-raiz :is(a, button, summary, [tabindex], input[type="file"], input[type="color"]):focus-visible {
+:is(.aj-raiz, .marco-interno) :is(a, button, summary, [role="button"], input[type="file"], input[type="color"], input[type="checkbox"], input[type="radio"]):focus-visible {
   outline: 3px solid rgb(0 71 60 / 0.45);
   outline-offset: 2px;
 }
@@ -337,9 +338,141 @@
 
 /* Sin transparencias: superficies sólidas. */
 @media (prefers-reduced-transparency: reduce) {
+  .in-vidrio {
+    background: var(--color-ajustes-fondo) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
   .aj-vidrio {
     background: #fff;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+
+/* ==========================================================================
+   Pantallas del personal (Salón, caja, cocina…)
+   --------------------------------------------------------------------------
+   Lo que dice la nota del comienzo de este archivo, cumplido en un solo
+   sitio: dentro del marco interno los tokens de la marca del cliente se
+   resuelven a los fijos. Así `bg-marca` o `text-tinta` se leen igual en
+   cualquier restaurante —con una marca amarilla el texto blanco de un botón
+   no desaparecería— y caja, cocina y negocio hablan el mismo idioma visual
+   que Ajustes y el Salón. La marca del cliente se queda en su nombre.
+   `.aj-raiz` también entra: sus hojas se dibujan fuera del marco (Teleport).
+   ========================================================================== */
+.marco-interno,
+.aj-raiz {
+  --color-lienzo: var(--color-ajustes-fondo);
+  --color-lienzo-alt: var(--color-ajustes-chip);
+  --color-tinta: var(--color-panel-tinta);
+  --color-marca: var(--color-panel-marca);
+  --color-marca-suave: var(--color-ajustes-suave);
+  --color-acento: #FFE08A;
+  --font-sans: var(--font-ajustes);
+  --font-display: var(--font-ajustes);
+  /* Alto de la barra de arriba: lo usan las cabeceras que se pegan debajo. */
+  --marco-cabecera: 3.5rem;
+}
+@media (min-width: 40rem) {
+  .marco-interno { --marco-cabecera: 4rem; }
+}
+
+@layer components {
+  /* Tarjeta blanca sobre el fondo gris, como los grupos de Ajustes. */
+  .in-tarjeta {
+    background: #fff;
+    border-radius: var(--radius-grupo);
+    box-shadow: var(--shadow-grupo);
+  }
+  /* Nombre de un campo: se lee, no se adivina. */
+  .in-etiqueta {
+    display: block;
+    margin-bottom: 0.375rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-ajustes-texto-2);
+  }
+  /* Título de un bloque dentro de la pantalla. */
+  .in-titulo {
+    font-size: 1.1875rem;
+    line-height: 1.2;
+    font-weight: 800;
+    letter-spacing: -0.015em;
+  }
+  .in-aviso {
+    border-radius: var(--radius-control);
+    padding: 0.75rem 0.875rem;
+    font-size: 0.9375rem;
+    line-height: 1.35;
+    font-weight: 600;
+  }
+  .in-aviso--mal { background: rgb(176 0 32 / 0.08); color: var(--color-alerta); }
+  .in-aviso--bien { background: #E7F6EE; color: #065F46; }
+  /* Vacío: dice qué pasa sin gritar. */
+  .in-vacio {
+    border: 1.5px dashed var(--color-ajustes-punteado);
+    border-radius: var(--radius-grupo);
+    padding: 3rem 1.25rem;
+    text-align: center;
+    font-size: 1rem;
+    color: var(--color-ajustes-texto-2);
+  }
+  /* Elegir una de varias: gris con la elegida en blanco. */
+  .in-segmentos {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+    padding: 0.25rem;
+    border-radius: 14px;
+    background: rgb(0 0 0 / 0.06);
+  }
+  .in-segmentos > button {
+    min-height: 2.75rem;
+    border-radius: 10px;
+    padding: 0 0.5rem;
+    font-size: 0.9375rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform 100ms ease-out, background-color 150ms;
+  }
+  .in-segmentos > button:active { transform: scale(0.97); }
+  .in-segmentos > button:is([aria-pressed="true"], [aria-checked="true"]) {
+    background: #fff;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.14);
+  }
+}
+
+/* Barras que se pegan arriba: el contenido pasa por debajo y se adivina. */
+.in-vidrio {
+  background: rgb(242 242 238 / 0.82);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+}
+
+/* La hoja (HojaInterna): sube desde abajo en el teléfono y se va por el mismo
+   camino. En una pantalla ancha la tarjeta queda en el centro. */
+/* Al soltarla sin cerrar vuelve a su sitio con el mismo resorte. Mientras se
+   arrastra va pegada al dedo: la hoja apaga esta transición. */
+.in-hoja { transition: transform 380ms var(--ease-resorte); }
+.in-hoja-enter-active { transition: opacity 200ms ease-out; }
+.in-hoja-leave-active { transition: opacity 220ms ease-in; }
+.in-hoja-enter-from,
+.in-hoja-leave-to { opacity: 0; }
+.in-hoja-enter-active .in-hoja { transition: transform 420ms var(--ease-resorte); }
+.in-hoja-leave-active .in-hoja { transition: transform 220ms ease-in; }
+.in-hoja-enter-from .in-hoja { transform: translateY(48px); }
+.in-hoja-leave-to .in-hoja { transform: translateY(100%); }
+@media (min-width: 40rem) {
+  .in-hoja-leave-to .in-hoja:not(.in-hoja--abajo) { transform: translateY(48px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .in-hoja-enter-active,
+  .in-hoja-leave-active { transition: opacity 160ms ease !important; }
+  .in-hoja-enter-from .in-hoja,
+  .in-hoja-leave-to .in-hoja { transform: none !important; }
+  .in-hoja { transition: none; }
+  .in-segmentos > button:active { transform: none; }
 }

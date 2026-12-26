@@ -3,6 +3,9 @@ import { PERMISOS_ADMIN, cumple } from "./permisos";
 /**
  * Destinos del personal agrupados por tarea (SPEC-021). Cada uno dice qué
  * permiso lo abre (SPEC-027 §2) — el mismo `meta.permiso` de su ruta.
+ *
+ * Un grupo de un solo destino no lleva título en la barra («Ajustes» encima
+ * de «Ajustes» no dice nada), así que ese destino se tiene que entender solo.
  */
 export const GRUPOS = [
   {
@@ -37,7 +40,7 @@ export const GRUPOS = [
     id: "cocina",
     titulo: "Cocina",
     destinos: [
-      { ruta: "estacion-tablero", texto: "Tablero", permiso: "cocina.tablero", icono: "cocina" },
+      { ruta: "estacion-tablero", texto: "Tablero de cocina", permiso: "cocina.tablero", icono: "cocina" },
     ],
   },
   {

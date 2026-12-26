@@ -24,13 +24,16 @@ import {
 import AjustesFormulario from "../../components/ajustes/AjustesFormulario.vue";
 import AjustesGrupo from "../../components/ajustes/AjustesGrupo.vue";
 import AjustesAviso from "../../components/ajustes/AjustesAviso.vue";
+import { preguntar, useAviso } from "../../lib/ajustes";
+import { errorDe } from "../../lib/impresoras";
 import { formatearMoneda } from "../../lib/tema";
 
 const cajas = ref([]);
 const observaciones = ref([]);
 const categorias = ref([]);
 const cargando = ref(true);
-const mensaje = ref(null);
+const errorCarga = ref("");
+const { mensaje, avisar } = useAviso();
 
 const nuevaCaja = ref("");
 const nuevaObservacion = ref("");
@@ -44,21 +47,44 @@ const moneda = { format: formatearMoneda };
 /** La sigla del cuadrito: el prefijo, o las dos primeras letras. */
 const sigla = (caja) => (caja.prefijo || caja.nombre.slice(0, 2)).toUpperCase();
 
-function avisar(texto, error = false) {
-  mensaje.value = { texto, error };
-  setTimeout(() => (mensaje.value = null), 3200);
-}
+// `guardado` es el nombre que tiene el servidor: salir de un campo sin haberlo
+// cambiado no manda nada, y si el nuevo no sirve se vuelve a él.
+const conGuardado = (lista) => lista.map((x) => ({ ...x, guardado: x.nombre, prefijoGuardado: x.prefijo }));
 
 async function cargar() {
-  const [cs, obs, cats] = await Promise.all([
-    listarCajas(true),
-    listarObservaciones({ soloGenerales: true }),
-    listarCategoriasGasto(),
-  ]);
-  cajas.value = cs;
-  observaciones.value = obs;
-  categorias.value = cats;
-  cargando.value = false;
+  try {
+    const [cs, obs, cats] = await Promise.all([
+      listarCajas(true),
+      listarObservaciones({ soloGenerales: true }),
+      listarCategoriasGasto(),
+    ]);
+    cajas.value = conGuardado(cs);
+    observaciones.value = obs;
+    categorias.value = conGuardado(cats);
+    errorCarga.value = "";
+  } catch (e) {
+    if (cargando.value || errorCarga.value) errorCarga.value = errorDe(e, "No se pudieron cargar los medios de pago.");
+    else avisar(errorDe(e, "No se pudo actualizar la lista."), true);
+  } finally {
+    cargando.value = false;
+  }
+}
+
+/** Guarda el nombre de una caja o de una categoría, y dice qué pasó. */
+async function renombrar(cosa, guardar) {
+  const nombre = cosa.nombre.trim();
+  if (!nombre || nombre === cosa.guardado) {
+    cosa.nombre = cosa.guardado;
+    return;
+  }
+  try {
+    await guardar(cosa.id, { nombre });
+    cosa.nombre = cosa.guardado = nombre;
+    avisar("Nombre guardado.");
+  } catch (e) {
+    cosa.nombre = cosa.guardado;
+    avisar(errorDe(e, "Ese nombre ya existe."), true);
+  }
 }
 
 /* --- Medios de pago -------------------------------------------------- */
@@ -69,10 +95,10 @@ async function crearCaja() {
   try {
     await guardarCaja(null, { nombre, orden: cajas.value.length });
     nuevaCaja.value = "";
-    avisar(`«${nombre}» agregado`);
+    avisar(`«${nombre}» agregado.`);
     await cargar();
   } catch (e) {
-    avisar(e.response?.data?.nombre?.[0] || "No se pudo crear.", true);
+    avisar(errorDe(e, "No se pudo agregar."), true);
   }
 }
 
@@ -86,7 +112,7 @@ async function alternarCaja(caja) {
   caja.activo = !antes;
   try {
     await guardarCaja(caja.id, { activo: caja.activo });
-    avisar(caja.activo ? `«${caja.nombre}» activa` : `«${caja.nombre}» retirada del cobro`);
+    avisar(caja.activo ? `«${caja.nombre}» vuelve al cobro.` : `«${caja.nombre}» ya no sale al cobrar.`);
   } catch {
     caja.activo = antes;
     avisar("No se pudo cambiar.", true);
@@ -94,24 +120,19 @@ async function alternarCaja(caja) {
 }
 
 async function renombrarCaja(caja) {
-  const nombre = caja.nombre.trim();
-  if (!nombre) return cargar();
-  try {
-    await guardarCaja(caja.id, { nombre });
-  } catch {
-    avisar("Ese nombre ya existe.", true);
-    await cargar();
-  }
+  await renombrar(caja, guardarCaja);
 }
 
 async function guardarPrefijo(caja) {
   const prefijo = caja.prefijo.trim().slice(0, 4);
   caja.prefijo = prefijo;
+  if (prefijo === caja.prefijoGuardado) return;
   try {
     await guardarCaja(caja.id, { prefijo });
-    avisar(`Prefijo de «${caja.nombre}» guardado`);
+    caja.prefijoGuardado = prefijo;
+    avisar(`Sigla de «${caja.nombre}» guardada.`);
   } catch {
-    avisar("No se pudo guardar el prefijo.", true);
+    avisar("No se pudo guardar la sigla.", true);
     await cargar();
   }
 }
@@ -124,7 +145,7 @@ async function guardarPrefijo(caja) {
 async function guardarTipo(caja) {
   try {
     await guardarCaja(caja.id, { tipo: caja.tipo });
-    avisar(`«${caja.nombre}» ahora es ${caja.tipo === "efectivo" ? "efectivo" : "banco"}`);
+    avisar(`«${caja.nombre}» ahora es ${caja.tipo === "efectivo" ? "efectivo" : "banco"}.`);
   } catch {
     avisar("No se pudo cambiar el tipo.", true);
     await cargar();
@@ -139,22 +160,15 @@ async function crearCategoria() {
   try {
     await guardarCategoriaGasto(null, { nombre, orden: categorias.value.length });
     nuevaCategoria.value = "";
-    avisar(`«${nombre}» agregada`);
+    avisar(`«${nombre}» agregada.`);
     await cargar();
   } catch (e) {
-    avisar(e.response?.data?.nombre?.[0] || "Esa categoria ya existe.", true);
+    avisar(errorDe(e, "Esa categoría ya existe."), true);
   }
 }
 
 async function renombrarCategoria(cat) {
-  const nombre = cat.nombre.trim();
-  if (!nombre) return cargar();
-  try {
-    await guardarCategoriaGasto(cat.id, { nombre });
-  } catch {
-    avisar("Ese nombre ya existe.", true);
-    await cargar();
-  }
+  await renombrar(cat, guardarCategoriaGasto);
 }
 
 /**
@@ -181,10 +195,10 @@ async function agregarObservacion() {
   try {
     await crearObservacion(texto); // sin plato = general, para todos
     nuevaObservacion.value = "";
-    avisar(`«${texto}» ahora aparece en todos los platos`);
+    avisar(`«${texto}» ahora aparece en todos los platos.`);
     await cargar();
   } catch (e) {
-    avisar(e.response?.data?.texto?.[0] || "Esa etiqueta ya existe.", true);
+    avisar(errorDe(e, "Esa observación ya existe."), true);
   }
 }
 
@@ -200,10 +214,19 @@ async function alternarObservacion(obs) {
 }
 
 async function quitarObservacion(obs) {
-  if (!confirm(`¿Quitar «${obs.texto}» de todos los platos?`)) return;
-  await borrarObservacion(obs.id);
-  avisar(`«${obs.texto}» eliminada`);
-  await cargar();
+  const si = await preguntar({
+    titulo: `¿Eliminar «${obs.texto}»?`,
+    texto: "Deja de salir en todos los platos. Si solo quiere esconderla por ahora, tóquela en vez de eliminarla.",
+    aceptar: "Eliminar", cancelar: "Dejarla",
+  });
+  if (!si) return;
+  try {
+    await borrarObservacion(obs.id);
+    observaciones.value = observaciones.value.filter((o) => o.id !== obs.id);
+    avisar(`«${obs.texto}» eliminada.`);
+  } catch (e) {
+    avisar(errorDe(e, "No se pudo eliminar."), true);
+  }
 }
 
 onMounted(cargar);
@@ -221,6 +244,11 @@ onMounted(cargar);
         <div v-for="n in 2" :key="n" class="h-28 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
       </div>
 
+      <div v-else-if="errorCarga" class="rounded-grupo bg-white p-5 shadow-grupo">
+        <p role="alert" class="font-bold text-alerta">{{ errorCarga }}</p>
+        <button type="button" class="aj-boton-suave mt-3" @click="cargar">Volver a intentar</button>
+      </div>
+
       <template v-else>
         <!-- ===== Medios de pago: una tarjeta por caja, con su saldo ===== -->
         <AjustesGrupo
@@ -236,7 +264,7 @@ onMounted(cargar);
             >
               <div class="flex items-center gap-2.5">
                 <span
-                  class="grid size-[30px] shrink-0 place-items-center rounded-lg text-[12px] font-extrabold"
+                  class="grid size-[30px] shrink-0 place-items-center rounded-lg text-[13px] font-extrabold"
                   :class="c.activo ? 'bg-ajustes-suave text-panel-marca' : 'bg-ajustes-chip text-ajustes-texto-3'"
                   aria-hidden="true"
                 >{{ sigla(c) }}</span>
@@ -256,7 +284,7 @@ onMounted(cargar);
               </div>
 
               <div class="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2">
-                <label class="text-[12px] font-bold text-ajustes-texto-3">
+                <label class="text-[14px] font-semibold text-ajustes-texto-2">
                   Tipo
                   <!-- Efectivo o banco (SPEC-020): el efectivo se cuenta a
                        mano y se retira al cerrar el turno. -->
@@ -265,7 +293,7 @@ onMounted(cargar);
                     <option value="banco">Banco</option>
                   </select>
                 </label>
-                <label class="text-[12px] font-bold text-ajustes-texto-3">
+                <label class="text-[14px] font-semibold text-ajustes-texto-2">
                   Sigla
                   <input
                     v-model="c.prefijo" type="text" maxlength="4" placeholder="Ef"
@@ -300,7 +328,7 @@ onMounted(cargar);
         <!-- ===== Categorías de gasto (SPEC-020) ===== -->
         <AjustesGrupo
           titulo="Categorías de gasto"
-          ayuda="En qué se va la plata, para poder responder «¿cuánto se fue en nómina el mes pasado?». Toque una para cambiarle el nombre. Una categoría con gastos se desactiva, no se borra."
+          ayuda="En qué se va la plata. Toque una para cambiarle el nombre o desactivarla."
           sin-tarjeta
         >
           <div class="flex flex-wrap gap-2">
@@ -315,13 +343,13 @@ onMounted(cargar);
               @click="categoriaAbierta = categoriaAbierta === c.id ? null : c.id"
             >
               <span :class="{ 'line-through': !c.activo }">{{ c.nombre }}</span>
-              <span v-if="!c.activo" class="text-[12px] font-bold opacity-80">· inactiva</span>
+              <span v-if="!c.activo" class="text-[13px] font-bold opacity-90">· inactiva</span>
             </button>
           </div>
 
           <template v-for="c in categorias" :key="`editor-${c.id}`">
             <div v-if="categoriaAbierta === c.id" class="aj-entra mt-3 flex flex-wrap items-end gap-2 rounded-grupo bg-white p-4 shadow-grupo">
-              <label class="min-w-0 flex-1 basis-56 text-[13px] font-bold text-ajustes-texto-3">
+              <label class="min-w-0 flex-1 basis-56 text-[14px] font-semibold text-ajustes-texto-2">
                 Nombre
                 <input
                   v-model="c.nombre" type="text" maxlength="60"
@@ -347,11 +375,10 @@ onMounted(cargar);
 
         <!-- ===== Observaciones generales ===== -->
         <AjustesGrupo titulo="Observaciones de todos los platos" sin-tarjeta>
-          <p class="-mt-1 mb-3 max-w-[42rem] px-1 text-[14px] leading-snug text-ajustes-texto-3">
-            Etiquetas que el cliente y el mesero pueden tocar en <strong>cualquier</strong> plato.
-            Toque una para ocultarla o mostrarla. Las que solo aplican a un plato se agregan en la
-            ficha de ese plato, dentro de
-            <RouterLink :to="{ name: 'admin-menu' }" class="font-bold text-panel-marca underline">Menú</RouterLink>.
+          <p class="-mt-1.5 mb-3 max-w-[42rem] px-1 text-[14px] leading-snug text-ajustes-texto-3">
+            Lo que el cliente y el mesero pueden pedir con un toque en <strong>cualquier</strong> plato.
+            Toque una para ocultarla o mostrarla. Las de un solo plato se agregan en ese plato, en
+            <RouterLink :to="{ name: 'admin-menu' }" class="-my-2 inline-block py-2 font-bold text-panel-marca underline underline-offset-2">Menú</RouterLink>.
           </p>
 
           <div class="flex flex-wrap gap-2">
@@ -367,7 +394,7 @@ onMounted(cargar);
                 class="aj-pulsa flex min-h-11 items-center rounded-l-full pr-1 pl-3.5"
               >
                 <span :class="{ 'line-through': !o.activo }">{{ o.texto }}</span>
-                <span v-if="!o.activo" class="ml-1 text-[12px] font-bold">· oculta</span>
+                <span v-if="!o.activo" class="ml-1 text-[13px] font-bold">· oculta</span>
               </button>
               <button
                 type="button" @click="quitarObservacion(o)" :aria-label="`Eliminar «${o.texto}»`"

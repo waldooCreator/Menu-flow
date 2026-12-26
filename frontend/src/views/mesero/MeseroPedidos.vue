@@ -14,6 +14,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { listarPedidosActivos, listarMesas, editarPedidoLote, entregarPedido } from "../../api/pedidos";
 import { listarPlatos } from "../../api/menu";
+import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import { formatearMoneda } from "../../lib/tema";
@@ -23,6 +24,9 @@ const pedidos = ref([]);
 const mesas = ref([]);
 const platos = ref([]);
 const cargando = ref(true);
+const sinConexion = ref(false);
+const entregando = ref(null); // id del pedido que se está marcando
+const buscarPlato = ref("");
 const abiertoId = ref(null);
 const error = ref(null);
 const panelDestino = ref(false);
@@ -37,6 +41,17 @@ const ETIQUETA_ESTADO = {
   en_preparacion: "Preparándose",
   listo: "Listo para llevar",
 };
+// El color ayuda a encontrar de reojo lo que ya se puede llevar; el texto lo dice.
+const COLOR_ESTADO = {
+  pendiente: "bg-ajustes-chip text-panel-tinta",
+  en_preparacion: "bg-amber-100 text-amber-900",
+  listo: "bg-emerald-700 text-white",
+};
+
+const platosFiltrados = computed(() => {
+  const q = buscarPlato.value.trim().toLowerCase();
+  return q ? platos.value.filter((p) => p.nombre.toLowerCase().includes(q)) : platos.value;
+});
 
 const abierto = computed(() => pedidos.value.find((p) => p.id === abiertoId.value) || null);
 
@@ -113,7 +128,7 @@ async function aplicarCambios() {
     cambios.value = [];
     confirmando.value = false;
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudieron aplicar los cambios.";
+    error.value = e.response?.data?.detalle || "No se pudieron aplicar los cambios. Revise la conexión e intente de nuevo.";
     confirmando.value = false;
   } finally {
     aplicando.value = false;
@@ -133,12 +148,16 @@ const huerfano = (p) => !p.mesa_codigo && !p.es_domicilio && !p.cobrada;
 const puedeEntregar = (p) => p.es_domicilio || ["listo", "en_preparacion"].includes(p.estado);
 
 async function entregar(p) {
+  if (entregando.value) return;
   error.value = null;
+  entregando.value = p.id;
   try {
     await entregarPedido(p.id);
     await cargar({ forzar: true });
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo marcar entregado.";
+    error.value = e.response?.data?.detalle || `No se pudo marcar entregado el pedido #${p.id}. Revise la conexión e intente de nuevo.`;
+  } finally {
+    entregando.value = null;
   }
 }
 
@@ -149,6 +168,9 @@ async function cargar({ forzar = false } = {}) {
   if (!forzar && hayCambios.value) return;
   try {
     pedidos.value = await listarPedidosActivos();
+    sinConexion.value = false;
+  } catch {
+    sinConexion.value = true;
   } finally {
     cargando.value = false;
   }
@@ -196,6 +218,16 @@ function agregar(plato) {
     clave: `nuevo-${contadorNuevos}`, plato,
   });
   panelAgregar.value = false;
+  buscarPlato.value = "";
+}
+
+function abrir(p) {
+  error.value = null;
+  panelDestino.value = false;
+  panelAgregar.value = false;
+  editandoObs.value = null;
+  buscarPlato.value = "";
+  abiertoId.value = p.id;
 }
 
 function empezarObs(detalle) {
@@ -218,343 +250,260 @@ onMounted(async () => {
   await cargar({ forzar: true });
   // Si se llegó desde el salón con un pedido señalado, se abre solo.
   if (route.query.pedido) abiertoId.value = Number(route.query.pedido);
-  [mesas.value, platos.value] = await Promise.all([listarMesas(), listarPlatos()]);
+  // El sondeo no depende de que las mesas y los platos hayan llegado.
   temporizador = setInterval(cargar, 8000);
+  try {
+    [mesas.value, platos.value] = await Promise.all([listarMesas(), listarPlatos()]);
+  } catch {
+    error.value = "No se pudieron cargar las mesas y los platos: para editar un pedido, recargue la página.";
+  }
 });
 onUnmounted(() => clearInterval(temporizador));
 </script>
 
 <template>
-  <MarcoInterno titulo="Pedidos en curso" ancho="max-w-3xl">
+  <MarcoInterno titulo="Pedidos en curso" ancho="max-w-6xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <p v-if="cargando" class="py-14 text-center text-tinta/50">Cargando pedidos…</p>
-
-    <p
-      v-else-if="pedidos.length === 0"
-      class="rounded-3xl border-2 border-dashed border-tinta/10 py-14 text-center text-[14px] font-medium text-tinta/40"
-    >
-      No hay pedidos en curso.
+    <p v-if="error && !abiertoId" role="alert" class="in-aviso in-aviso--mal mb-3.5">{{ error }}</p>
+    <p v-if="sinConexion && pedidos.length" role="alert" class="in-aviso in-aviso--mal mb-3.5">
+      Sin conexión: esta lista puede no estar al día. Se vuelve a intentar sola.
     </p>
 
-    <p v-if="error && !abiertoId" class="mb-3.5 rounded-xl bg-alerta/10 px-3.5 py-2.5 text-[13px] font-semibold text-alerta">{{ error }}</p>
+    <p v-if="cargando" role="status" class="py-14 text-center text-ajustes-texto-2">Cargando pedidos…</p>
 
-    <div v-else class="grid gap-3.5">
+    <div v-else-if="sinConexion && !pedidos.length" role="alert" class="in-vacio">
+      <p class="text-[17px] font-bold text-panel-tinta">No se pudieron cargar los pedidos</p>
+      <p class="mt-1">Revise la conexión e intente de nuevo.</p>
+      <button @click="cargar({ forzar: true })" class="aj-boton mt-4">Intentar de nuevo</button>
+    </div>
+
+    <div v-else-if="pedidos.length === 0" class="in-vacio">
+      <p class="text-[17px] font-bold text-panel-tinta">No hay pedidos en curso</p>
+      <p class="mt-1">Los que se envíen a cocina se ven aquí hasta que se entreguen.</p>
+    </div>
+
+    <!-- Columnas de tarjetas de distinto alto: cada una ocupa lo suyo -->
+    <div v-else class="columns-1 gap-3 sm:columns-2 xl:columns-3">
       <article
         v-for="p in pedidos" :key="p.id"
-        class="rounded-3xl border bg-white p-5"
-        :class="huerfano(p) ? 'border-amber-400 bg-amber-50/60' : 'border-marca/10'"
+        class="in-tarjeta mb-3 break-inside-avoid p-4"
+        :class="{ 'bg-amber-50 ring-2 ring-amber-500': huerfano(p) }"
       >
         <div class="flex items-start justify-between gap-3">
-          <div>
-            <strong class="font-display text-[24px] leading-none font-light text-marca">
-              {{ p.destino }}
-            </strong>
-            <p class="mt-1.5 text-[12px] font-semibold text-tinta/45">
-              Pedido #{{ p.id }} · {{ ETIQUETA_ESTADO[p.estado] || p.estado }}
-              <template v-if="p.nombre_cliente"> · {{ p.nombre_cliente }}</template>
-              <span v-if="p.cobrada" class="ml-1 rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800">Pagado</span>
-            </p>
-            <p v-if="p.comentario" class="mt-1.5 text-[14px] leading-snug font-semibold break-words text-amber-800">El cliente dice: {{ p.comentario }}</p>
-          </div>
-          <span class="shrink-0 font-semibold text-marca">{{ moneda.format(p.total) }}</span>
+          <h2 class="min-w-0 text-[21px] leading-tight font-extrabold tracking-[-0.015em] break-words">{{ p.destino }}</h2>
+          <span class="shrink-0 rounded-full px-3 py-1 text-[14px] font-bold" :class="COLOR_ESTADO[p.estado] || COLOR_ESTADO.pendiente">
+            {{ ETIQUETA_ESTADO[p.estado] || p.estado }}
+          </span>
         </div>
+        <p class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[14px] text-ajustes-texto-2">
+          <span>Pedido #{{ p.id }}</span>
+          <span v-if="p.nombre_cliente">{{ p.nombre_cliente }}</span>
+          <span class="font-bold text-panel-tinta tabular-nums">{{ moneda.format(p.total) }}</span>
+          <span v-if="p.cobrada" class="rounded-full bg-emerald-100 px-2.5 py-0.5 font-bold text-emerald-900">Pagado</span>
+        </p>
 
         <!-- El caso que originó la spec: la mesa se liberó y el pedido quedó
              sin destino. Se avisa aquí porque desde el salón es invisible. -->
-        <p v-if="huerfano(p)" class="mt-3 rounded-xl bg-amber-100 px-3.5 py-2.5 text-[13px] font-semibold text-amber-900">
-          Este pedido se quedó sin mesa. Asígnale una, o pásalo a domicilio.
+        <p v-if="huerfano(p)" class="mt-3 rounded-xl bg-amber-100 px-3.5 py-2.5 text-[15px] leading-snug font-semibold text-amber-900">
+          Este pedido se quedó sin mesa. Asígnele una, o páselo a domicilio.
         </p>
 
-        <ul class="mt-3 border-t border-marca/10 pt-2.5">
-          <li v-for="d in p.detalles" :key="d.id" class="py-1 text-[15px]">
-            {{ d.cantidad }}× {{ d.nombre }}
-            <span v-if="d.observacion" class="font-semibold text-amber-700">— {{ d.observacion }}</span>
+        <p v-if="p.comentario" class="mt-3 rounded-xl bg-amber-100 px-3.5 py-2.5 text-[16px] leading-snug font-bold break-words text-amber-900">
+          <span class="block text-[13px] font-semibold">El cliente dice</span>{{ p.comentario }}
+        </p>
+
+        <ul class="mt-3 border-t border-ajustes-separador pt-2">
+          <li v-for="d in p.detalles" :key="d.id" class="py-1 text-[16px] leading-snug">
+            <span class="font-bold tabular-nums">{{ d.cantidad }}×</span> {{ d.nombre }}
+            <span v-if="d.observacion" class="block pl-6 text-[14px] font-semibold text-amber-800">{{ d.observacion }}</span>
           </li>
         </ul>
 
-        <div class="mt-4 flex gap-2.5">
-          <button
-            v-if="!p.cobrada"
-            @click="abiertoId = p.id; error = null"
-            class="min-h-12 flex-1 cursor-pointer rounded-2xl border-2 border-marca text-[14px] font-bold text-marca transition-transform active:scale-[0.98]"
-          >Editar pedido</button>
+        <!-- Listo para llevar: entregar es lo que sigue. Antes de eso, editar. -->
+        <div v-if="!p.cobrada || puedeEntregar(p)" class="mt-3 flex flex-wrap gap-2">
+          <button v-if="!p.cobrada" @click="abrir(p)" class="aj-boton-suave min-h-12 flex-1">Editar</button>
           <button
             v-if="puedeEntregar(p)"
-            @click="entregar(p)"
-            class="min-h-12 flex-1 cursor-pointer rounded-2xl bg-emerald-600 text-[14px] font-bold text-white transition-transform active:scale-[0.98]"
-          >✓ Marcar entregado</button>
+            @click="entregar(p)" :disabled="entregando === p.id"
+            class="min-h-12 flex-[2]" :class="p.estado === 'listo' ? 'aj-boton' : 'aj-boton-suave'"
+          >{{ entregando === p.id ? "Guardando…" : "Marcar entregado" }}</button>
         </div>
       </article>
     </div>
 
     <!-- ===== Panel de edición ===== -->
-    <div
-      v-if="abierto"
-      class="fixed inset-0 z-50 flex items-end justify-center bg-tinta/55 backdrop-blur-sm sm:items-center"
-      @click.self="intentarCerrar"
-    >
-      <div class="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[26px] bg-lienzo sm:max-w-lg sm:rounded-[26px]">
-        <header class="flex shrink-0 items-start justify-between gap-4 border-b border-marca/15 px-5 py-5">
-          <div>
-            <p class="text-[11px] font-semibold tracking-[0.16em] text-marca/60 uppercase">
-              Pedido #{{ abierto.id }}
-            </p>
-            <h2 class="font-display text-[28px] leading-none font-light text-marca">
-              <span :class="destinoPreview ? 'text-tinta/35 line-through' : ''">{{ abierto.destino }}</span>
-              <span v-if="destinoPreview" class="text-marca"> → {{ destinoPreview }}</span>
-            </h2>
-          </div>
-          <button
-            @click="intentarCerrar" aria-label="Cerrar"
-            class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border border-marca/15 text-marca"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none" />
-            </svg>
-          </button>
-        </header>
+    <HojaInterna :abierta="!!abierto" :titulo="abierto?.destino ?? ''" gris ancho="sm:max-w-lg" @cerrar="intentarCerrar">
+      <template #titulo>
+        <span :class="destinoPreview ? 'text-ajustes-texto-3 line-through' : ''">{{ abierto.destino }}</span>
+        <template v-if="destinoPreview"> <span class="sr-only">pasa a</span><span aria-hidden="true">→</span> {{ destinoPreview }}</template>
+      </template>
+      <template #detalle>Pedido #{{ abierto.id }}</template>
 
-        <div class="flex-1 overflow-y-auto overscroll-contain px-5 py-4">
-          <p v-if="error" class="mb-3.5 rounded-xl bg-alerta/10 px-3.5 py-2.5 text-[13px] font-semibold text-alerta">
-            {{ error }}
-          </p>
+      <!-- Destino -->
+      <button
+        @click="panelDestino = !panelDestino" :aria-expanded="panelDestino"
+        class="aj-boton-suave min-h-12 w-full"
+      >Cambiar de mesa o a domicilio</button>
 
-          <!-- Destino -->
-          <button
-            @click="panelDestino = !panelDestino"
-            class="min-h-12 w-full cursor-pointer rounded-2xl border-2 border-marca px-4 text-[14px] font-bold text-marca"
-          >Cambiar destino</button>
+      <div v-if="panelDestino" class="in-tarjeta mt-2 p-3.5">
+        <label for="mover-mesa" class="in-etiqueta">Moverlo a otra mesa</label>
+        <select id="mover-mesa" class="aj-campo min-h-12" @change="$event.target.value && moverA($event.target.value)">
+          <option value="">Elija la mesa…</option>
+          <option v-for="m in mesas" :key="m.codigo" :value="m.codigo" :disabled="m.codigo === abierto.mesa_codigo">{{ m.nombre }}</option>
+        </select>
+        <button v-if="!abierto.es_domicilio" @click="pasarADomicilio" class="aj-boton-suave mt-2 min-h-12 w-full">Pasarlo a domicilio</button>
+      </div>
 
-          <div v-if="panelDestino" class="mt-2.5 rounded-2xl border border-marca/15 bg-white p-3.5">
+      <!-- Platos -->
+      <h3 class="in-titulo mt-5 mb-2.5">Platos</h3>
+      <div
+        v-for="d in detallesPreview" :key="d.id"
+        class="in-tarjeta mb-2 p-3.5"
+        :class="{
+          'bg-[#FBEDEF]': d.marca === 'quitado',
+          'bg-emerald-50': d.marca === 'nuevo',
+          'bg-amber-50': d.marca === 'editado',
+        }"
+      >
+        <p v-if="d.marca" class="mb-1 text-[13px] font-bold"
+           :class="{
+             'text-alerta': d.marca === 'quitado',
+             'text-emerald-800': d.marca === 'nuevo',
+             'text-amber-900': d.marca === 'editado',
+           }">
+          {{ d.marca === 'quitado' ? 'Se quitará' : d.marca === 'nuevo' ? 'Nuevo' : 'Modificado' }}
+        </p>
+        <div class="flex items-start justify-between gap-3">
+          <strong class="min-w-0 text-[16px] leading-snug font-bold" :class="d.marca === 'quitado' ? 'text-ajustes-texto-2 line-through' : ''">{{ d.nombre }}</strong>
+          <span class="shrink-0 text-[15px] tabular-nums">{{ moneda.format(d.precio * d.cantidad) }}</span>
+        </div>
+        <p v-if="d.estacion" class="text-[14px] text-ajustes-texto-2">{{ d.estacion }}</p>
+        <p v-if="d.observacion && editandoObs !== d.id" class="mt-0.5 text-[14px] leading-snug font-semibold text-amber-800">{{ d.observacion }}</p>
+
+        <div class="mt-2 flex flex-wrap items-center gap-1.5">
+          <template v-if="d.marca !== 'quitado'">
+            <div class="inline-flex items-center rounded-xl bg-black/5">
+              <button
+                @click="sumar(d, -1)" :disabled="d.cantidad <= 1" :aria-label="`Uno menos de ${d.nombre}`"
+                class="aj-pulsa grid size-11 place-items-center rounded-xl text-[21px] font-bold text-panel-marca disabled:opacity-35"
+              >−</button>
+              <span class="min-w-7 text-center text-[17px] font-bold tabular-nums" aria-live="polite">{{ d.cantidad }}</span>
+              <button
+                @click="sumar(d, 1)" :aria-label="`Uno más de ${d.nombre}`"
+                class="aj-pulsa grid size-11 place-items-center rounded-xl text-[21px] font-bold text-panel-marca"
+              >+</button>
+            </div>
             <button
-              @click="pasarADomicilio"
-              class="mb-2 min-h-12 w-full cursor-pointer rounded-xl bg-marca text-[14px] font-bold text-lienzo"
-            >Pasar a domicilio</button>
-            <p class="mt-3 mb-2 text-[11px] font-semibold tracking-[0.12em] text-marca/60 uppercase">
-              O moverlo a otra mesa
-            </p>
-            <div class="grid grid-cols-2 gap-2">
-              <button
-                v-for="m in mesas" :key="m.codigo"
-                :disabled="m.codigo === abierto.mesa_codigo"
-                @click="moverA(m.codigo)"
-                class="min-h-12 cursor-pointer rounded-xl border border-marca/20 text-[14px] font-semibold text-marca disabled:opacity-35"
-              >{{ m.nombre }}</button>
-            </div>
-          </div>
-
-          <!-- Platos -->
-          <h3 class="mt-6 mb-2.5 text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">
-            Platos
-          </h3>
-          <div
-            v-for="d in detallesPreview" :key="d.id"
-            class="mb-2.5 rounded-2xl border p-3.5 transition-colors"
-            :class="{
-              'border-alerta/40 bg-alerta/5': d.marca === 'quitado',
-              'border-emerald-300 bg-emerald-50/60': d.marca === 'nuevo',
-              'border-amber-300 bg-amber-50/50': d.marca === 'editado',
-              'border-marca/12 bg-white': !d.marca,
-            }"
-          >
-            <p v-if="d.marca" class="mb-1.5 text-[11px] font-bold tracking-[0.1em] uppercase"
-               :class="{
-                 'text-alerta': d.marca === 'quitado',
-                 'text-emerald-700': d.marca === 'nuevo',
-                 'text-amber-800': d.marca === 'editado',
-               }">
-              {{ d.marca === 'quitado' ? 'Se quitará' : d.marca === 'nuevo' ? 'Nuevo' : 'Modificado' }}
-            </p>
-            <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0">
-                <strong class="text-[15px] font-semibold" :class="d.marca === 'quitado' ? 'line-through opacity-60' : ''">{{ d.nombre }}</strong>
-                <p v-if="d.estacion" class="mt-0.5 text-[12px] text-tinta/45">{{ d.estacion }}</p>
-              </div>
-              <span class="shrink-0 text-[14px] font-medium text-marca">
-                {{ moneda.format(d.precio * d.cantidad) }}
-              </span>
-            </div>
-
-            <div class="mt-3 flex flex-wrap items-center gap-2">
-              <div class="inline-flex items-center gap-0.5 rounded-full border border-marca/15 p-0.5">
-                <button
-                  @click="sumar(d, -1)" aria-label="Uno menos"
-                  class="grid size-11 cursor-pointer place-items-center rounded-full text-[17px] font-semibold text-[#8A3B18]"
-                >−</button>
-                <span class="min-w-7 text-center text-[15px] font-semibold">{{ d.cantidad }}</span>
-                <button
-                  @click="sumar(d, 1)" aria-label="Uno más"
-                  class="grid size-11 cursor-pointer place-items-center rounded-full text-[17px] font-semibold text-marca"
-                >+</button>
-              </div>
-
-              <button
-                @click="empezarObs(d)"
-                class="min-h-11 cursor-pointer rounded-full border border-marca/20 px-3.5 text-[12px] font-semibold text-marca"
-              >{{ d.observacion ? "Cambiar nota" : "Agregar nota" }}</button>
-
-              <button
-                v-if="d.marca !== 'quitado'"
-                @click="quitar(d)"
-                class="ml-auto min-h-11 cursor-pointer rounded-full px-3.5 text-[12px] font-semibold text-alerta"
-              >Quitar</button>
-              <button
-                v-else
-                @click="deshacerQuitar(d)"
-                class="ml-auto min-h-11 cursor-pointer rounded-full px-3.5 text-[12px] font-semibold text-marca"
-              >Deshacer</button>
-            </div>
-
-            <p v-if="d.observacion && editandoObs !== d.id" class="mt-2 text-[13px] font-semibold text-amber-700">
-              {{ d.observacion }}
-            </p>
-
-            <div v-if="editandoObs === d.id" class="mt-2.5">
-              <input
-                v-model="textoObs" type="text" maxlength="200"
-                placeholder="Sin cebolla, término medio…"
-                class="w-full rounded-xl border border-marca/20 bg-white px-3.5 py-2.5 text-[14px] outline-none focus:border-marca"
-              />
-              <div class="mt-2 flex gap-2">
-                <button
-                  @click="editandoObs = null"
-                  class="min-h-11 flex-1 cursor-pointer rounded-xl border border-marca/20 text-[13px] font-semibold text-marca"
-                >Cancelar</button>
-                <button
-                  @click="guardarObs(d)"
-                  class="min-h-11 flex-1 cursor-pointer rounded-xl bg-marca text-[13px] font-semibold text-lienzo"
-                >Guardar</button>
-              </div>
-            </div>
-          </div>
-
-          <button
-            @click="panelAgregar = !panelAgregar"
-            class="mt-1 min-h-12 w-full cursor-pointer rounded-2xl border-2 border-dashed border-marca/30 text-[14px] font-bold text-marca"
-          >+ Agregar un plato</button>
-
-          <div v-if="panelAgregar" class="mt-2.5 grid gap-2">
-            <button
-              v-for="pl in platos" :key="pl.id"
-              :disabled="!pl.disponible"
-              @click="agregar(pl)"
-              class="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border border-marca/15 bg-white px-3.5 text-left text-[14px] font-semibold disabled:opacity-35"
-            >
-              <span>{{ pl.nombre }}</span>
-              <span class="shrink-0 text-marca">{{ moneda.format(pl.precio) }}</span>
-            </button>
-          </div>
-
-          <!-- Historial: es la auditoría de ADR-007, visible -->
-          <template v-if="abierto.novedades.length">
-            <h3 class="mt-6 mb-2 text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">
-              Cambios de este pedido
-            </h3>
-            <ul class="rounded-2xl border border-marca/12 bg-white p-3.5">
-              <li v-for="(n, i) in abierto.novedades" :key="i" class="py-1 text-[13px]">
-                <span class="font-semibold">{{ n.descripcion }}</span>
-                <span class="text-tinta/45"> · {{ n.autor }}</span>
-              </li>
-            </ul>
+              v-if="editandoObs !== d.id" @click="empezarObs(d)"
+              :aria-label="`${d.observacion ? 'Cambiar' : 'Agregar'} nota de ${d.nombre}`"
+              class="aj-pulsa min-h-11 rounded-xl px-3 text-[15px] font-bold text-panel-marca"
+            >Nota</button>
+            <button @click="quitar(d)" :aria-label="`Quitar ${d.nombre}`" class="aj-pulsa ml-auto min-h-11 rounded-xl px-3 text-[15px] font-bold text-alerta">Quitar</button>
           </template>
+          <button v-else @click="deshacerQuitar(d)" class="aj-boton-suave ml-auto bg-white">No quitarlo</button>
         </div>
 
-        <!-- Pie fijo: nada se manda hasta tocar "Aplicar cambios" -->
-        <footer class="shrink-0 border-t border-marca/15 bg-lienzo px-5 py-4">
-          <p v-if="hayCambios" class="mb-2.5 text-center text-[12.5px] font-semibold text-amber-800">
-            {{ cambios.length }}
-            {{ cambios.length === 1 ? "cambio sin aplicar" : "cambios sin aplicar" }}
-          </p>
-          <p v-else class="mb-2.5 text-center text-[12.5px] text-tinta/45">
-            Los cambios no se envían hasta que los apliques.
-          </p>
-
-          <button
-            @click="confirmando = true" :disabled="!hayCambios || aplicando"
-            class="min-h-14 w-full cursor-pointer rounded-2xl bg-marca text-[15px] font-bold text-lienzo transition-transform active:scale-[0.98] disabled:opacity-35"
-          >Aplicar cambios</button>
-
-          <button
-            @click="intentarCerrar"
-            class="mt-1.5 min-h-12 w-full cursor-pointer text-[14px] font-semibold text-tinta/50"
-          >{{ hayCambios ? "Descartar y cerrar" : "Cerrar" }}</button>
-        </footer>
+        <div v-if="editandoObs === d.id && d.marca !== 'quitado'" class="mt-2">
+          <input
+            v-model="textoObs" type="text" maxlength="200" :aria-label="`Nota para ${d.nombre}`"
+            placeholder="Sin cebolla, término medio…" class="aj-campo" @keyup.enter="guardarObs(d)"
+          />
+          <div class="mt-2 flex gap-2">
+            <button @click="editandoObs = null" class="aj-boton-claro flex-1">Cancelar</button>
+            <button @click="guardarObs(d)" class="aj-boton flex-1">Guardar nota</button>
+          </div>
+        </div>
       </div>
-    </div>
 
-    <!-- Confirmación antes de mandar a cocina -->
-    <div
-      v-if="confirmando"
-      class="fixed inset-0 z-[60] flex items-end justify-center bg-tinta/60 backdrop-blur-sm sm:items-center"
-      @click.self="confirmando = false"
-    >
-      <div class="w-full rounded-t-[26px] bg-lienzo p-6 sm:max-w-sm sm:rounded-[26px]">
-        <h3 class="font-display text-[24px] leading-tight font-light text-marca">
-          ¿Aplicar {{ cambios.length }}
-          {{ cambios.length === 1 ? "cambio" : "cambios" }}?
-        </h3>
-        <p class="mt-2 text-[14px] leading-snug text-tinta/65">
-          La cocina lo verá marcado en rojo de inmediato.
-        </p>
+      <button
+        @click="panelAgregar = !panelAgregar" :aria-expanded="panelAgregar"
+        class="aj-boton-punteado mt-1 min-h-12 w-full"
+      >{{ panelAgregar ? "Cerrar la lista de platos" : "Agregar un plato" }}</button>
 
-        <ul class="mt-4 max-h-52 overflow-y-auto rounded-2xl border border-marca/12 bg-white p-3.5">
-          <li v-for="(c, i) in cambios" :key="i" class="py-1 text-[13.5px] font-semibold">
-            <template v-if="c.tipo === 'destino'">
-              Mover a {{ c.es_domicilio ? "Domicilio" : (mesas.find((m) => m.codigo === c.mesa)?.nombre ?? "otra mesa") }}
-            </template>
-            <template v-else-if="c.tipo === 'agregar'">+ {{ c.cantidad }}× {{ c.plato.nombre }}</template>
-            <template v-else-if="c.tipo === 'quitar'">
-              − {{ abierto?.detalles.find((d) => d.id === c.detalle_id)?.nombre }}
-            </template>
-            <template v-else-if="c.tipo === 'cantidad'">
-              {{ abierto?.detalles.find((d) => d.id === c.detalle_id)?.nombre }} → {{ c.cantidad }}×
-            </template>
-            <template v-else-if="c.tipo === 'observacion'">
-              {{ abierto?.detalles.find((d) => d.id === c.detalle_id)?.nombre }}:
-              {{ c.observacion || "sin nota" }}
-            </template>
+      <div v-if="panelAgregar" class="mt-2">
+        <input v-model="buscarPlato" type="search" placeholder="Buscar plato" aria-label="Buscar plato" class="aj-campo min-h-12 bg-white" />
+        <ul class="in-tarjeta mt-2 divide-y divide-ajustes-separador overflow-hidden">
+          <li v-for="pl in platosFiltrados" :key="pl.id">
+            <button
+              :disabled="!pl.disponible" @click="agregar(pl)"
+              class="flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2 text-left text-[16px] leading-snug font-semibold active:bg-ajustes-chip disabled:cursor-default disabled:text-ajustes-texto-3"
+            >
+              <span class="min-w-0">{{ pl.nombre }}</span>
+              <span class="shrink-0 text-[15px] tabular-nums">{{ pl.disponible ? moneda.format(pl.precio) : "Agotado" }}</span>
+            </button>
+          </li>
+          <li v-if="!platosFiltrados.length" class="px-3.5 py-4 text-[15px] text-ajustes-texto-2">Ningún plato se llama así.</li>
+        </ul>
+      </div>
+
+      <!-- Historial: es la auditoría de ADR-007, visible -->
+      <template v-if="abierto.novedades.length">
+        <h3 class="in-titulo mt-6 mb-2">Cambios de este pedido</h3>
+        <ul class="in-tarjeta p-3.5">
+          <li v-for="(n, i) in abierto.novedades" :key="i" class="py-1 text-[14px] leading-snug">
+            <span class="font-semibold">{{ n.descripcion }}</span>
+            <span class="text-ajustes-texto-2"> · {{ n.autor }}</span>
           </li>
         </ul>
+      </template>
 
-        <div class="mt-5 grid gap-2">
-          <button
-            @click="aplicarCambios" :disabled="aplicando"
-            class="min-h-14 cursor-pointer rounded-2xl bg-marca text-[15px] font-bold text-lienzo disabled:opacity-50"
-          >{{ aplicando ? "Aplicando…" : "Sí, aplicar" }}</button>
-          <button
-            @click="confirmando = false"
-            class="min-h-12 cursor-pointer text-[14px] font-semibold text-tinta/50"
-          >Volver</button>
+      <!-- Pie fijo: nada se manda hasta tocar "Aplicar cambios" -->
+      <template #pie>
+        <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-3">{{ error }}</p>
+        <button v-if="hayCambios" @click="confirmando = true" :disabled="aplicando" class="aj-boton min-h-14 w-full text-[17px]">
+          Aplicar {{ cambios.length }} {{ cambios.length === 1 ? "cambio" : "cambios" }}
+        </button>
+        <p v-else class="py-1.5 text-center text-[15px] text-ajustes-texto-2">Nada se envía a cocina hasta que usted aplique los cambios.</p>
+      </template>
+    </HojaInterna>
+
+    <!-- Confirmación antes de mandar a cocina -->
+    <HojaInterna
+      :abierta="confirmando" ancho="sm:max-w-sm"
+      :titulo="`¿Aplicar ${cambios.length} ${cambios.length === 1 ? 'cambio' : 'cambios'}?`"
+      detalle="Cocina lo ve marcado en rojo de inmediato."
+      @cerrar="confirmando = false"
+    >
+      <ul class="rounded-2xl bg-ajustes-lista px-4 py-2.5">
+        <li v-for="(c, i) in cambios" :key="i" class="py-1.5 text-[15px] leading-snug font-semibold">
+          <template v-if="c.tipo === 'destino'">
+            Mover a {{ c.es_domicilio ? "domicilio" : (mesas.find((m) => m.codigo === c.mesa)?.nombre ?? "otra mesa") }}
+          </template>
+          <template v-else-if="c.tipo === 'agregar'">Agregar {{ c.cantidad }}× {{ c.plato.nombre }}{{ c.observacion ? `, ${c.observacion}` : "" }}</template>
+          <template v-else-if="c.tipo === 'quitar'">
+            Quitar {{ abierto?.detalles.find((d) => d.id === c.detalle_id)?.nombre }}
+          </template>
+          <template v-else-if="c.tipo === 'cantidad'">
+            {{ abierto?.detalles.find((d) => d.id === c.detalle_id)?.nombre }}: ahora {{ c.cantidad }}
+          </template>
+          <template v-else-if="c.tipo === 'observacion'">
+            {{ abierto?.detalles.find((d) => d.id === c.detalle_id)?.nombre }}:
+            {{ c.observacion || "sin nota" }}
+          </template>
+        </li>
+      </ul>
+      <template #pie>
+        <div class="flex gap-2">
+          <button @click="confirmando = false" class="aj-boton-suave min-h-[52px] flex-1">Volver</button>
+          <button @click="aplicarCambios" :disabled="aplicando" class="aj-boton min-h-[52px] flex-1">{{ aplicando ? "Aplicando…" : "Aplicar" }}</button>
         </div>
-      </div>
-    </div>
+      </template>
+    </HojaInterna>
 
     <!-- Descartar: solo aparece si hay algo que perder -->
-    <div
-      v-if="descartando"
-      class="fixed inset-0 z-[60] flex items-end justify-center bg-tinta/60 backdrop-blur-sm sm:items-center"
-      @click.self="descartando = false"
+    <HojaInterna
+      :abierta="descartando" ancho="sm:max-w-sm"
+      :titulo="`¿Descartar ${cambios.length} ${cambios.length === 1 ? 'cambio' : 'cambios'}?`"
+      detalle="No se aplicó ninguno todavía. El pedido queda como estaba."
+      @cerrar="descartando = false"
     >
-      <div class="w-full rounded-t-[26px] bg-lienzo p-6 sm:max-w-sm sm:rounded-[26px]">
-        <h3 class="font-display text-[24px] leading-tight font-light text-marca">
-          ¿Descartar {{ cambios.length }}
-          {{ cambios.length === 1 ? "cambio" : "cambios" }}?
-        </h3>
-        <p class="mt-2 text-[14px] leading-snug text-tinta/65">
-          No se aplicó ninguno todavía. El pedido queda como estaba.
-        </p>
-        <div class="mt-5 grid gap-2">
-          <button
-            @click="descartarCambios"
-            class="min-h-14 cursor-pointer rounded-2xl bg-alerta text-[15px] font-bold text-white"
-          >Sí, descartar</button>
-          <button
-            @click="descartando = false"
-            class="min-h-12 cursor-pointer text-[14px] font-semibold text-tinta/50"
-          >Seguir editando</button>
+      <template #pie>
+        <div class="flex gap-2">
+          <button @click="descartando = false" class="aj-boton-suave min-h-[52px] flex-1">Seguir editando</button>
+          <button @click="descartarCambios" class="aj-boton min-h-[52px] flex-1 bg-alerta hover:bg-[#8E001A]">Descartar</button>
         </div>
-      </div>
-    </div>
+      </template>
+    </HojaInterna>
   </MarcoInterno>
 </template>

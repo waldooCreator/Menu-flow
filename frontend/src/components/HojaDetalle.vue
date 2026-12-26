@@ -67,40 +67,41 @@ onBeforeUnmount(liberarScroll);
   <dialog
     ref="dialogo"
     :aria-labelledby="tituloId"
-    class="fixed inset-0 z-[60] m-0 h-dvh max-h-none w-full max-w-none items-end justify-center overflow-clip border-0 bg-tinta/55 p-0 text-tinta backdrop-blur-sm open:flex backdrop:bg-transparent sm:items-center"
+    class="fixed inset-0 z-[60] m-0 h-dvh max-h-none w-full max-w-none items-end justify-center overflow-clip border-0 bg-black/55 p-0 text-tinta open:flex backdrop:bg-transparent sm:items-center"
     @cancel="alCancelar"
     @close="emit('cerrar')"
     @pointerdown="alPresionar"
     @click="alSoltar"
   >
     <div
-      class="hoja-panel flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[26px] bg-lienzo sm:max-w-[560px] sm:rounded-[26px]"
+      class="hoja-panel relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[26px] bg-lienzo sm:max-h-[88dvh] sm:max-w-[560px] sm:rounded-[26px] lg:grid lg:max-w-[940px] lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)_auto]"
     >
       <!-- Medios: la foto, la inicial o el visor 3D la llenan. El tope de alto deja a la
            vista la ✕ y el pie con el teléfono en horizontal (812 × 375): con solo la
-           proporción, la foto mediría 350 px en un panel de 330. -->
-      <div class="relative aspect-[16/10] max-h-[45dvh] w-full shrink-0 overflow-hidden">
+           proporción, la foto mediría 350 px en un panel de 330. En pantallas anchas va
+           al lado: así la foto es grande y el texto no se queda sin espacio. -->
+      <div class="relative aspect-[16/10] max-h-[45dvh] w-full shrink-0 overflow-hidden lg:row-span-2 lg:aspect-auto lg:h-[min(34rem,88dvh)] lg:max-h-none">
         <slot name="medios" />
-        <button
-          type="button"
-          autofocus
-          :aria-label="textoCerrar"
-          class="absolute top-3 right-3 grid size-11 cursor-pointer place-items-center rounded-full bg-lienzo text-marca shadow-sm"
-          @click="emit('cerrar')"
-        >
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none" />
-          </svg>
-        </button>
       </div>
+      <button
+        type="button"
+        autofocus
+        :aria-label="textoCerrar"
+        class="absolute top-3 right-3 z-10 grid size-11 cursor-pointer place-items-center rounded-full bg-lienzo text-tinta shadow-sm transition-transform active:scale-[0.94]"
+        @click="emit('cerrar')"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none" />
+        </svg>
+      </button>
 
-      <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7">
+      <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7 lg:pt-16">
         <slot />
       </div>
 
       <footer
         v-if="$slots.pie"
-        class="shrink-0 border-t border-marca/15 px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-7"
+        class="shrink-0 border-t border-tinta/12 px-5 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:px-7"
       >
         <slot name="pie" />
       </footer>
@@ -115,9 +116,7 @@ onBeforeUnmount(liberarScroll);
    duraciones en casi 0: la hoja aparece sin desplazarse ni escalar (H9). */
 .hoja-enter-active,
 .hoja-leave-active {
-  transition:
-    background-color 320ms var(--ease-suave),
-    backdrop-filter 320ms var(--ease-suave);
+  transition: background-color 320ms var(--ease-suave);
 }
 .hoja-enter-active .hoja-panel,
 .hoja-leave-active .hoja-panel {
@@ -133,7 +132,6 @@ onBeforeUnmount(liberarScroll);
 .hoja-enter-from,
 .hoja-leave-to {
   background-color: transparent;
-  backdrop-filter: blur(0);
 }
 .hoja-enter-from .hoja-panel,
 .hoja-leave-to .hoja-panel {

@@ -8,12 +8,13 @@
  * resto de la sección — medios de pago en Cobro, por ejemplo — entra por
  * el slot `despues`, para que la barra de guardar quede al final de todo.
  */
-import { computed, onMounted } from "vue";
-import { PISTAS, bloquesDe, useBorrador, useParametros } from "../../lib/ajustes";
+import { computed, onMounted, ref } from "vue";
+import { PISTAS, avisosDeColor, bloquesDe, useBorrador, useParametros } from "../../lib/ajustes";
 import AjustesGrupo from "./AjustesGrupo.vue";
 import AjustesFila from "./AjustesFila.vue";
 import AjustesCampo from "./AjustesCampo.vue";
 import AjustesBarraGuardar from "./AjustesBarraGuardar.vue";
+import AjustesHoja from "./AjustesHoja.vue";
 import AjustesVistaPrevia from "./AjustesVistaPrevia.vue";
 
 const props = defineProps({
@@ -29,6 +30,36 @@ const borrador = useBorrador(props.seccion, deLaSeccion);
 const etiqueta = (p) => PISTAS[p.clave]?.etiqueta ?? p.etiqueta;
 const ayuda = (p) => PISTAS[p.clave]?.ayuda ?? p.ayuda;
 const idCampo = (p) => `parametro-${p.id}`;
+
+/**
+ * Los bloques en una o dos columnas. En una pantalla ancha, una sección de
+ * tres bloques cortos en fila india deja media pantalla vacía y obliga a
+ * bajar; en dos columnas se ve entera. Se parte donde las dos queden más
+ * parejas, sin cambiar el orden; si no hay cómo (una lista de veinte textos y
+ * otra de uno), sigue en una sola.
+ */
+const pesoDe = (b) => 1 + b.parametros.reduce((n, p) => n + (PISTAS[p.clave]?.largo ? 1.8 : 1), 0);
+const columnas = computed(() => {
+  const lista = bloques.value;
+  if (props.vistaPrevia || lista.length < 2) return [lista];
+  const pesos = lista.map(pesoDe);
+  const total = pesos.reduce((a, b) => a + b, 0);
+  let corte = 1;
+  let mejor = Infinity;
+  let suma = 0;
+  for (let i = 1; i < lista.length; i++) {
+    suma += pesos[i - 1];
+    const alta = Math.max(suma, total - suma);
+    if (alta < mejor) [mejor, corte] = [alta, i];
+  }
+  return mejor / total > 0.7 ? [lista] : [lista.slice(0, corte), lista.slice(corte)];
+});
+
+const avisosColor = computed(() => (props.seccion === "identidad" ? avisosDeColor(borrador.valorDeClave) : {}));
+
+// En el celular la vista previa queda debajo de quince campos: al cambiar un
+// color, la barra de guardar ofrece verla sin perder el lugar.
+const viendo = ref(false);
 
 onMounted(() => cargar());
 </script>
@@ -47,22 +78,26 @@ onMounted(() => cargar());
     <template v-else>
       <div
         class="grid items-start gap-7"
-        :class="{ '@4xl:grid-cols-[minmax(0,1fr)_minmax(17rem,22rem)] @4xl:gap-10': vistaPrevia }"
+        :class="{
+          '@2xl:grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)] @4xl:gap-10': vistaPrevia,
+          '@3xl:grid-cols-2': columnas.length > 1,
+        }"
       >
-        <div class="flex min-w-0 flex-col gap-7">
-          <AjustesGrupo v-for="b in bloques" :key="b.titulo" :titulo="b.titulo" :ayuda="b.ayuda">
+        <div v-for="(columna, i) in columnas" :key="i" class="flex min-w-0 flex-col gap-7">
+          <AjustesGrupo v-for="b in columna" :key="b.titulo" :titulo="b.titulo" :ayuda="b.ayuda">
             <AjustesFila
               v-for="p in b.parametros" :key="p.id"
               :etiqueta="etiqueta(p)" :ayuda="ayuda(p)"
               :para="p.tipo === 'booleano' ? '' : idCampo(p)"
               :error="borrador.errores[p.id] || ''"
+              :aviso="avisosColor[p.clave] || ''"
               :en-linea="p.tipo === 'booleano'"
               v-slot="{ describe, invalido }"
             >
               <AjustesCampo
                 :parametro="p" :id="idCampo(p)"
                 :valor="String(borrador.valor(p) ?? '')"
-                :imagen="borrador.archivos[p.id]?.url || p.valor_resuelto || ''"
+                :imagen="p.tipo === 'imagen' ? borrador.archivos[p.id]?.url || p.valor_resuelto || '' : ''"
                 :archivo-pendiente="borrador.archivos[p.id]?.archivo || null"
                 :describe="describe" :invalido="invalido"
                 @cambiar="borrador.poner(p, $event)"
@@ -76,11 +111,10 @@ onMounted(() => cargar());
           </p>
         </div>
 
-        <!-- La vista previa acompaña al formulario mientras se baja (PC) o
-             queda debajo de él (celular), siempre a la vista del último
-             cambio. -->
-        <aside v-if="vistaPrevia" class="min-w-0 @4xl:sticky @4xl:top-[calc(var(--aj-cabecera,4.5rem)+1.5rem)]">
-          <AjustesVistaPrevia :valor="borrador.valorDeClave" />
+        <!-- La vista previa acompaña al formulario mientras se baja (tablet
+             y PC) o queda debajo de él (celular). -->
+        <aside v-if="vistaPrevia" class="min-w-0 @2xl:sticky @2xl:top-[calc(var(--aj-cabecera,4.5rem)+1.5rem)]">
+          <AjustesVistaPrevia :valor="borrador.valorDeClave" :avisos="Object.keys(avisosColor).length" />
         </aside>
       </div>
 
@@ -95,6 +129,12 @@ onMounted(() => cargar());
       :resultado="borrador.resultado.value"
       @guardar="borrador.guardar"
       @descartar="borrador.descartar"
-    />
+    >
+      <button v-if="vistaPrevia" type="button" class="aj-boton-suave px-3.5 @2xl:hidden" @click="viendo = true">Vista previa</button>
+    </AjustesBarraGuardar>
+
+    <AjustesHoja v-if="vistaPrevia" :abierta="viendo" titulo="Vista previa" gris @cerrar="viendo = false">
+      <AjustesVistaPrevia sin-titulo :valor="borrador.valorDeClave" :avisos="Object.keys(avisosColor).length" />
+    </AjustesHoja>
   </div>
 </template>

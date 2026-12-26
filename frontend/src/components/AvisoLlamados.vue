@@ -28,8 +28,8 @@ let tokenSinPermiso = null;
  * - Los que llegan a caja porque ningún mesero respondió son una tarjeta
  *   normal que suena una vez.
  *
- * Quien no tiene el permiso `servicio.llamados` (cocina, un vigilante de
- * mesas…) recibe 403 la primera vez y el componente deja de preguntar.
+ * A quien no tiene el permiso `servicio.llamados` (cocina, un vigilante de
+ * mesas…) no se le consulta nada.
  *
  * También pinta los avisos cortos que cualquier pantalla pida con el evento
  * `menuflow:aviso` `{texto, tipo}`: comparten sitio y así nunca se tapan.
@@ -56,7 +56,10 @@ const router = useRouter();
 
 const ahora = ref(Date.now());
 const anuncio = ref(""); // para el lector de pantalla
-const sinPermiso = () => tokenSinPermiso !== null && tokenSinPermiso === auth.token;
+// El perfil ya dice si puede: no se le pregunta al servidor lo que se sabe. El
+// 403 queda de respaldo, para un perfil viejo o un permiso recién quitado.
+const permitido = computed(() => auth.puede("servicio.llamados"));
+const sinPermiso = () => !permitido.value || (tokenSinPermiso !== null && tokenSinPermiso === auth.token);
 
 /* --- Consulta -------------------------------------------------------------- */
 
@@ -101,9 +104,9 @@ function haceCuanto(iso) {
 }
 
 function detalleTarjeta(l) {
-  if (loLlevo(l)) return l.motivo === "cuenta" ? "Pidió la cuenta · ya sabe que vas" : "El cliente ya sabe que vas";
+  if (loLlevo(l)) return l.motivo === "cuenta" ? "Pidió la cuenta · ya sabe que usted va" : "El cliente ya sabe que usted va";
   const espera = haceCuanto(l.creado);
-  if (esMiLlamado(l)) return `Te espera a ti · ${espera}`;
+  if (esMiLlamado(l)) return `Es para usted · ${espera}`;
   return l.destinatario_nombre
     ? `${l.destinatario_nombre} no ha respondido · ${espera}`
     : `Sin mesero disponible · ${espera}`;
@@ -238,8 +241,29 @@ const tarjetas = computed(() => {
     ...visibles.filter(loLlevo),
   ];
 });
-// Tres a la vista como mucho; el resto se resume para no tapar la pantalla.
-const mostradas = computed(() => tarjetas.value.slice(0, 3));
+// Tres a la vista como mucho, y en teléfono una: dos ya tapaban media pantalla
+// a quien está cobrando. El resto se resume.
+const pantallaAncha = matchMedia("(min-width: 40rem)");
+const ancha = ref(pantallaAncha.matches);
+const alCambiarAncho = (e) => {
+  ancha.value = e.matches;
+  nextTick(medir);
+};
+pantallaAncha.addEventListener("change", alCambiarAncho);
+const mostradas = computed(() => tarjetas.value.slice(0, ancha.value ? 3 : 1));
+/**
+ * Lo que ocupan las tarjetas, para que la pantalla les abra sitio (el marco le
+ * suma esto a su contenido y las hojas se acortan). Se quedan ahí hasta que
+ * alguien responda: tapando la primera cuenta o la × de una hoja, un toque que
+ * iba para eso terminaba en «Voy en camino». Los avisos cortos no cuentan.
+ */
+const pila = useTemplateRef("pila");
+function medir() {
+  let alto = 0;
+  // La que se está yendo sigue un instante en la página: ya no cuenta.
+  for (const el of pila.value?.querySelectorAll("[data-ocupa]:not(.llamado-leave-active)") ?? []) alto += el.offsetHeight + 8;
+  document.documentElement.style.setProperty("--avisos-llamado", `${alto}px`);
+}
 const restantes = computed(() => tarjetas.value.length - mostradas.value.length);
 
 // Lo minimizado no se olvida: recuerda, más suave, hasta que se responda o
@@ -247,6 +271,8 @@ const restantes = computed(() => tarjetas.value.length - mostradas.value.length)
 const porRecordar = computed(() =>
   llamados.value.some((l) => esperando(l) && minimizados.has(l.id) && !ocultos.has(l.id)),
 );
+watch(() => mostradas.value.map((l) => `${l.id}${l.estado}`).join() + restantes.value, () => nextTick(medir), { immediate: true });
+
 let recordatorio = null;
 watch(porRecordar, (si) => {
   clearInterval(recordatorio);
@@ -294,8 +320,9 @@ function alVolver() {
   if (!document.hidden) cargar();
 }
 
-// Cerrar sesión apaga el sondeo; volver a entrar lo enciende.
-watch(() => auth.autenticado, (si) => {
+// Cerrar sesión apaga el sondeo; volver a entrar lo enciende. Igual si el
+// administrador le da o le quita el permiso con la pantalla abierta.
+watch(() => auth.autenticado && permitido.value, (si) => {
   if (si) {
     iniciar();
   } else {
@@ -327,6 +354,8 @@ onBeforeUnmount(() => {
   clearInterval(reloj);
   clearInterval(recordatorio);
   clearTimeout(relojLista);
+  pantallaAncha.removeEventListener("change", alCambiarAncho);
+  document.documentElement.style.removeProperty("--avisos-llamado");
   document.removeEventListener("visibilitychange", alVolver);
   for (const t of TOQUES) document.removeEventListener(t, desbloquearAudio);
   window.removeEventListener("menuflow:aviso", alAvisar);
@@ -350,7 +379,7 @@ onBeforeUnmount(() => {
     >
       <!-- Sin un toque previo el navegador no deja sonar: se dice y se pide. -->
       <p v-if="!audioListo" class="self-center rounded-full bg-black/25 px-4 py-2 text-center text-[14px] font-bold">
-        Toca la pantalla para que suene
+        Toque la pantalla para que suene
       </p>
 
       <div class="flex flex-1 flex-col items-center justify-center py-6 text-center">
@@ -374,7 +403,7 @@ onBeforeUnmount(() => {
             Pide la cuenta
           </p>
           <p v-if="otrasUrgentes.length" class="text-[15px] leading-snug font-semibold">
-            También te {{ otrasUrgentes.length === 1 ? "espera" : "esperan" }}: {{ otrasUrgentes.join(", ") }}
+            También {{ otrasUrgentes.length === 1 ? "espera" : "esperan" }}: {{ otrasUrgentes.join(", ") }}
           </p>
         </div>
       </div>
@@ -391,11 +420,11 @@ onBeforeUnmount(() => {
         <div class="grid grid-cols-2 gap-2.5">
           <button
             @click="responderAlerta(cerrarLlamado)"
-            class="pulsa min-h-14 cursor-pointer rounded-2xl bg-black/20 px-2 text-[16px] font-bold ring-2 ring-white/80 ring-inset"
+            class="pulsa min-h-[60px] cursor-pointer rounded-2xl bg-black/20 px-2 text-[17px] font-bold ring-2 ring-white/80 ring-inset"
           >Ya los atendí</button>
           <button
             @click="minimizar"
-            class="pulsa min-h-14 cursor-pointer rounded-2xl bg-black/20 px-2 text-[16px] font-bold"
+            class="pulsa min-h-[60px] cursor-pointer rounded-2xl bg-black/20 px-1 text-[16px] font-bold"
           >Recordarme luego</button>
         </div>
       </div>
@@ -408,16 +437,16 @@ onBeforeUnmount(() => {
        toques a la pantalla de atrás. -->
   <p class="sr-only" role="alert">{{ anuncio }}</p>
   <div
-    class="pointer-events-none fixed inset-x-3 top-[76px] z-[60] mx-auto flex max-w-[440px] flex-col gap-2"
-    role="region" aria-label="Mesas que llaman"
+    class="pointer-events-none fixed inset-x-3 top-[calc(var(--marco-cabecera)+0.5rem)] z-[60] mx-auto flex max-w-[440px] flex-col gap-2 sm:max-w-[580px] lg:right-6 lg:mr-0"
+    ref="pila" role="region" aria-label="Mesas que llaman"
   >
     <TransitionGroup name="llamado">
       <div
-        v-for="l in mostradas" :key="`l${l.id}`"
+        v-for="l in mostradas" :key="`l${l.id}`" data-ocupa
         class="vidrio pointer-events-auto flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[18px] p-2.5 pl-3"
         :class="loLlevo(l)
-          ? 'shadow-[0_0_0_1.5px_#00473C,0_8px_24px_rgba(0,0,0,.14)]'
-          : 'shadow-[0_0_0_2px_#B00020,0_12px_32px_rgba(0,0,0,.18)]'"
+          ? 'shadow-[0_0_0_1.5px_var(--color-panel-marca),0_8px_24px_rgba(0,0,0,.14)]'
+          : 'shadow-[0_0_0_2px_var(--color-alerta),0_12px_32px_rgba(0,0,0,.18)]'"
       >
         <span
           class="grid size-10 flex-none place-items-center rounded-xl text-white"
@@ -431,7 +460,7 @@ onBeforeUnmount(() => {
         <p class="min-w-0 flex-1 basis-32 text-[15px] leading-snug text-panel-tinta">
           <strong class="font-extrabold">{{ nombreMesa(l) }} · {{ l.zona_nombre }}</strong>
           {{ loLlevo(l) ? "" : queQuiere(l) }}
-          <span class="block text-[13px] font-semibold text-panel-tinta/70">{{ detalleTarjeta(l) }}</span>
+          <span class="block text-[13px] font-semibold text-ajustes-texto-2">{{ detalleTarjeta(l) }}</span>
         </p>
 
         <div class="ml-auto flex flex-none items-center gap-1.5">
@@ -456,7 +485,7 @@ onBeforeUnmount(() => {
       </div>
 
       <button
-        v-if="restantes > 0" key="mas"
+        v-if="restantes > 0" key="mas" data-ocupa
         @click="router.push({ name: 'mesero-salon' })"
         class="vidrio pulsa pointer-events-auto min-h-11 cursor-pointer self-center rounded-full px-4 text-[13px] font-bold text-alerta shadow-[0_0_0_1px_rgba(176,0,32,.35)]"
       >Y {{ restantes }} {{ restantes === 1 ? "mesa más" : "mesas más" }} · ver el salón</button>
@@ -510,6 +539,12 @@ onBeforeUnmount(() => {
 }
 @keyframes alerta-entra {
   from { opacity: 0; transform: translateY(24px); }
+}
+
+/* Sobre el rojo, el foco del teclado va en blanco: el verde no se vería. */
+.alerta button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
 }
 
 /* Ondas que salen de la campana: se ven de reojo con el teléfono en la mesa.

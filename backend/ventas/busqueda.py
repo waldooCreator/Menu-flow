@@ -154,6 +154,13 @@ def con_diferencia(turnos):
         )
         esperado = Coalesce(Subquery(neto, output_field=IntegerField()), 0)
 
+    # Si cerró el cajón, manda la diferencia guardada en ese arqueo.
+    esperado = Case(
+        When(diferencia_arqueo__isnull=False,
+             then=F("efectivo_contado") - F("diferencia_arqueo")),
+        default=esperado, output_field=IntegerField(),
+    )
+
     return turnos.annotate(esperado=esperado).annotate(
         diferencia=ExpressionWrapper(
             F("efectivo_contado") - F("esperado"), output_field=IntegerField()),

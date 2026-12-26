@@ -1,25 +1,38 @@
 <script setup>
+/**
+ * Navegación del personal (SPEC-021): barra fija en PC, cajón en teléfono y
+ * tablet.
+ *
+ * Los grupos van siempre abiertos. Plegados dejaban la barra casi vacía y
+ * escondían «Ventas» o «Cocina» detrás de un toque más; abiertos caben todos,
+ * y si la pantalla es baja la lista se desplaza.
+ *
+ * Aquí viven también el nombre del restaurante, quién está usando el equipo y
+ * «Salir»: junto a la campana, un toque sin querer cerraba la sesión en pleno
+ * servicio.
+ */
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
 const props = defineProps({
   grupos: { type: Array, required: true },
+  nombre: { type: String, default: "" },
+  usuario: { type: String, default: "" },
   plegada: { type: Boolean, default: false },
   movilAbierta: { type: Boolean, default: false },
-  grupoPrincipal: { type: String, default: "servicio" },
 });
-const emit = defineEmits(["alternar-plegada", "cerrar-movil"]);
+const emit = defineEmits(["alternar-plegada", "cerrar-movil", "salir"]);
 const route = useRoute();
-const grupoAbierto = ref(props.grupoPrincipal);
 const cajon = ref(null);
+let volverA = null;
 
 const ICONOS = {
   qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM15 15h2v2h-2zM18 18h2v2h-2z",
-  salon: "M4 5h16v14H4zM8 9h8M8 13h8M8 17h4",
-  pedido: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
+  salon: "M3.5 5.5h17l1 4h-19zM5.5 9.5 4.5 19M18.5 9.5l1 9.5M12 9.5V19M9 19h6",
+  pedido: "M8.500 5H6v15.500h12V5h-2.500M9 3.500h6V7H9zM9 11.500h6M9 15.500h4",
   cuenta: "M6 3h12v18H6zM9 7h6M9 11h6M9 15h4",
   turno: "M12 6v6l4 2M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0z",
-  libro: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
+  libro: "M12 6.5C10 5 7 4.5 4 4.5v13.500c3 0 6 .5 8 2 2-1.500 5-2 8-2V4.500c-3 0-6 .5-8 2zM12 6.500V20",
   activos: "M4 18h16M6 15V9M12 15V5M18 15v-3",
   ventas: "M5 19V5h14v14zM8 15l2-3 2 2 4-5",
   reporte: "M5 19V5h14v14zM8 15v-3M12 15V8M16 15v-6",
@@ -37,24 +50,9 @@ function activo(destino) {
   return route.name === destino.ruta || route.meta.destinoNav === destino.ruta;
 }
 
-function alternarGrupo(id) {
-  grupoAbierto.value = grupoAbierto.value === id ? "" : id;
-  guardarGrupos();
-}
-
-function guardarGrupos() {
-  localStorage.setItem("terra_nav_grupo", grupoAbierto.value);
-}
-
-function enfocarCajon() {
-  nextTick(() => {
-    const primero = cajon.value?.querySelector("a, button");
-    primero?.focus();
-  });
-}
-
 function controlarTeclado(evento) {
-  if (!props.movilAbierta) return;
+  // La alerta de llamado puede salir encima del cajón: su teclado es suyo.
+  if (!props.movilAbierta || document.querySelector("dialog[open]")) return;
   if (evento.key === "Escape") {
     emit("cerrar-movil");
     return;
@@ -74,17 +72,18 @@ function controlarTeclado(evento) {
   }
 }
 
-watch(() => props.movilAbierta, (abierta) => {
+watch(() => props.movilAbierta, async (abierta) => {
   document.body.style.overflow = abierta ? "hidden" : "";
-  if (abierta) enfocarCajon();
+  if (abierta) {
+    volverA = document.activeElement;
+    await nextTick();
+    cajon.value?.querySelector("a, button")?.focus();
+  } else if (volverA?.isConnected) {
+    volverA.focus();
+  }
 });
 
-onMounted(() => {
-  const guardado = localStorage.getItem("terra_nav_grupo");
-  if (guardado && props.grupos.some((grupo) => grupo.id === guardado)) grupoAbierto.value = guardado;
-  document.addEventListener("keydown", controlarTeclado);
-});
-
+onMounted(() => document.addEventListener("keydown", controlarTeclado));
 onUnmounted(() => {
   document.body.style.overflow = "";
   document.removeEventListener("keydown", controlarTeclado);
@@ -93,67 +92,115 @@ onUnmounted(() => {
 
 <template>
   <aside
-    class="fixed inset-y-0 left-0 z-50 hidden flex-col border-r border-marca/12 bg-lienzo transition-[width] duration-200 ease-out lg:flex"
-    :class="plegada ? 'w-[72px]' : 'w-[280px]'"
-    aria-label="Navegación del personal"
+    class="fixed inset-y-0 left-0 z-50 hidden flex-col border-r border-ajustes-borde bg-ajustes-lista transition-[width] duration-200 ease-out lg:flex"
+    :class="plegada ? 'w-[72px]' : 'w-[264px]'"
   >
-    <div class="flex h-20 shrink-0 items-center justify-end border-b border-marca/10 px-3">
+    <div class="flex h-(--marco-cabecera) shrink-0 items-center gap-2 px-3.5" :class="plegada ? 'justify-center' : 'justify-between'">
+      <!-- Lo único de la barra que lleva la letra del cliente: su nombre. -->
+      <strong v-if="!plegada" class="marca min-w-0 truncate pl-1.5 text-[20px] leading-tight">{{ nombre }}</strong>
       <button
         @click="emit('alternar-plegada')"
         :aria-label="plegada ? 'Abrir barra lateral' : 'Plegar barra lateral'"
-        class="grid size-11 cursor-pointer place-items-center rounded-xl text-marca hover:bg-marca/6 focus-visible:ring-2 focus-visible:ring-marca"
-      >{{ plegada ? '»' : '«' }}</button>
+        :title="plegada ? 'Abrir barra lateral' : 'Plegar barra lateral'"
+        class="aj-pulsa grid size-11 shrink-0 place-items-center rounded-xl text-ajustes-texto-2 hover:bg-black/5"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><path d="M9.5 4.5v15" /></svg>
+      </button>
     </div>
-    <nav class="flex-1 overflow-y-auto px-2.5 py-4">
-      <section v-for="grupo in grupos" :key="grupo.id" class="mb-3">
-        <button
-          v-if="!plegada"
-          @click="alternarGrupo(grupo.id)"
-          class="flex min-h-11 w-full items-center justify-between px-3 text-[10.5px] font-bold tracking-[0.12em] text-marca/55 uppercase focus-visible:ring-2 focus-visible:ring-marca"
-          :aria-expanded="grupoAbierto === grupo.id"
+    <nav class="flex-1 overflow-y-auto px-3 pt-2 pb-4" aria-label="Navegación del personal">
+      <section
+        v-for="(grupo, i) in grupos" :key="grupo.id" :aria-label="grupo.titulo"
+        :class="plegada && i > 0 ? 'mt-2 border-t border-ajustes-borde pt-2' : 'mb-4'"
+      >
+        <h2 v-if="!plegada && grupo.destinos.length > 1" class="mb-1 px-3 text-[13px] font-bold text-ajustes-texto-3">{{ grupo.titulo }}</h2>
+        <RouterLink
+          v-for="destino in grupo.destinos" :key="destino.ruta"
+          :to="{ name: destino.ruta }"
+          :title="plegada ? destino.texto : undefined"
+          :aria-label="destino.texto"
+          :aria-current="activo(destino) ? 'page' : undefined"
+          class="aj-pulsa mb-0.5 flex min-h-11 items-center gap-3 rounded-[10px] px-3 text-[15px] font-semibold"
+          :class="activo(destino) ? 'bg-panel-marca text-white' : 'text-panel-tinta hover:bg-black/[0.05]'"
         >
-          {{ grupo.titulo }} <span>{{ grupoAbierto === grupo.id ? '−' : '+' }}</span>
-        </button>
-        <div v-show="plegada || grupoAbierto === grupo.id" class="space-y-0.5">
-          <RouterLink
-            v-for="destino in grupo.destinos" :key="destino.ruta"
-            :to="{ name: destino.ruta }"
-            @click="emit('cerrar-movil')"
-            :title="plegada ? destino.texto : undefined"
-            :aria-label="destino.texto"
-            :aria-current="activo(destino) ? 'page' : undefined"
-            class="group flex min-h-11 items-center gap-3 rounded-xl border-l-[3px] px-3 text-[14px] font-semibold text-tinta/75 transition-colors hover:bg-marca/6 focus-visible:ring-2 focus-visible:ring-marca"
-            :class="activo(destino) ? 'border-marca bg-marca text-lienzo hover:bg-marca' : 'border-transparent'"
-          >
-            <svg class="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-              <path :d="ICONOS[destino.icono]" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-            <span v-if="!plegada" class="truncate">{{ destino.texto }}</span>
-          </RouterLink>
-        </div>
+          <svg class="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path :d="ICONOS[destino.icono]" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span v-if="!plegada" class="truncate">{{ destino.texto }}</span>
+        </RouterLink>
       </section>
     </nav>
+    <div class="flex shrink-0 items-center gap-2 border-t border-ajustes-borde p-3" :class="{ 'justify-center': plegada }">
+      <span v-if="!plegada && usuario" class="min-w-0 flex-1 truncate pl-3 text-[15px] font-semibold">{{ usuario }}</span>
+      <button
+        @click="emit('salir')" aria-label="Salir" :title="plegada ? 'Salir' : undefined"
+        class="aj-pulsa inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-[10px] px-3 text-[15px] font-semibold text-ajustes-texto-2 hover:bg-alerta/8 hover:text-alerta"
+      >
+        <svg class="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9" /></svg>
+        <span v-if="!plegada">Salir</span>
+      </button>
+    </div>
   </aside>
 
-  <div v-if="movilAbierta" class="fixed inset-0 z-50 flex lg:hidden" @click.self="emit('cerrar-movil')">
-    <aside ref="cajon" class="flex h-full w-[min(85vw,320px)] flex-col bg-lienzo shadow-2xl" aria-label="Navegación del personal">
-      <div class="flex h-20 shrink-0 items-center justify-between border-b border-marca/10 px-4">
-        <strong class="font-display text-2xl font-light text-marca">Menú</strong>
-        <button @click="emit('cerrar-movil')" aria-label="Cerrar menú" class="grid size-11 cursor-pointer place-items-center rounded-xl text-2xl text-marca focus-visible:ring-2 focus-visible:ring-marca">×</button>
-      </div>
-      <nav class="flex-1 overflow-y-auto px-2.5 py-4">
-        <section v-for="grupo in grupos" :key="grupo.id" class="mb-3">
-          <button @click="alternarGrupo(grupo.id)" class="flex min-h-11 w-full items-center justify-between px-3 text-[10.5px] font-bold tracking-[0.12em] text-marca/55 uppercase focus-visible:ring-2 focus-visible:ring-marca" :aria-expanded="grupoAbierto === grupo.id">
-            {{ grupo.titulo }} <span>{{ grupoAbierto === grupo.id ? '−' : '+' }}</span>
+  <!-- El cajón entra desde la izquierda y se va por ahí mismo -->
+  <Transition name="cajon">
+    <div v-if="movilAbierta" class="fixed inset-0 z-[65] flex bg-[rgb(20_24_20/0.36)] lg:hidden" @click.self="emit('cerrar-movil')">
+      <div
+        ref="cajon" role="dialog" aria-modal="true" aria-label="Menú"
+        class="cajon flex h-full w-[min(84vw,320px)] flex-col bg-ajustes-lista shadow-2xl"
+      >
+        <div class="flex min-h-16 shrink-0 items-center justify-between gap-2 pt-[env(safe-area-inset-top)] pr-2.5 pl-5">
+          <strong class="marca min-w-0 truncate text-[21px] leading-tight">{{ nombre || "Menú" }}</strong>
+          <button @click="emit('cerrar-movil')" aria-label="Cerrar menú" class="aj-pulsa grid size-11 shrink-0 place-items-center rounded-full bg-black/6 text-ajustes-texto-2">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
-          <div v-show="grupoAbierto === grupo.id" class="space-y-0.5">
-            <RouterLink v-for="destino in grupo.destinos" :key="destino.ruta" :to="{ name: destino.ruta }" @click="emit('cerrar-movil')" :aria-current="activo(destino) ? 'page' : undefined" class="flex min-h-11 items-center gap-3 rounded-xl border-l-[3px] px-3 text-[14px] font-semibold text-tinta/75 focus-visible:ring-2 focus-visible:ring-marca" :class="activo(destino) ? 'border-marca bg-marca text-lienzo' : 'border-transparent hover:bg-marca/6'">
-              <svg class="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path :d="ICONOS[destino.icono]" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </div>
+        <nav class="flex-1 overflow-y-auto overscroll-contain px-3 pt-1 pb-3" aria-label="Navegación del personal">
+          <section v-for="grupo in grupos" :key="grupo.id" :aria-label="grupo.titulo" class="mb-3.5">
+            <h2 v-if="grupo.destinos.length > 1" class="mb-1 px-3 text-[13px] font-bold text-ajustes-texto-3">{{ grupo.titulo }}</h2>
+            <RouterLink
+              v-for="destino in grupo.destinos" :key="destino.ruta" :to="{ name: destino.ruta }"
+              @click="emit('cerrar-movil')" :aria-current="activo(destino) ? 'page' : undefined"
+              class="aj-pulsa mb-0.5 flex min-h-12 items-center gap-3 rounded-xl px-3 text-[16px] font-semibold"
+              :class="activo(destino) ? 'bg-panel-marca text-white' : 'text-panel-tinta'"
+            >
+              <svg class="size-[22px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path :d="ICONOS[destino.icono]" stroke-linecap="round" stroke-linejoin="round" /></svg>
               <span>{{ destino.texto }}</span>
             </RouterLink>
-          </div>
-        </section>
-      </nav>
-    </aside>
-  </div>
+          </section>
+        </nav>
+        <div class="flex shrink-0 items-center gap-2 border-t border-ajustes-borde px-3 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+          <span class="min-w-0 flex-1 truncate pl-3 text-[15px] font-semibold">{{ usuario }}</span>
+          <button
+            @click="emit('salir')"
+            class="aj-pulsa inline-flex min-h-12 items-center gap-2 rounded-xl px-4 text-[16px] font-semibold text-alerta"
+          >
+            <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9" /></svg>
+            Salir
+          </button>
+        </div>
+      </div>
+    </div>
+  </Transition>
 </template>
+
+<style scoped>
+.marca {
+  font-family: var(--f-display), var(--font-ajustes);
+  font-weight: 700;
+}
+
+.cajon-enter-active { transition: opacity 180ms ease-out; }
+.cajon-leave-active { transition: opacity 200ms ease-in; }
+/* Sin el resorte: su rebote separaría el cajón del borde de la pantalla. */
+.cajon-enter-active .cajon { transition: transform 320ms var(--ease-suave); }
+.cajon-leave-active .cajon { transition: transform 200ms ease-in; }
+.cajon-enter-from,
+.cajon-leave-to { opacity: 0; }
+.cajon-enter-from .cajon,
+.cajon-leave-to .cajon { transform: translateX(-100%); }
+
+@media (prefers-reduced-motion: reduce) {
+  .cajon-enter-from .cajon,
+  .cajon-leave-to .cajon { transform: none; }
+}
+</style>

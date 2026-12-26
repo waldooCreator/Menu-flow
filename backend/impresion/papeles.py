@@ -6,7 +6,6 @@ No imprime ni encola: solo redacta. Los números de dinero salen de donde ya
 se calculaban (`ventas`), para que el papel y la pantalla digan lo mismo.
 """
 
-from datetime import timedelta
 
 from django.db.models import F
 from django.utils import timezone
@@ -264,27 +263,6 @@ def domicilio(pedido, copia=False):
     return f"Domicilio · pedido #{pedido.id}", doc.bloques
 
 
-def _diferencia_del_cierre(turno, cuadre):
-    """
-    Si se cerró el cajón, la diferencia es la del arqueo que quedó en el
-    libro. No sirve la de `cuadre_de`: para entonces el retiro del cierre ya
-    salió de la caja y esa cuenta lo mostraría como plata que sobra.
-    """
-    from ventas.models import MovimientoCaja
-
-    if turno.base_dejada is None or turno.cerrado_en is None:
-        return cuadre["diferencia"]
-    # El arqueo se registra en la misma operación del cierre, un instante antes.
-    arqueo = MovimientoCaja.objects.filter(
-        concepto=MovimientoCaja.DIFERENCIA_ARQUEO, autor=turno.cerrado_por,
-        descripcion__startswith="Diferencia de arqueo",
-        creado__range=(turno.cerrado_en - timedelta(seconds=30), turno.cerrado_en),
-    ).order_by("-creado").first()
-    if arqueo is None:
-        return 0
-    return arqueo.monto if arqueo.tipo == MovimientoCaja.INGRESO else -arqueo.monto
-
-
 def cierre_turno(turno, copia=False):
     from ventas.models import Turno
     from ventas.operaciones import cuadre_de
@@ -315,7 +293,7 @@ def cierre_turno(turno, copia=False):
     if turno.base_dejada is not None:
         doc.fila("Se dejó de base", _pesos(turno.base_dejada))
         doc.fila("Se retiró", _pesos((turno.efectivo_contado or 0) - turno.base_dejada))
-    diferencia = _diferencia_del_cierre(turno, cuadre)
+    diferencia = cuadre["diferencia"]
     if diferencia:
         doc.fila("FALTÓ" if diferencia < 0 else "SOBRÓ", _pesos(abs(diferencia)), negrita=True, tam=ALTO)
     elif diferencia == 0:

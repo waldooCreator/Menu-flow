@@ -10,13 +10,14 @@
  * distintas de cuadrar. El efectivo se cuenta con la mano al cerrar el turno;
  * una cuenta de banco se concilia contra el extracto.
  */
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import {
   obtenerActivos, listarCategoriasGasto, registrarMovimiento,
   trasladarEntreCajas, fijarSaldoInicial, ajustarSaldo,
 } from "../../api/caja";
 import { useAuthStore } from "../../stores/auth";
+import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import { formatearMoneda } from "../../lib/tema";
@@ -108,12 +109,15 @@ function abrirPanel(cual) {
   if (cual === "traslado") {
     trasDestino.value = cajas.value.find((c) => c.id !== cajaElegida.value)?.id ?? null;
   }
+  // En el teléfono se abre por debajo de lo que se ve: hay que acercarlo.
+  if (panel.value) nextTick(() => document.getElementById("a-caja")?.scrollIntoView({ block: "center" }));
 }
 
 /** Devuelve true si guardó, para que cada acción solo cierre su panel. */
 async function conGuardado(accion) {
+  if (guardando.value) return false;
   if (!monto.value || Number(monto.value) <= 0) {
-    error.value = "Escribe un monto mayor que cero.";
+    error.value = "Escriba un monto mayor que cero.";
     return false;
   }
   guardando.value = true;
@@ -124,7 +128,7 @@ async function conGuardado(accion) {
     panel.value = null;
     return true;
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo registrar.";
+    error.value = e.response?.data?.detalle || "No se pudo registrar. Revise la conexión e intente de nuevo.";
     return false;
   } finally {
     guardando.value = false;
@@ -139,7 +143,7 @@ async function guardarIngreso() {
 
 async function guardarGasto() {
   if (!categoriaElegida.value) {
-    error.value = "Elige en qué categoría va este gasto.";
+    error.value = "Elija en qué categoría va este gasto.";
     return;
   }
   const ok = await conGuardado(() => registrarMovimiento(
@@ -163,6 +167,11 @@ function abrirAdmin(caja, modo) {
 }
 
 async function guardarAdmin() {
+  if (guardando.value) return;
+  if (montoAdmin.value === null || montoAdmin.value === "") {
+    error.value = modoAdmin.value === "arranque" ? "Escriba con cuánto arrancó. Si no había nada, escriba 0." : "Escriba cuánto hay de verdad.";
+    return;
+  }
   guardando.value = true;
   error.value = null;
   try {
@@ -179,7 +188,7 @@ async function guardarAdmin() {
     cajaAdmin.value = null;
     await cargar();
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo guardar.";
+    error.value = e.response?.data?.detalle || "No se pudo guardar. Revise la conexión e intente de nuevo.";
   } finally {
     guardando.value = false;
   }
@@ -202,41 +211,39 @@ onMounted(cargar);
 </script>
 
 <template>
-  <MarcoInterno titulo="Activos" ancho="max-w-4xl">
+  <MarcoInterno titulo="Activos" ancho="max-w-5xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <p v-if="error && !panel && !cajaAdmin" class="mb-4 rounded-xl bg-alerta/10 px-3.5 py-2.5 text-[13px] font-semibold text-alerta">
+    <p v-if="error && !panel && !cajaAdmin" role="alert" class="in-aviso in-aviso--mal mb-4">
       {{ error }}
     </p>
-    <p v-if="aviso" class="mb-4 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-[13px] font-semibold text-emerald-700">
+    <p v-if="aviso" role="status" class="in-aviso in-aviso--bien mb-4">
       {{ aviso }}
     </p>
 
-    <p v-if="cargando" class="py-16 text-center text-tinta/50">Cargando…</p>
+    <p v-if="cargando" class="py-16 text-center text-ajustes-texto-2">Cargando…</p>
 
     <template v-else-if="datos">
       <!-- ===== El total ===== -->
-      <section class="rounded-2xl border border-marca/12 bg-white p-4 sm:p-6">
-        <p class="text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">
-          Hay en total
-        </p>
-        <p class="mt-1.5 font-display text-[32px] leading-none font-light break-words text-marca sm:text-[42px]">
+      <section class="in-tarjeta p-4 sm:p-6">
+        <p class="text-[15px] font-semibold text-ajustes-texto-2">Hay en total</p>
+        <p class="mt-0.5 text-[34px] leading-tight font-extrabold tracking-[-0.025em] break-words tabular-nums sm:text-[42px]">
           {{ moneda(datos.total) }}
         </p>
         <div class="mt-4 grid grid-cols-2 gap-2.5">
           <div class="rounded-xl bg-marca/5 px-3.5 py-2.5">
-            <p class="text-[10.5px] font-semibold tracking-[0.10em] text-marca/55 uppercase">En efectivo</p>
+            <p class="text-[13px] font-semibold text-ajustes-texto-2">En efectivo</p>
             <p class="mt-0.5 text-[16px] font-semibold tabular-nums break-words text-tinta sm:text-[18px]">
               {{ moneda(datos.total_efectivo) }}
             </p>
-            <p class="mt-0.5 text-[11px] text-tinta/45">se cuenta a mano</p>
+            <p class="mt-0.5 text-[13px] text-ajustes-texto-2">se cuenta a mano</p>
           </div>
           <div class="rounded-xl bg-marca/5 px-3.5 py-2.5">
-            <p class="text-[10.5px] font-semibold tracking-[0.10em] text-marca/55 uppercase">En bancos</p>
+            <p class="text-[13px] font-semibold text-ajustes-texto-2">En bancos</p>
             <p class="mt-0.5 text-[16px] font-semibold tabular-nums break-words text-tinta sm:text-[18px]">
               {{ moneda(datos.total_banco) }}
             </p>
-            <p class="mt-0.5 text-[11px] text-tinta/45">se concilia con el extracto</p>
+            <p class="mt-0.5 text-[13px] text-ajustes-texto-2">se concilia con el extracto</p>
           </div>
         </div>
       </section>
@@ -244,44 +251,44 @@ onMounted(cargar);
       <!-- Aviso de arranque: solo mientras haya cajas sin estrenar -->
       <p
         v-if="esAdmin && sinArranque.length"
-        class="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] leading-snug text-amber-900"
+        class="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-[13px] leading-snug text-amber-900"
       >
         {{ sinArranque.length === 1 ? "Una caja no tiene" : `${sinArranque.length} cajas no tienen` }}
-        registrado con cuánto arrancaron. Hasta que lo hagas, el total de arriba está incompleto.
+        registrado con cuánto arrancaron. Hasta que lo haga, el total de arriba está incompleto.
       </p>
 
       <!-- ===== Cada caja ===== -->
       <ul class="mt-3 grid gap-2.5 sm:grid-cols-2">
         <li
           v-for="c in cajas" :key="c.id"
-          class="rounded-2xl border border-marca/12 bg-white p-4"
+          class="in-tarjeta p-4"
         >
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
-              <p class="truncate text-[14px] font-semibold text-tinta">{{ c.nombre }}</p>
-              <p class="text-[11.5px] text-tinta/45">
+              <p class="truncate text-[15px] font-semibold text-tinta">{{ c.nombre }}</p>
+              <p class="text-[13px] text-ajustes-texto-2">
                 {{ c.tipo === "efectivo" ? "Efectivo" : "Banco o billetera" }}
                 · {{ cuando(c.ultimo_movimiento) }}
               </p>
             </div>
-            <p class="shrink-0 font-display text-[20px] leading-none font-light tabular-nums text-marca">
+            <p class="shrink-0 text-[20px] leading-none font-extrabold tabular-nums text-marca tracking-[-0.02em]">
               {{ moneda(c.saldo) }}
             </p>
           </div>
           <div class="mt-3 flex flex-wrap gap-1.5">
             <button
               @click="verLibro(c)"
-              class="min-h-11 cursor-pointer rounded-full border border-marca/20 px-3.5 text-[12px] font-semibold text-marca hover:border-marca"
+              class="aj-boton-suave px-4"
             >Ver movimientos</button>
             <button
               v-if="esAdmin && c.puede_declarar_arranque"
               @click="abrirAdmin(c, 'arranque')"
-              class="min-h-11 cursor-pointer rounded-full border border-amber-300 px-3.5 text-[12px] font-semibold text-amber-800 hover:border-amber-500"
+              class="aj-boton-suave bg-amber-100 px-4 text-amber-950 hover:bg-amber-200"
             >Con cuánto arrancó</button>
             <button
               v-if="esAdmin"
               @click="abrirAdmin(c, 'ajuste')"
-              class="min-h-11 cursor-pointer rounded-full border border-marca/20 px-3.5 text-[12px] font-semibold text-marca hover:border-marca"
+              class="aj-boton-suave px-4"
             >Ajustar</button>
           </div>
         </li>
@@ -295,27 +302,24 @@ onMounted(cargar);
             { v: 'gasto', t: 'Registrar gasto' },
             { v: 'traslado', t: 'Trasladar' },
           ]"
-          :key="b.v" @click="abrirPanel(b.v)"
-          class="min-h-11 flex-1 cursor-pointer rounded-2xl border px-4 text-[13px] font-semibold whitespace-nowrap transition-colors"
-          :class="panel === b.v
-            ? 'border-marca bg-marca text-lienzo'
-            : 'border-marca/20 bg-white text-marca hover:border-marca'"
+          :key="b.v" @click="abrirPanel(b.v)" :aria-expanded="panel === b.v"
+          class="min-h-12 flex-1 px-4" :class="panel === b.v ? 'aj-boton' : 'aj-boton-suave'"
         >{{ b.t }}</button>
       </div>
 
       <div v-if="panel" class="mt-2.5 rounded-2xl border border-marca/15 bg-white p-4">
-        <p v-if="error" class="mb-3 rounded-xl bg-alerta/10 px-3 py-2 text-[12.5px] font-semibold text-alerta">
+        <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-3">
           {{ error }}
         </p>
 
         <div class="grid gap-3 sm:grid-cols-2">
           <div>
-            <label for="a-caja" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">
+            <label for="a-caja" class="in-etiqueta">
               {{ panel === "traslado" ? "Sale de" : "Caja" }}
             </label>
             <select
               id="a-caja" v-model="cajaElegida"
-              class="min-h-11 w-full cursor-pointer rounded-xl border border-marca/20 bg-white px-3 text-[14px]"
+              class="aj-campo w-full"
             >
               <option v-for="c in cajas" :key="c.id" :value="c.id">
                 {{ c.nombre }} · {{ moneda(c.saldo) }}
@@ -324,10 +328,10 @@ onMounted(cargar);
           </div>
 
           <div v-if="panel === 'traslado'">
-            <label for="a-destino" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Entra a</label>
+            <label for="a-destino" class="in-etiqueta">Entra a</label>
             <select
               id="a-destino" v-model="trasDestino"
-              class="min-h-11 w-full cursor-pointer rounded-xl border border-marca/20 bg-white px-3 text-[14px]"
+              class="aj-campo w-full"
             >
               <option v-for="c in cajas.filter((x) => x.id !== cajaElegida)" :key="c.id" :value="c.id">
                 {{ c.nombre }} · {{ moneda(c.saldo) }}
@@ -336,40 +340,40 @@ onMounted(cargar);
           </div>
 
           <div v-if="panel === 'gasto'">
-            <label for="a-cat" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Categoría</label>
+            <label for="a-cat" class="in-etiqueta">Categoría</label>
             <select
               id="a-cat" v-model="categoriaElegida"
-              class="min-h-11 w-full cursor-pointer rounded-xl border bg-white px-3 text-[14px]"
+              class="aj-campo w-full"
               :class="categoriaElegida ? 'border-marca/20' : 'border-amber-400'"
             >
-              <option :value="null">Elige una…</option>
+              <option :value="null">Elija una…</option>
               <option v-for="c in categorias" :key="c.id" :value="c.id">{{ c.nombre }}</option>
             </select>
           </div>
 
           <div>
-            <label for="a-monto" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Monto</label>
+            <label for="a-monto" class="in-etiqueta">Monto</label>
             <input
               id="a-monto" v-model="monto" type="number" min="1" inputmode="numeric"
               placeholder="0"
-              class="min-h-11 w-full rounded-xl border px-3.5 text-[14px] outline-none"
+              class="aj-campo w-full"
               :class="sePasa ? 'border-alerta focus:border-alerta' : 'border-marca/20 focus:border-marca'"
             />
-            <p v-if="sePasa" class="mt-1.5 text-[12px] leading-snug font-semibold text-alerta">
+            <p v-if="sePasa" class="mt-1.5 text-[13px] leading-snug font-semibold text-alerta">
               Esa caja solo tiene {{ moneda(saldoDeLaCaja) }}.
             </p>
           </div>
 
           <div class="sm:col-span-2">
-            <label for="a-desc" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">
+            <label for="a-desc" class="in-etiqueta">
               {{ panel === "gasto" ? "En qué exactamente" : "Descripción" }}
             </label>
             <input
               id="a-desc" v-model="descripcion" type="text" maxlength="200"
               :placeholder="panel === 'gasto' ? 'Pollo del jueves, recibo de la luz…' : 'Para qué es'"
-              class="min-h-11 w-full rounded-xl border border-marca/20 px-3.5 text-[14px] outline-none placeholder:text-tinta/35 focus:border-marca"
+              class="aj-campo w-full"
             />
-            <p v-if="panel === 'gasto'" class="mt-1.5 text-[11.5px] leading-snug text-tinta/50">
+            <p v-if="panel === 'gasto'" class="mt-1.5 text-[13px] leading-snug text-ajustes-texto-2">
               La categoría dice de qué tipo es; esto dice cuál fue.
             </p>
           </div>
@@ -378,68 +382,48 @@ onMounted(cargar);
         <button
           @click="panel === 'ingreso' ? guardarIngreso() : panel === 'gasto' ? guardarGasto() : guardarTraslado()"
           :disabled="guardando || sePasa"
-          class="mt-4 min-h-12 w-full cursor-pointer rounded-2xl bg-marca text-[14px] font-bold text-lienzo disabled:cursor-not-allowed disabled:opacity-50"
-        >{{ guardando ? "Guardando…" : "Registrar" }}</button>
+          class="aj-boton mt-4 min-h-12 w-full"
+        >{{ guardando ? "Guardando…" : { ingreso: "Registrar ingreso", gasto: "Registrar gasto", traslado: "Trasladar" }[panel] }}</button>
       </div>
     </template>
 
     <!-- ===== Arranque / ajuste (solo administrador) ===== -->
-    <div
-      v-if="cajaAdmin"
-      class="fixed inset-0 z-50 flex items-end justify-center bg-tinta/45 backdrop-blur-sm sm:items-center sm:p-4"
-      @click.self="cajaAdmin = null"
+    <HojaInterna
+      :abierta="!!cajaAdmin"
+      :titulo="modoAdmin === 'arranque' ? `¿Con cuánto arrancó ${cajaAdmin?.nombre}?` : `Ajustar ${cajaAdmin?.nombre}`"
+      @cerrar="cajaAdmin = null"
     >
-      <div class="max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 sm:max-w-md sm:rounded-3xl sm:p-6">
-        <h3 class="font-display text-[22px] leading-tight font-light text-marca">
-          {{ modoAdmin === "arranque" ? `¿Con cuánto arrancó ${cajaAdmin.nombre}?` : `Ajustar ${cajaAdmin.nombre}` }}
-        </h3>
-        <p class="mt-2 text-[13px] leading-snug text-tinta/60">
-          <template v-if="modoAdmin === 'arranque'">
-            La plata que ya tenía el día que empezaron a usar el sistema. Se
-            registra <strong class="text-tinta">una sola vez</strong>: después se
-            corrige con un ajuste.
-          </template>
-          <template v-else>
-            Hoy el sistema dice <strong class="text-tinta">{{ moneda(cajaAdmin.saldo) }}</strong>.
-            Escribe lo que hay de verdad. No se borra nada: la diferencia queda
-            en el libro con tu nombre y tu motivo.
-          </template>
-        </p>
-
-        <p v-if="error" class="mt-3 rounded-xl bg-alerta/10 px-3 py-2 text-[12.5px] font-semibold text-alerta">
-          {{ error }}
-        </p>
-
-        <label for="ad-monto" class="mt-4 mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">
-          {{ modoAdmin === "arranque" ? "Saldo de arranque" : "Saldo real" }}
-        </label>
-        <input
-          id="ad-monto" v-model="montoAdmin" type="number" min="0" inputmode="numeric"
-          class="min-h-12 w-full rounded-xl border border-marca/20 px-3.5 text-[15px] outline-none focus:border-marca"
-        />
-
-        <template v-if="modoAdmin === 'ajuste'">
-          <label for="ad-motivo" class="mt-3.5 mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">
-            Por qué
-          </label>
-          <input
-            id="ad-motivo" v-model="motivoAdmin" type="text" maxlength="200"
-            placeholder="Comisión del banco, consignación no registrada…"
-            class="min-h-11 w-full rounded-xl border border-marca/20 px-3.5 text-[14px] outline-none placeholder:text-tinta/35 focus:border-marca"
-          />
+      <p class="text-[15px] leading-snug text-ajustes-texto-2">
+        <template v-if="modoAdmin === 'arranque'">
+          La plata que ya tenía el día que empezaron a usar el sistema. Se
+          registra <strong class="text-panel-tinta">una sola vez</strong>: después se
+          corrige con un ajuste.
         </template>
+        <template v-else>
+          Hoy el sistema dice <strong class="text-panel-tinta">{{ moneda(cajaAdmin.saldo) }}</strong>.
+          Escriba lo que hay de verdad. No se borra nada: la diferencia queda
+          en el libro con su nombre y su motivo.
+        </template>
+      </p>
 
-        <div class="mt-5 flex gap-2.5">
-          <button
-            @click="cajaAdmin = null"
-            class="min-h-12 flex-1 cursor-pointer rounded-2xl border border-marca/20 text-[14px] font-semibold text-marca"
-          >Cancelar</button>
-          <button
-            @click="guardarAdmin" :disabled="guardando"
-            class="min-h-12 flex-1 cursor-pointer rounded-2xl bg-marca text-[14px] font-bold text-lienzo disabled:opacity-50"
-          >{{ guardando ? "Guardando…" : "Guardar" }}</button>
+      <label for="ad-monto" class="in-etiqueta mt-4">{{ modoAdmin === "arranque" ? "Saldo de arranque" : "Saldo real" }}</label>
+      <input id="ad-monto" v-model="montoAdmin" type="number" min="0" inputmode="numeric" class="aj-campo min-h-12 text-[18px] font-bold" />
+
+      <template v-if="modoAdmin === 'ajuste'">
+        <label for="ad-motivo" class="in-etiqueta mt-3.5">¿Por qué?</label>
+        <input
+          id="ad-motivo" v-model="motivoAdmin" type="text" maxlength="200"
+          placeholder="Comisión del banco, consignación no registrada…" class="aj-campo min-h-12"
+        />
+      </template>
+
+      <template #pie>
+        <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-3">{{ error }}</p>
+        <div class="flex gap-2.5">
+          <button @click="cajaAdmin = null" class="aj-boton-suave min-h-[52px] flex-1">Cancelar</button>
+          <button @click="guardarAdmin" :disabled="guardando" class="aj-boton min-h-[52px] flex-1">{{ guardando ? "Guardando…" : "Guardar" }}</button>
         </div>
-      </div>
-    </div>
+      </template>
+    </HojaInterna>
   </MarcoInterno>
 </template>

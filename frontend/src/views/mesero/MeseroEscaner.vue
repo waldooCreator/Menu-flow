@@ -19,6 +19,9 @@ import { verificarPedido, confirmarPedido, listarMesas } from "../../api/pedidos
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import { formatearMoneda } from "../../lib/tema";
+import { useAuthStore } from "../../stores/auth";
+
+const auth = useAuthStore();
 
 const estado = ref("inicio"); // inicio | camara | leyendo | resuelto | confirmando | confirmado | error
 const error = ref(null);
@@ -79,7 +82,7 @@ async function abrirCamara() {
     await escaner.start();
   } catch {
     cerrarCamara();
-    error.value = "No se pudo acceder a la cámara. Usa la opción de subir imagen.";
+    error.value = "No se pudo acceder a la cámara. Use la opción de subir una imagen.";
     estado.value = "error";
   }
 }
@@ -118,12 +121,12 @@ async function alSeleccionarArchivo(evento) {
     // para siempre en "Leyendo el código…".
     texto = await decodificarImagen(archivo);
   } catch {
-    error.value = "No se pudo abrir esa imagen. Prueba con otra foto (JPG o PNG) o usa la cámara.";
+    error.value = "No se pudo abrir esa imagen. Pruebe con otra foto (JPG o PNG) o use la cámara.";
     estado.value = "error";
     return;
   }
   if (!texto) {
-    error.value = "No se pudo leer un QR en esa imagen.";
+    error.value = "No se pudo leer un QR en esa imagen. Acerque más la cámara al código o pruebe con otra foto.";
     estado.value = "error";
     return;
   }
@@ -139,12 +142,14 @@ async function procesarTexto(texto) {
     textoQr.value = texto;
     estado.value = "resuelto";
   } catch (e) {
-    error.value = e.response?.data?.detalle || "El código no es válido.";
+    error.value = e.response?.data?.detalle
+      || (e.response ? "El código no es válido." : "No se pudo revisar el código. Revise la conexión e intente de nuevo.");
     estado.value = "error";
   }
 }
 
 async function confirmar() {
+  if (estado.value === "confirmando") return;
   estado.value = "confirmando";
   error.value = null;
   try {
@@ -152,9 +157,10 @@ async function confirmar() {
     pedidoCreado.value = await confirmarPedido(textoQr.value, mesaElegida.value, null, envio);
     estado.value = "confirmado";
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo enviar el pedido.";
-    // Si solo falta la mesa, no se pierde el pedido leído.
-    estado.value = e.response?.data?.falta_mesa ? "resuelto" : "error";
+    error.value = e.response?.data?.detalle || "No se pudo enviar el pedido. Revise la conexión e intente de nuevo.";
+    // El pedido leído no se pierde: si solo falta la mesa o se cayó la red, se
+    // corrige y se envía de nuevo sin volver a pedirle el teléfono al cliente.
+    estado.value = !e.response || e.response.data?.falta_mesa ? "resuelto" : "error";
   }
 }
 
@@ -174,156 +180,126 @@ function reiniciar() {
   <MarcoInterno titulo="Recibir pedido" ancho="max-w-2xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <!-- ===== Inicio: las tres formas de tomar un pedido ===== -->
-    <div v-if="estado === 'inicio'" class="grid gap-4 sm:grid-cols-3">
+    <!-- ===== Inicio: las tres formas de tomar un pedido =====
+         Escanear es lo de casi siempre: va lleno y grande. Las otras dos,
+         debajo, para cuando la cámara no sirve o el cliente no usó la app. -->
+    <div v-if="estado === 'inicio'" class="grid gap-3">
       <button
         @click="abrirCamara"
-        class="cursor-pointer rounded-3xl border border-marca/10 bg-white p-7 text-center transition-transform hover:-translate-y-0.5"
+        class="aj-pulsa flex min-h-44 flex-col items-center justify-center gap-3 rounded-[24px] bg-panel-marca px-6 py-8 text-center text-white"
       >
-        <span class="mx-auto mb-4 grid size-14 place-items-center rounded-full bg-marca-suave text-marca">
-          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7">
-            <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" stroke-linejoin="round" />
-            <circle cx="12" cy="13" r="4" />
-          </svg>
+        <svg viewBox="0 0 24 24" class="size-12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 8h3v3H8zM13.500 8H16v3M8 13.500V16h3M13.500 13.500H16V16h-2.500z" />
+        </svg>
+        <span>
+          <span class="block text-[22px] leading-tight font-extrabold tracking-[-0.015em]">Escanear el QR</span>
+          <span class="mt-1 block text-[15px] text-white/85">Apunte al código que muestra el cliente</span>
         </span>
-        <span class="block font-semibold">Escanear con cámara</span>
-        <span class="mt-1 block text-[13px] text-tinta/55">Apunta al QR del cliente</span>
       </button>
 
-      <label
-        class="cursor-pointer rounded-3xl border border-marca/10 bg-white p-7 text-center transition-transform hover:-translate-y-0.5"
-      >
-        <span class="mx-auto mb-4 grid size-14 place-items-center rounded-full bg-marca-suave text-marca">
-          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7">
-            <rect x="3" y="3" width="18" height="18" rx="3" />
-            <circle cx="8.5" cy="8.5" r="1.5" fill="currentColor" stroke="none" />
-            <path d="M21 15l-5-5L5 21" stroke-linejoin="round" />
-          </svg>
-        </span>
-        <span class="block font-semibold">Subir imagen del QR</span>
-        <span class="mt-1 block text-[13px] text-tinta/55">Una foto o captura</span>
-        <input type="file" accept="image/*" class="hidden" @change="alSeleccionarArchivo" />
-      </label>
-
-      <RouterLink
-        :to="{ name: 'mesero-pedido' }"
-        class="cursor-pointer rounded-3xl border border-marca/10 bg-white p-7 text-center transition-transform hover:-translate-y-0.5"
-      >
-        <span class="mx-auto mb-4 grid size-14 place-items-center rounded-full bg-acento text-tinta">
-          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9">
-            <path d="M12 5v14M5 12h14" stroke-linecap="round" />
-          </svg>
-        </span>
-        <span class="block font-semibold">Crear pedido</span>
-        <span class="mt-1 block text-[13px] text-tinta/55">Si el cliente no usó la app</span>
-      </RouterLink>
+      <div class="in-tarjeta divide-y divide-ajustes-separador overflow-hidden">
+        <RouterLink
+          :to="{ name: 'mesero-pedido' }"
+          class="flex min-h-[72px] items-center gap-3.5 px-4 py-3 active:bg-ajustes-chip"
+        >
+          <span class="grid size-11 shrink-0 place-items-center rounded-xl bg-ajustes-suave text-panel-marca" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round" /></svg>
+          </span>
+          <span class="min-w-0 flex-1">
+            <span class="block text-[17px] leading-tight font-bold">Crear pedido</span>
+            <span class="mt-0.5 block text-[14px] text-ajustes-texto-2">Si el cliente no usó la app</span>
+          </span>
+          <svg class="size-5 shrink-0 text-ajustes-texto-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+        </RouterLink>
+        <!-- `sr-only` y no `hidden`: así también se llega con el teclado -->
+        <label class="flex min-h-[72px] cursor-pointer items-center gap-3.5 px-4 py-3 focus-within:outline-3 focus-within:-outline-offset-3 focus-within:outline-panel-marca/45 active:bg-ajustes-chip">
+          <span class="grid size-11 shrink-0 place-items-center rounded-xl bg-ajustes-suave text-panel-marca" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="3" y="3" width="18" height="18" rx="4" />
+              <circle cx="8.5" cy="8.5" r="1.5" fill="currentColor" stroke="none" />
+              <path d="M21 15l-5-5L5 21" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span class="min-w-0 flex-1">
+            <span class="block text-[17px] leading-tight font-bold">Subir una imagen del QR</span>
+            <span class="mt-0.5 block text-[14px] text-ajustes-texto-2">Una foto o captura de pantalla</span>
+          </span>
+          <input type="file" accept="image/*" class="sr-only" @change="alSeleccionarArchivo" />
+        </label>
+      </div>
     </div>
 
     <!-- ===== Cámara en vivo ===== -->
     <div v-else-if="estado === 'camara'" class="text-center">
-      <div class="overflow-hidden rounded-3xl border border-marca/10 bg-black">
-        <video ref="video" class="aspect-square w-full object-cover"></video>
+      <div class="overflow-hidden rounded-[24px] bg-black">
+        <video ref="video" class="aspect-[4/5] max-h-[62dvh] w-full object-cover sm:aspect-square"></video>
       </div>
-      <p class="mt-4 text-[14px] text-tinta/60">Apunta la cámara al QR que muestra el cliente.</p>
-      <button
-        @click="reiniciar"
-        class="mt-4 cursor-pointer rounded-full border border-marca/20 px-7 py-3 text-sm font-semibold text-marca transition-colors hover:border-marca"
-      >Cancelar</button>
+      <p class="mt-3 text-[16px] text-ajustes-texto-2">Apunte al código que muestra el cliente.</p>
+      <button @click="reiniciar" class="aj-boton-suave mt-3 min-h-12 w-full sm:w-auto">Cancelar</button>
     </div>
 
     <!-- ===== Leyendo ===== -->
-    <p v-else-if="estado === 'leyendo'" class="py-14 text-center text-tinta/50">Leyendo el código…</p>
+    <p v-else-if="estado === 'leyendo'" role="status" class="py-14 text-center text-[17px] text-ajustes-texto-2">Leyendo el código…</p>
 
     <!-- ===== Error ===== -->
-    <div v-else-if="estado === 'error'" class="rounded-3xl border border-alerta/20 bg-white p-6 text-center">
-      <p class="font-medium text-alerta">{{ error }}</p>
-      <button
-        @click="reiniciar"
-        class="mt-5 cursor-pointer rounded-full bg-marca px-7 py-3 text-sm font-semibold tracking-[0.06em] text-lienzo uppercase"
-      >Intentar de nuevo</button>
+    <div v-else-if="estado === 'error'" role="alert" class="in-tarjeta p-6 text-center">
+      <p class="text-[17px] leading-snug font-semibold text-alerta">{{ error }}</p>
+      <button @click="reiniciar" class="aj-boton mt-5 min-h-[52px] w-full sm:w-auto">Intentar de nuevo</button>
     </div>
 
     <!-- ===== Confirmado ===== -->
-    <div v-else-if="estado === 'confirmado'" class="rounded-3xl border border-marca/10 bg-white p-8 text-center">
-      <span class="mx-auto mb-4 grid size-16 place-items-center rounded-full bg-marca-suave text-marca">
-        <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.2">
+    <div v-else-if="estado === 'confirmado'" role="status" class="in-tarjeta p-7 text-center">
+      <span class="mx-auto mb-4 grid size-16 place-items-center rounded-full bg-ajustes-suave text-panel-marca" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.4">
           <path d="M20 6L9 17l-5-5" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </span>
-      <p class="font-display text-2xl font-light text-marca">Pedido #{{ pedidoCreado.pedido_id }} enviado a cocina</p>
-      <p class="mt-2 text-[14px] text-tinta/60">Las estaciones ya lo tienen en su tablero.</p>
-      <button
-        @click="reiniciar"
-        class="mt-6 cursor-pointer rounded-full bg-marca px-8 py-3.5 text-sm font-semibold tracking-[0.08em] text-lienzo uppercase"
-      >Recibir otro pedido</button>
+      <p class="text-[22px] leading-tight font-extrabold tracking-[-0.015em]">Pedido #{{ pedidoCreado.pedido_id }} enviado a cocina</p>
+      <p class="mt-1.5 text-[16px] text-ajustes-texto-2">Las estaciones ya lo tienen en su tablero.</p>
+      <button @click="reiniciar" class="aj-boton mt-6 min-h-[52px] w-full">Recibir otro pedido</button>
+      <RouterLink v-if="auth.puede('servicio.salon')" :to="{ name: 'mesero-salon' }" class="aj-boton-claro mt-1.5 min-h-12 w-full">Ir al salón</RouterLink>
     </div>
 
     <!-- ===== Pedido resuelto, pendiente de enviar ===== -->
-    <div v-else class="rounded-3xl border border-marca/10 bg-white p-6">
-      <p v-if="pedido.ya_usado" class="mb-4 rounded-2xl bg-alerta/8 px-4 py-3 text-sm font-semibold text-alerta">
-        Este QR ya fue usado en otro pedido.
+    <div v-else class="in-tarjeta p-4 sm:p-5">
+      <p v-if="pedido.ya_usado" role="alert" class="in-aviso in-aviso--mal mb-4">Este QR ya fue usado en otro pedido.</p>
+
+      <p v-if="agotadosEnPedido.length" role="alert" class="in-aviso in-aviso--mal mb-4">
+        {{ nombresAgotados }} se agotó. Pídale al cliente que elija otra cosa.
       </p>
 
-      <p
-        v-if="agotadosEnPedido.length"
-        class="mb-4 rounded-2xl bg-alerta/10 px-4 py-3 text-sm font-semibold text-alerta"
-      >{{ nombresAgotados }} se agotó. Pídele al cliente que elija otra cosa.</p>
-
-      <p v-if="pedido.mesa_nombre" class="font-display text-2xl font-light text-marca">
-        {{ pedido.mesa_nombre }}
-        <span v-if="pedido.nombre_cliente" class="font-sans text-base text-tinta/55">
-          · {{ pedido.nombre_cliente }}
-        </span>
-      </p>
+      <template v-if="pedido.mesa_nombre">
+        <p class="text-[26px] leading-tight font-extrabold tracking-[-0.02em]">{{ pedido.mesa_nombre }}</p>
+        <p v-if="pedido.nombre_cliente" class="text-[16px] text-ajustes-texto-2">{{ pedido.nombre_cliente }}</p>
+      </template>
 
       <!-- Domicilio: no hay mesa que elegir, hay una dirección a la que llegar -->
-      <div v-else-if="esDomicilio" class="rounded-2xl bg-marca/6 p-4">
-        <p class="text-[11px] font-semibold tracking-[0.12em] text-marca/60 uppercase">
-          Domicilio
-        </p>
-        <p class="mt-1 font-display text-[19px] leading-tight font-light text-marca">
-          {{ pedido.nombre_cliente || "Sin nombre" }}
-        </p>
-        <p v-if="pedido.telefono" class="mt-0.5 text-[13px] text-tinta/60">
-          {{ pedido.telefono }}
-        </p>
-        <p v-if="pedido.direccion" class="mt-1.5 text-[13.5px] leading-snug text-tinta">
-          {{ pedido.direccion }}
-        </p>
+      <div v-else-if="esDomicilio" class="rounded-2xl bg-ajustes-chip p-4">
+        <p class="text-[14px] font-semibold text-ajustes-texto-2">Domicilio</p>
+        <p class="mt-0.5 text-[20px] leading-tight font-extrabold tracking-[-0.01em]">{{ pedido.nombre_cliente || "Sin nombre" }}</p>
+        <p v-if="pedido.telefono" class="mt-1 text-[16px]">{{ pedido.telefono }}</p>
+        <p v-if="pedido.direccion" class="mt-0.5 text-[16px] leading-snug">{{ pedido.direccion }}</p>
 
         <!-- Costo de envío (SPEC-013/025): opcional, se suma al total al confirmar -->
-        <label for="costo-envio" class="mt-3 block text-[12px] font-bold text-marca/80">
-          Costo del envío (opcional)
-        </label>
-        <div class="mt-1 flex items-center gap-2">
-          <span class="text-sm text-tinta/60">$</span>
-          <input
-            id="costo-envio" v-model="costoEnvio" type="number" min="0" step="500"
-            inputmode="numeric" placeholder="0"
-            class="min-h-11 w-full rounded-xl border border-marca/20 bg-white px-3 text-sm outline-none focus:border-marca"
-          />
-        </div>
+        <label for="costo-envio" class="in-etiqueta mt-3.5">Costo del envío (opcional)</label>
+        <input
+          id="costo-envio" v-model="costoEnvio" type="number" min="0" step="any"
+          inputmode="numeric" placeholder="0" class="aj-campo min-h-12 bg-white"
+        />
       </div>
 
       <!-- El QR no trae mesa: el mesero la indica — él está ahí y sabe dónde
            está sentado el cliente -->
       <div v-else class="rounded-2xl bg-amber-50 p-4">
-        <label for="mesa" class="block text-[13px] font-bold text-amber-900">
-          ¿En qué mesa está el cliente?
-        </label>
-        <p class="mt-0.5 mb-2.5 text-xs text-amber-800/70">
+        <label for="mesa" class="block text-[17px] leading-tight font-bold text-amber-950">¿En qué mesa está el cliente?</label>
+        <p class="mt-1 mb-2.5 text-[14px] leading-snug text-amber-900">
           Este código no trae la mesa porque el cliente no escaneó el QR de su mesa.
         </p>
-        <select
-          id="mesa" v-model="mesaElegida"
-          class="w-full cursor-pointer rounded-xl border border-amber-300 bg-white px-3.5 py-3 text-sm"
-        >
-          <option value="">Selecciona la mesa…</option>
+        <select id="mesa" v-model="mesaElegida" class="aj-campo min-h-12 bg-white font-semibold">
+          <option value="">Elija la mesa…</option>
           <option v-for="m in mesas" :key="m.codigo" :value="m.codigo">{{ m.nombre }}</option>
         </select>
-        <p v-if="pedido.nombre_cliente" class="mt-2 text-[13px] text-amber-900">
-          Cliente: {{ pedido.nombre_cliente }}
-        </p>
+        <p v-if="pedido.nombre_cliente" class="mt-2 text-[15px] text-amber-950">Cliente: {{ pedido.nombre_cliente }}</p>
       </div>
 
       <!-- Ya le hemos vendido a ese teléfono (SPEC-019).
@@ -331,68 +307,49 @@ function reiniciar() {
            dígito mal escrito en un error visible, en vez de un cliente
            duplicado en silencio. Y es donde aparecen sus observaciones, que
            es lo único que las hace útiles al tomar el pedido. -->
-      <div
-        v-if="pedido.cliente_conocido"
-        class="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4"
-      >
-        <p class="text-[11px] font-semibold tracking-[0.12em] text-emerald-800/70 uppercase">
-          Cliente conocido
-        </p>
-        <p class="mt-1 text-[14px] font-semibold text-emerald-900">
-          {{ pedido.cliente_conocido.nombre }}
-          <span class="font-normal text-emerald-800/70">
-            · {{ pedido.cliente_conocido.compras }}
+      <div v-if="pedido.cliente_conocido" class="mt-3 rounded-2xl bg-emerald-50 p-4 text-emerald-950">
+        <p class="text-[14px] font-semibold text-emerald-800">Cliente conocido</p>
+        <p class="mt-0.5 text-[16px] font-bold">
+          {{ pedido.cliente_conocido.nombre }},
+          <span class="font-normal">
+            {{ pedido.cliente_conocido.compras }}
             {{ pedido.cliente_conocido.compras === 1 ? "compra" : "compras" }}
           </span>
         </p>
-        <p
-          v-if="pedido.cliente_conocido.observaciones"
-          class="mt-2 text-[13.5px] leading-snug font-medium text-emerald-900"
-        >{{ pedido.cliente_conocido.observaciones }}</p>
-        <ul
-          v-if="pedido.cliente_conocido.direcciones.length"
-          class="mt-2 space-y-0.5 text-[12.5px] text-emerald-900/70"
-        >
+        <p v-if="pedido.cliente_conocido.observaciones" class="mt-1.5 text-[15px] leading-snug font-semibold">{{ pedido.cliente_conocido.observaciones }}</p>
+        <ul v-if="pedido.cliente_conocido.direcciones.length" class="mt-1.5 space-y-0.5 text-[14px] leading-snug">
           <li v-for="d in pedido.cliente_conocido.direcciones" :key="d.id">
-            {{ d.direccion }}<template v-if="d.indicaciones"> — {{ d.indicaciones }}</template>
+            {{ d.direccion }}<template v-if="d.indicaciones">, {{ d.indicaciones }}</template>
           </li>
         </ul>
       </div>
 
       <!-- Puede ser una alergia: el mesero lo confirma con el cliente al frente. -->
-      <p v-if="pedido.comentario" class="mt-4 rounded-xl bg-amber-100 px-4 py-3 text-[15px] leading-snug font-bold break-words text-amber-900">
-        <span class="block text-[12px] font-semibold">El cliente dice</span>{{ pedido.comentario }}
+      <p v-if="pedido.comentario" class="mt-4 rounded-xl bg-amber-100 px-4 py-3 text-[17px] leading-snug font-bold break-words text-amber-950">
+        <span class="block text-[14px] font-semibold">El cliente dice</span>{{ pedido.comentario }}
       </p>
 
-      <ul class="my-4">
-        <li
-          v-for="it in pedido.items" :key="it.plato_id"
-          class="border-b border-marca/10 py-3.5 last:border-b-0"
-          :class="{ 'opacity-60': !it.disponible }"
-        >
-          <div class="flex justify-between gap-3">
-            <strong class="text-[15px] font-medium">{{ it.cantidad }}× {{ it.nombre }}</strong>
-            <span class="shrink-0 font-medium whitespace-nowrap text-marca">
-              {{ moneda.format(it.precio * it.cantidad) }}
-            </span>
+      <ul class="mt-2 mb-3 divide-y divide-ajustes-separador">
+        <li v-for="it in pedido.items" :key="it.plato_id" class="py-3">
+          <div class="flex justify-between gap-3 text-[17px] leading-snug">
+            <span class="min-w-0" :class="{ 'text-ajustes-texto-2 line-through': !it.disponible }"><strong class="font-extrabold tabular-nums">{{ it.cantidad }}×</strong> {{ it.nombre }}</span>
+            <span class="shrink-0 whitespace-nowrap tabular-nums">{{ moneda.format(it.precio * it.cantidad) }}</span>
           </div>
-          <p v-if="it.observacion" class="mt-1 text-[13px] font-medium text-amber-700">{{ it.observacion }}</p>
-          <p v-if="!it.disponible" class="mt-1 text-xs font-semibold text-alerta">Ya no está disponible</p>
+          <p v-if="it.observacion" class="mt-0.5 text-[15px] font-semibold text-amber-800">{{ it.observacion }}</p>
+          <p v-if="!it.disponible" class="mt-0.5 text-[14px] font-semibold text-alerta">Ya no está disponible</p>
         </li>
       </ul>
 
-      <p v-if="error" class="mb-3 text-[13px] font-semibold text-alerta">{{ error }}</p>
+      <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-3">{{ error }}</p>
 
-      <div class="flex gap-3">
-        <button
-          @click="reiniciar"
-          class="flex-1 cursor-pointer rounded-full border border-marca/20 py-3.5 text-sm font-semibold text-marca transition-colors hover:border-marca"
-        >Cancelar</button>
+      <!-- Se queda abajo aunque el pedido sea largo: es lo que se vino a hacer -->
+      <div class="sticky bottom-0 -mx-4 -mb-4 flex gap-2 rounded-b-grupo border-t border-ajustes-separador bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:-mx-5 sm:-mb-5 sm:px-5">
+        <button @click="reiniciar" class="aj-boton-suave min-h-14 flex-1">Cancelar</button>
         <button
           @click="confirmar"
-          :disabled="estado === 'confirmando' || pedido.ya_usado || agotadosEnPedido.length || faltaMesa"
-          class="flex-1 cursor-pointer rounded-full bg-marca py-3.5 text-sm font-semibold tracking-[0.06em] text-lienzo uppercase transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-        >{{ estado === "confirmando" ? "Enviando…" : "Enviar a cocina" }}</button>
+          :disabled="estado === 'confirmando' || pedido.ya_usado || agotadosEnPedido.length > 0 || faltaMesa"
+          class="aj-boton min-h-14 flex-[2] text-[17px]"
+        >{{ estado === "confirmando" ? "Enviando…" : faltaMesa ? "Falta la mesa" : "Enviar a cocina" }}</button>
       </div>
     </div>
   </MarcoInterno>

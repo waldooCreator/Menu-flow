@@ -1,13 +1,19 @@
 <script setup>
-/** Marco compartido y navegación del personal (SPEC-021). */
+/**
+ * Marco compartido y navegación del personal (SPEC-021).
+ *
+ * El título de la pantalla va EN la barra de arriba y no debajo: en el
+ * teléfono, un título grande más la barra se comían un cuarto de la pantalla
+ * antes de la primera mesa. Así además se sabe siempre dónde se está, aunque
+ * se haya bajado. El nombre del restaurante pasa a la barra lateral.
+ */
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
 import { obtenerPerfil } from "../api/auth";
 import { obtenerConfiguracionPublica } from "../api/configuracion";
-import { aplicarTemaCliente } from "../lib/tema";
+import { aplicarTemaCliente, nombreRestaurante } from "../lib/tema";
 import { gruposVisibles } from "../lib/navegacion";
-import { inicioDe } from "../router";
 import BarraLateral from "./BarraLateral.vue";
 import AvisoLlamados from "./AvisoLlamados.vue";
 
@@ -21,21 +27,13 @@ defineProps({
 
 const auth = useAuthStore();
 const router = useRouter();
-const nombre = ref("");
+// Arranca con el que ya se sabe: el marco se monta en cada pantalla y si no,
+// el nombre parpadearía en cada cambio.
+const nombre = ref(nombreRestaurante());
 const barraPlegada = ref(localStorage.getItem("terra_nav_plegada") === "1");
 const menuMovilAbierto = ref(false);
 
 const grupos = computed(() => gruposVisibles(auth.permisos));
-
-/**
- * El grupo que arranca abierto: el de la pantalla de entrada de cada quien
- * (SPEC-027 §2), así lo primero que ve en la barra es lo que más usa.
- */
-const grupoPrincipal = computed(() => {
-  const inicio = inicioDe(auth.permisos);
-  return grupos.value.find((g) => g.destinos.some((d) => d.ruta === inicio))?.id
-    ?? grupos.value[0]?.id ?? "servicio";
-});
 
 onMounted(async () => {
   try {
@@ -62,62 +60,53 @@ function salir() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-lienzo font-sans text-tinta">
+  <div class="marco-interno min-h-screen bg-lienzo font-sans text-tinta antialiased">
     <BarraLateral
       :grupos="grupos"
+      :nombre="nombre"
+      :usuario="auth.usuario"
       :plegada="barraPlegada"
       :movil-abierta="menuMovilAbierto"
-      :grupo-principal="grupoPrincipal"
       @alternar-plegada="alternarBarra"
       @cerrar-movil="menuMovilAbierto = false"
+      @salir="salir"
     />
 
-    <header
-      class="sticky top-0 z-40 border-b border-marca/15 bg-lienzo/95 backdrop-blur lg:ml-[72px]"
-      :class="{ 'lg:ml-[280px]': !barraPlegada }"
-    >
-      <div class="mx-auto flex min-h-16 items-center justify-between gap-3 px-4 py-3 sm:px-5">
-        <div class="flex min-w-0 items-center gap-2.5">
-          <button
-            @click="menuMovilAbierto = true"
-            aria-label="Abrir menú de navegación"
-            class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-xl text-marca hover:bg-marca/6 focus-visible:ring-2 focus-visible:ring-marca lg:hidden"
-          >☰</button>
-          <span class="truncate font-display text-[18px] text-marca sm:text-[22px]">{{ nombre || "…" }}</span>
-        </div>
+    <!-- El hueco de la barra lateral lo deja esta caja, no el contenido: así
+         el contenido se centra en lo que de verdad queda libre. -->
+    <div class="min-w-0 transition-[padding] duration-200 ease-out" :class="barraPlegada ? 'lg:pl-[72px]' : 'lg:pl-[264px]'">
+      <!-- En PC, Ajustes no tiene nada que poner aquí (su título va en su
+           columna y el menú ya está al lado): la barra queda en un respiro. -->
+      <header
+        class="in-vidrio sticky top-0 z-40"
+        :class="completo ? 'shadow-[0_1px_0_rgb(0_0_0/0.07)] lg:h-2.5 lg:overflow-hidden lg:shadow-none' : 'shadow-[0_1px_0_rgb(0_0_0/0.07)]'"
+      >
+        <div class="flex h-(--marco-cabecera) items-center justify-between gap-2 pr-3 pl-1.5 sm:pr-5 sm:pl-3 lg:pl-6">
+          <div class="flex min-w-0 items-center gap-1">
+            <button
+              @click="menuMovilAbierto = true"
+              aria-label="Abrir menú de navegación"
+              class="aj-pulsa grid size-11 shrink-0 place-items-center rounded-xl hover:bg-black/5 lg:hidden"
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            </button>
+            <span v-if="completo" class="truncate text-[18px] leading-tight font-extrabold tracking-[-0.015em] lg:invisible">{{ nombre }}</span>
+            <h1 v-else class="truncate text-[21px] leading-tight font-extrabold tracking-[-0.02em] sm:text-[24px]">{{ titulo }}</h1>
+          </div>
 
-        <div class="flex min-w-0 shrink-0 items-center gap-2.5">
-          <slot name="acciones" />
-          <span v-if="auth.usuario" class="hidden max-w-32 truncate text-[12px] font-semibold text-marca/60 uppercase sm:inline">
-            {{ auth.usuario }}
-          </span>
-          <button
-            @click="salir"
-            class="min-h-11 cursor-pointer rounded-full border border-marca/15 px-3.5 text-[11px] font-semibold tracking-[0.06em] text-marca uppercase transition-colors hover:border-alerta hover:text-alerta focus-visible:ring-2 focus-visible:ring-marca"
-          >Salir</button>
+          <div class="flex min-w-0 shrink-0 items-center gap-2">
+            <slot name="acciones" />
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
 
-    <main
-      v-if="completo"
-      class="min-w-0 lg:ml-[72px]"
-      :class="{ 'lg:ml-[280px]': !barraPlegada }"
-    >
-      <slot />
-    </main>
-    <main
-      v-else
-      class="mx-auto min-w-0 px-5 py-8 lg:ml-[72px]"
-      :class="[ancho, { 'lg:ml-[280px]': !barraPlegada }]"
-    >
-      <h1 class="mb-7 font-display text-4xl font-light text-marca">{{ titulo }}</h1>
-      <slot />
-    </main>
+      <main v-if="completo" class="min-w-0"><slot /></main>
+      <main v-else class="mx-auto min-w-0 px-4 pt-[calc(1rem+var(--avisos-llamado,0px))] pb-10 transition-[padding] duration-200 ease-out sm:px-5 sm:pt-[calc(1.25rem+var(--avisos-llamado,0px))] lg:px-6" :class="ancho"><slot /></main>
+    </div>
 
     <!-- Llamados de las mesas (SPEC-027 §4): aquí y no en cada vista, para
-         que el mesero se entere esté en la pantalla que esté. Quien no tiene
-         el permiso recibe 403 una vez y el aviso deja de preguntar. -->
+         que el mesero se entere esté en la pantalla que esté. Solo pregunta
+         si el rol tiene el permiso. -->
     <AvisoLlamados />
   </div>
 </template>

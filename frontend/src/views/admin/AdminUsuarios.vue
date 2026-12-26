@@ -16,17 +16,20 @@
  * sistema sin nadie que administre al personal, el servidor lo rechaza y
  * aquí se dice por qué, junto a la persona.
  */
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, reactive, ref } from "vue";
 import {
   listarUsuarios, guardarUsuario, restablecerClave, listarRoles,
 } from "../../api/administracion";
 import AjustesGrupo from "../../components/ajustes/AjustesGrupo.vue";
 import AjustesAviso from "../../components/ajustes/AjustesAviso.vue";
+import { preguntar, useAviso } from "../../lib/ajustes";
+import { errorDe as leerError } from "../../lib/impresoras";
 
 const usuarios = ref([]);
 const roles = ref([]);
 const cargando = ref(true);
-const mensaje = ref(null);
+const errorCarga = ref("");
+const { mensaje, avisar } = useAviso();
 // El error de cada tarjeta, a la vista junto a la persona (p. ej. «nadie más
 // podría administrar al personal»): un aviso que se va solo no alcanza.
 const errorDe = reactive({});
@@ -40,41 +43,51 @@ const claveNueva = ref("");
 /** «Mesero» para un rol de fábrica, su propio nombre para uno a la medida. */
 const nombreDeRol = (r) => (r.es_sistema ? r.etiqueta : r.nombre) || r.nombre;
 
-function avisar(texto, error = false) {
-  mensaje.value = { texto, error };
-  setTimeout(() => (mensaje.value = null), 3500);
-}
-
-function primerError(e, porDefecto) {
-  const datos = e?.response?.data;
-  if (datos && typeof datos === "object") {
-    const v = datos.detalle ?? datos.rol ?? datos.username ?? datos.password ?? Object.values(datos)[0];
-    if (v) return Array.isArray(v) ? String(v[0]) : String(v);
-  }
-  return porDefecto;
-}
-
 async function cargar() {
-  const [lista, deRoles] = await Promise.all([listarUsuarios(), listarRoles()]);
-  usuarios.value = lista;
-  roles.value = deRoles;
-  if (!nuevo.value.rol) nuevo.value.rol = rolSugerido.value;
-  cargando.value = false;
+  try {
+    const [lista, deRoles] = await Promise.all([listarUsuarios(), listarRoles()]);
+    usuarios.value = lista;
+    roles.value = deRoles;
+    if (!nuevo.value.rol) nuevo.value.rol = rolSugerido.value;
+    errorCarga.value = "";
+  } catch (e) {
+    if (cargando.value || errorCarga.value) errorCarga.value = leerError(e, "No se pudo cargar el personal.");
+    else avisar(leerError(e, "No se pudo actualizar la lista."), true);
+  } finally {
+    cargando.value = false;
+  }
+}
+
+const campoUsuario = ref(null);
+const creando = ref(false);
+const errorNuevo = ref("");
+
+/** El formulario queda al final: con diez personas, hay que ir a buscarlo. */
+async function irAAgregar() {
+  const quieto = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  await nextTick();
+  campoUsuario.value?.scrollIntoView({ behavior: quieto ? "auto" : "smooth", block: "center" });
+  campoUsuario.value?.focus({ preventScroll: true });
 }
 
 async function crear() {
   const { username, password, rol } = nuevo.value;
+  if (creando.value) return;
+  errorNuevo.value = "";
   if (!username.trim() || password.length < 6) {
-    avisar("Escriba un usuario y una clave de al menos 6 caracteres.", true);
+    errorNuevo.value = username.trim() ? "La clave necesita al menos 6 caracteres." : "Escriba el nombre con el que va a entrar.";
     return;
   }
+  creando.value = true;
   try {
     await guardarUsuario(null, { username: username.trim(), password, rol });
     nuevo.value = { username: "", password: "", rol: rolSugerido.value };
     await cargar();
-    avisar("Persona agregada. Entréguele su clave en persona.");
+    avisar(`«${username.trim().toLowerCase()}» ya puede entrar. Entréguele la clave en persona.`);
   } catch (e) {
-    avisar(primerError(e, "No se pudo crear."), true);
+    errorNuevo.value = leerError(e, "No se pudo agregar.");
+  } finally {
+    creando.value = false;
   }
 }
 
@@ -85,34 +98,55 @@ async function cambiarRol(u, evento) {
   try {
     await guardarUsuario(u.id, { rol: id });
     await cargar();
-    avisar(`${u.username} ahora es ${rol ? nombreDeRol(rol) : "de otro rol"}`);
+    avisar(`${u.username} ahora es ${rol ? nombreDeRol(rol) : "de otro rol"}.`);
   } catch (e) {
     // La lista vuelve a mostrar el rol que sigue teniendo.
     evento.target.value = u.rol_id ?? "";
-    errorDe[u.id] = primerError(e, "No se pudo cambiar el rol.");
+    errorDe[u.id] = leerError(e, "No se pudo cambiar el rol.");
   }
 }
 
 async function alternarActivo(u) {
   delete errorDe[u.id];
+  if (u.is_active) {
+    const si = await preguntar({
+      titulo: `¿Quitarle el acceso a «${u.username}»?`,
+      texto: "No podrá entrar más. Sus ventas siguen a su nombre y puede devolverle el acceso cuando quiera.",
+      aceptar: "Quitar acceso", cancelar: "Dejarlo como está",
+    });
+    if (!si) return;
+  }
   u.is_active = !u.is_active;
   try {
     await guardarUsuario(u.id, { is_active: u.is_active });
-    avisar(u.is_active ? `${u.username} puede entrar de nuevo` : `${u.username} ya no puede entrar — su historial queda`);
+    avisar(u.is_active ? `«${u.username}» puede entrar de nuevo.` : `«${u.username}» ya no puede entrar.`);
   } catch (e) {
     u.is_active = !u.is_active;
-    errorDe[u.id] = primerError(e, "No se pudo cambiar.");
+    errorDe[u.id] = leerError(e, "No se pudo cambiar.");
   }
 }
 
+async function abrirClave(u) {
+  cambiandoClave.value = u.id;
+  claveNueva.value = "";
+  delete errorDe[u.id];
+  await nextTick();
+  document.getElementById(`clave-${u.id}`)?.focus();
+}
+
 async function guardarClave(u) {
+  delete errorDe[u.id];
+  if (claveNueva.value.length < 6) {
+    errorDe[u.id] = "La clave necesita al menos 6 caracteres.";
+    return;
+  }
   try {
     await restablecerClave(u.id, claveNueva.value);
     cambiandoClave.value = null;
     claveNueva.value = "";
-    avisar(`Clave de ${u.username} actualizada`);
+    avisar(`Clave de «${u.username}» cambiada. Entréguesela en persona.`);
   } catch (e) {
-    avisar(e.response?.data?.detalle || "No se pudo cambiar la clave.", true);
+    errorDe[u.id] = leerError(e, "No se pudo cambiar la clave.");
   }
 }
 
@@ -127,12 +161,20 @@ onMounted(cargar);
       <div v-for="n in 3" :key="n" class="h-44 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
     </div>
 
+    <div v-else-if="errorCarga" class="rounded-grupo bg-white p-5 shadow-grupo">
+      <p role="alert" class="font-bold text-alerta">{{ errorCarga }}</p>
+      <button type="button" class="aj-boton-suave mt-3" @click="cargar">Volver a intentar</button>
+    </div>
+
     <template v-else>
       <AjustesGrupo
         titulo="Quién trabaja aquí"
         ayuda="Quien se va no se borra: se le quita el acceso. Así no puede entrar más, pero sus ventas siguen a su nombre."
         sin-tarjeta
       >
+        <template #accion>
+          <button type="button" class="aj-boton-suave px-4" @click="irAAgregar">+ Agregar</button>
+        </template>
         <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
           <article
             v-for="u in usuarios" :key="u.id"
@@ -153,7 +195,7 @@ onMounted(cargar);
               </div>
             </div>
 
-            <label class="text-[12px] font-bold text-ajustes-texto-3">
+            <label class="text-[14px] font-semibold text-ajustes-texto-2">
               Rol
               <select
                 :value="u.rol_id ?? ''" @change="cambiarRol(u, $event)"
@@ -174,19 +216,19 @@ onMounted(cargar);
             </p>
 
             <form v-if="cambiandoClave === u.id" class="aj-entra flex flex-col gap-2" @submit.prevent="guardarClave(u)">
-              <label :for="`clave-${u.id}`" class="text-[12px] font-bold text-ajustes-texto-3">Clave nueva (mínimo 6)</label>
+              <label :for="`clave-${u.id}`" class="text-[14px] font-semibold text-ajustes-texto-2">Clave nueva (6 caracteres o más)</label>
               <input
                 :id="`clave-${u.id}`" v-model="claveNueva" type="text" maxlength="128" autocomplete="off"
                 class="aj-campo"
               />
-              <div class="flex gap-2">
-                <button type="button" class="aj-boton-claro flex-1 px-3" @click="cambiandoClave = null; claveNueva = ''">Cancelar</button>
-                <button type="submit" class="aj-boton flex-1 px-3">Cambiar</button>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" class="aj-boton-claro px-3" @click="cambiandoClave = null; claveNueva = ''; delete errorDe[u.id]">Cancelar</button>
+                <button type="submit" class="aj-boton px-3">Guardar clave</button>
               </div>
             </form>
 
             <div v-else class="mt-auto grid grid-cols-2 gap-2">
-              <button type="button" class="aj-boton-suave px-3" @click="cambiandoClave = u.id; claveNueva = ''">Cambiar clave</button>
+              <button type="button" class="aj-boton-suave px-3" @click="abrirClave(u)">Cambiar clave</button>
               <button type="button" class="aj-boton-claro px-3" :class="{ 'text-panel-marca': !u.is_active }" @click="alternarActivo(u)">
                 {{ u.is_active ? "Quitar acceso" : "Dar acceso" }}
               </button>
@@ -203,26 +245,27 @@ onMounted(cargar);
            recuperación, como funciona un restaurante real. -->
       <AjustesGrupo
         titulo="Agregar una persona"
-        ayuda="Escriba un usuario corto y una clave de al menos 6 caracteres, y entréguesela en persona."
+        ayuda="El usuario es también el nombre que ve el resto del equipo, por ejemplo en el Salón: use el de la persona."
       >
         <form class="@container p-4 sm:p-5" @submit.prevent="crear">
-          <div class="grid gap-3 @xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_10rem_auto] @xl:items-end">
-            <label class="text-[13px] font-bold text-ajustes-texto-3">
+          <div class="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] @3xl:items-end">
+            <label class="text-[14px] font-semibold text-ajustes-texto-2">
               Usuario
-              <input v-model="nuevo.username" type="text" maxlength="150" autocomplete="off" placeholder="p. ej. carlos" class="aj-campo mt-1" />
+              <input ref="campoUsuario" v-model="nuevo.username" type="text" maxlength="150" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="carlos" class="aj-campo mt-1 font-normal" @input="errorNuevo = ''" />
             </label>
-            <label class="text-[13px] font-bold text-ajustes-texto-3">
+            <label class="text-[14px] font-semibold text-ajustes-texto-2">
               Clave
-              <input v-model="nuevo.password" type="text" maxlength="128" autocomplete="off" placeholder="mínimo 6" class="aj-campo mt-1" />
+              <input v-model="nuevo.password" type="text" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="6 caracteres o más" class="aj-campo mt-1 font-normal" @input="errorNuevo = ''" />
             </label>
-            <label class="text-[13px] font-bold text-ajustes-texto-3">
+            <label class="text-[14px] font-semibold text-ajustes-texto-2">
               Rol
               <select v-model="nuevo.rol" class="aj-campo mt-1 font-semibold text-panel-tinta">
                 <option v-for="r in roles" :key="r.id" :value="r.id">{{ nombreDeRol(r) }}</option>
               </select>
             </label>
-            <button type="submit" class="aj-boton">+ Agregar persona</button>
+            <button type="submit" class="aj-boton @lg:self-end" :disabled="creando">{{ creando ? "Agregando…" : "Agregar persona" }}</button>
           </div>
+          <p v-if="errorNuevo" role="alert" class="mt-3 text-[14px] font-semibold text-alerta">{{ errorNuevo }}</p>
         </form>
       </AjustesGrupo>
     </template>

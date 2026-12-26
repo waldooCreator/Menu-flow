@@ -367,6 +367,10 @@ def cuadre_de(turno):
 
     La diferencia se reporta como sale. **No se ajusta el esperado para que
     dé cero** (SPEC-014, regla 6): ese número es justamente el que interesa.
+
+    Si al cerrar se cerró el cajón, manda la diferencia de ese arqueo: los
+    movimientos ya incluyen el retiro, y volver a restarlos lo contaría como
+    plata que sobró.
     """
     movs = turno.movimientos.all()
 
@@ -394,6 +398,8 @@ def cuadre_de(turno):
             })
 
     contado = turno.efectivo_contado
+    if turno.diferencia_arqueo is not None and contado is not None:
+        esperado_efectivo = contado - turno.diferencia_arqueo
     return {
         "esperado_efectivo": esperado_efectivo,
         # Dos números distintos, y los dos hacen falta (SPEC-020):
@@ -489,8 +495,8 @@ def cerrar_turno(turno, efectivo_contado, observacion="", autor=None,
             raise OperacionInvalida("Ese turno ya está cerrado.")
 
         if cierra_cajon:
-            _cerrar_el_cajon(efectivo_contado, base_dejada, destino_efectivo,
-                             autor, motivo_diferencia)
+            turno.diferencia_arqueo = _cerrar_el_cajon(
+                efectivo_contado, base_dejada, destino_efectivo, autor, motivo_diferencia)
 
         turno.estado = Turno.CERRADO
         turno.cerrado_en = timezone.now()
@@ -499,7 +505,7 @@ def cerrar_turno(turno, efectivo_contado, observacion="", autor=None,
         turno.observacion_cierre = observacion
         turno.cerrado_por = autor
         turno.save(update_fields=["estado", "cerrado_en", "efectivo_contado",
-                                  "base_dejada", "observacion_cierre",
+                                  "base_dejada", "diferencia_arqueo", "observacion_cierre",
                                   "cerrado_por"])
 
         # Quien se va suelta sus mesas (SPEC-028, D3): el siguiente llamado va
@@ -521,7 +527,7 @@ def _cerrar_el_cajon(contado, base, destino_id, autor, motivo):
        a la caja de banco elegida; si no, un egreso — la caja fuerte, o el
        dueño se lo lleva.
 
-    Al terminar, el cajón queda exactamente en `base`.
+    Al terminar, el cajón queda exactamente en `base`. Devuelve la diferencia.
     """
     efectivo = caja_efectivo()
     if efectivo is None:
@@ -547,7 +553,7 @@ def _cerrar_el_cajon(contado, base, destino_id, autor, motivo):
 
     retiro = contado - base
     if retiro <= 0:
-        return
+        return diferencia
 
     destino = Caja.objects.filter(
         id=destino_id, activo=True).exclude(pk=efectivo.pk).first() if destino_id else None
@@ -559,6 +565,7 @@ def _cerrar_el_cajon(contado, base, destino_id, autor, motivo):
             efectivo, MovimientoCaja.EGRESO, retiro, autor,
             concepto=MovimientoCaja.RETIRO_CIERRE,
             descripcion="Retiro del cajón al cerrar")
+    return diferencia
 
 
 # --------------------------------------------------------------------------

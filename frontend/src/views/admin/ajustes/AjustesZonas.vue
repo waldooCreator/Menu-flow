@@ -18,37 +18,23 @@
  * Es solo el contenido: el marco de Ajustes pone el título, la ayuda y la
  * navegación.
  */
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import QRCode from "qrcode";
 import {
   listarMesasAdmin, guardarMesa, regenerarCodigoMesa,
   listarZonas, guardarZona, borrarZona, reordenarZonas, reordenarMesas,
 } from "../../../api/administracion";
 import { nombreRestaurante } from "../../../lib/tema";
-import { bloquearScroll, liberarScroll } from "../../../lib/bloqueoScroll";
+import { useAviso } from "../../../lib/ajustes";
+import { errorDe } from "../../../lib/impresoras";
+import AjustesAviso from "../../../components/ajustes/AjustesAviso.vue";
+import AjustesHoja from "../../../components/ajustes/AjustesHoja.vue";
 
 const zonas = ref([]);
 const mesas = ref([]);
 const cargando = ref(true);
 const errorCarga = ref(false);
-const mensaje = ref(null); // { texto, error }
-let temporizadorMensaje = null;
-
-function avisar(texto, error = false) {
-  clearTimeout(temporizadorMensaje);
-  mensaje.value = { texto, error };
-  temporizadorMensaje = setTimeout(() => (mensaje.value = null), error ? 5000 : 3500);
-}
-
-/** El primer error legible que traiga la API, o el texto de respaldo. */
-function errorDe(e, respaldo) {
-  const d = e?.response?.data;
-  if (!d || typeof d !== "object") return respaldo;
-  if (typeof d.detalle === "string") return d.detalle;
-  if (typeof d.detail === "string") return d.detail;
-  const primero = Object.values(d).flat().find((v) => typeof v === "string");
-  return primero || respaldo;
-}
+const { mensaje, avisar } = useAviso();
 
 async function cargar() {
   try {
@@ -132,6 +118,7 @@ async function crearMesa(zona) {
 
 const agregandoZona = ref(false);
 const nombreZona = ref("");
+const creandoZona = ref(false);
 
 async function abrirNuevaZona() {
   agregandoZona.value = true;
@@ -142,14 +129,24 @@ async function abrirNuevaZona() {
 
 async function crearZona() {
   const nombre = nombreZona.value.trim();
-  if (!nombre) return;
+  if (!nombre || creandoZona.value) return;
+  creandoZona.value = true;
   try {
     const nueva = await guardarZona(null, { nombre });
     zonas.value.push(nueva);
     agregandoZona.value = false;
-    avisar(`Zona «${nombre}» creada. Agréguele mesas con «+ Mesa».`);
+    avisar(`Zona «${nombre}» creada. Ahora agréguele la primera mesa.`);
+    // Una zona sin mesas no sirve: el campo de la primera queda abierto.
+    await nextTick();
+    const bloque = bloques.value.find((b) => b.zona.id === nueva.id);
+    if (bloque) {
+      await abrirAgregar(bloque);
+      document.getElementById(`nueva-mesa-${nueva.id}`)?.scrollIntoView({ block: "center" });
+    }
   } catch (e) {
     avisar(errorDe(e, "No se pudo crear la zona."), true);
+  } finally {
+    creandoZona.value = false;
   }
 }
 
@@ -174,11 +171,13 @@ const mesasDeZonaHoja = computed(() => mesas.value.filter((m) => m.zona === zona
 const posicionZona = computed(() => bloques.value.findIndex((b) => b.zona.id === zonaHoja.value?.id));
 
 function abrirMesa(m) {
+  mensaje.value = null; // el aviso de recién taparía las opciones
   hoja.value = { tipo: "mesa", id: m.id, modo: "menu" };
   qr.value = null;
 }
 
 function abrirZona(z) {
+  mensaje.value = null;
   hoja.value = { tipo: "zona", id: z.id, modo: "menu" };
 }
 
@@ -206,7 +205,8 @@ async function dibujarQr() {
   if (!mesa) return;
   const url = `${location.origin}/m/${mesa.codigo}`;
   const dataUrl = await QRCode.toDataURL(url, { errorCorrectionLevel: "M", scale: 10, margin: 2 });
-  qr.value = { dataUrl, url };
+  // Si mientras tanto se cerró o se abrió otra mesa, este QR ya no es de aquí.
+  if (mesaHoja.value?.id === mesa.id) qr.value = { dataUrl, url };
 }
 
 function nombreArchivo(mesa) {
@@ -279,7 +279,6 @@ async function guardarNombre() {
   }
 }
 
-/** Va al final de la zona nueva: el backend la acomoda ahí si no se dice el puesto. */
 /** Posición de la mesa abierta dentro de su zona, para «Antes» / «Después». */
 const vecinas = computed(() => {
   const m = mesaHoja.value;
@@ -310,6 +309,7 @@ async function moverEnZona(paso) {
   }
 }
 
+/** Va al final de la zona nueva: el backend la acomoda ahí si no se dice el puesto. */
 async function moverA(zona) {
   const mesa = mesaHoja.value;
   if (!mesa || ocupado.value) return;
@@ -335,11 +335,11 @@ async function regenerar() {
   try {
     const r = await regenerarCodigoMesa(mesa.id);
     mesa.codigo = r.codigo;
-    avisar(`Código nuevo para «${mesa.nombre}»: el QR impreso anterior ya no vale.`);
+    avisar(`«${mesa.nombre}» tiene un QR nuevo: el que estaba impreso ya no vale.`);
     // Lo siguiente que hace el dueño es imprimir el nuevo: se le deja listo.
     await irA("qr");
   } catch (e) {
-    avisar(errorDe(e, "No se pudo regenerar el código."), true);
+    avisar(errorDe(e, "No se pudo cambiar el QR."), true);
   } finally {
     ocupado.value = false;
   }
@@ -347,7 +347,8 @@ async function regenerar() {
 
 async function alternarMesa() {
   const mesa = mesaHoja.value;
-  if (!mesa) return;
+  if (!mesa || ocupado.value) return;
+  ocupado.value = true;
   mesa.activa = !mesa.activa;
   try {
     await guardarMesa(mesa.id, { activa: mesa.activa });
@@ -356,12 +357,15 @@ async function alternarMesa() {
   } catch (e) {
     mesa.activa = !mesa.activa;
     avisar(errorDe(e, "No se pudo cambiar."), true);
+  } finally {
+    ocupado.value = false;
   }
 }
 
 async function alternarZona() {
   const zona = zonaHoja.value;
-  if (!zona) return;
+  if (!zona || ocupado.value) return;
+  ocupado.value = true;
   zona.activa = !zona.activa;
   try {
     await guardarZona(zona.id, { activa: zona.activa });
@@ -370,6 +374,8 @@ async function alternarZona() {
   } catch (e) {
     zona.activa = !zona.activa;
     avisar(errorDe(e, "No se pudo cambiar."), true);
+  } finally {
+    ocupado.value = false;
   }
 }
 
@@ -418,34 +424,26 @@ async function moverZona(paso) {
   }
 }
 
-/* --- Teclado y desplazamiento -------------------------------------------------- */
+/* --- La hoja, en palabras ------------------------------------------------------ */
 
-function alTeclado(e) {
-  if (e.key === "Escape" && hoja.value) cerrarHoja();
-}
-
-// Con la hoja abierta la página de atrás no se desplaza con el dedo.
-let bloqueada = false;
-watch(hoja, (h) => {
-  if (h && !bloqueada) bloquearScroll();
-  if (!h && bloqueada) liberarScroll();
-  bloqueada = !!h;
+const detalleHoja = computed(() => {
+  const m = mesaHoja.value;
+  if (!m) return `Zona con ${cuentaMesas(mesasDeZonaHoja.value)}`;
+  const pedidos = m.pedidos_historicos
+    ? `, ${m.pedidos_historicos} ${m.pedidos_historicos === 1 ? "pedido" : "pedidos"} hasta hoy` : "";
+  return `${zonaDeMesa.value?.nombre ?? m.zona_nombre}${pedidos}`;
 });
 
-onMounted(() => {
-  cargar();
-  document.addEventListener("keydown", alTeclado);
-});
-onUnmounted(() => {
-  clearTimeout(temporizadorMensaje);
-  document.removeEventListener("keydown", alTeclado);
-  if (bloqueada) liberarScroll();
-});
+onMounted(cargar);
 </script>
 
 <template>
   <div class="flex flex-col gap-6">
-    <p v-if="cargando" class="py-10 text-ajustes-texto-3">Cargando zonas y mesas…</p>
+    <AjustesAviso :mensaje="mensaje" />
+
+    <div v-if="cargando" class="flex flex-col gap-4" aria-busy="true" aria-label="Cargando">
+      <div v-for="n in 2" :key="n" class="h-48 animate-pulse rounded-grupo bg-white/70 shadow-grupo" />
+    </div>
 
     <div v-else-if="errorCarga" class="rounded-grupo bg-white p-5 shadow-grupo">
       <p class="font-bold">No se pudieron cargar las zonas.</p>
@@ -516,11 +514,11 @@ onUnmounted(() => {
             v-for="m in b.mesas" :key="m.id"
             @click="abrirMesa(m)"
             class="aj-pulsa flex min-h-[76px] min-w-0 flex-col items-start gap-1.5 rounded-[14px] border border-ajustes-borde bg-ajustes-campo px-3.5 py-3 text-left"
-            :class="{ 'opacity-55': !m.activa }"
+            :class="{ 'border-dashed bg-transparent!': !m.activa }"
           >
             <span class="max-w-full text-[16px] leading-tight font-extrabold break-words">{{ m.nombre }}</span>
-            <span v-if="m.activa" class="max-w-full truncate font-mono text-[12px] text-ajustes-texto-3">QR /m/{{ m.codigo }}</span>
-            <span v-else class="text-[12px] font-bold text-alerta">Inactiva · QR apagado</span>
+            <span v-if="m.activa" class="max-w-full truncate text-[13px] text-ajustes-texto-3">Código {{ m.codigo }}</span>
+            <span v-else class="text-[13px] leading-tight font-bold text-alerta">QR apagado</span>
           </button>
         </div>
       </section>
@@ -536,7 +534,7 @@ onUnmounted(() => {
         />
         <div class="flex flex-1 gap-2 sm:flex-none">
           <button type="button" @click="agregandoZona = false" class="aj-boton-claro flex-1 sm:flex-none">Cancelar</button>
-          <button type="submit" :disabled="!nombreZona.trim()" class="aj-boton flex-1 sm:flex-none">Crear zona</button>
+          <button type="submit" :disabled="creandoZona || !nombreZona.trim()" class="aj-boton flex-1 sm:flex-none">Crear zona</button>
         </div>
       </form>
       <button v-else @click="abrirNuevaZona" class="aj-boton-punteado min-h-12! max-w-full self-start whitespace-normal! text-left">
@@ -549,170 +547,127 @@ onUnmounted(() => {
       </p>
     </template>
 
-    <!-- ===== Aviso breve, abajo y translúcido ===== -->
-    <div role="status" class="pointer-events-none fixed inset-x-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-[65] flex justify-center">
-      <Transition name="aj-barra">
-        <p
-          v-if="mensaje"
-          class="aj-vidrio max-w-md rounded-[18px] px-5 py-3 text-center text-[15px] leading-snug font-bold shadow-[0_10px_30px_rgba(0,0,0,.12),0_0_0_1px_rgba(0,0,0,.06)]"
-          :class="mensaje.error ? 'text-alerta' : 'text-panel-marca'"
-        >{{ mensaje.texto }}</p>
-      </Transition>
-    </div>
+    <!-- ===== Hoja de una mesa o de una zona ===== -->
+    <AjustesHoja :abierta="!!(hoja && (mesaHoja || zonaHoja))" :titulo="tituloHoja" :detalle="detalleHoja" @cerrar="cerrarHoja">
+      <button v-if="hoja.modo !== 'menu'" type="button" class="aj-boton-claro -mt-1 mb-2 -ml-2 px-2 text-panel-marca" @click="irA('menu')">
+        <svg class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+        Volver
+      </button>
 
-    <!-- ===== Hoja de una mesa o de una zona =====
-         Sube desde abajo, flotando sobre el contenido; en el celular queda
-         al alcance del pulgar. -->
-    <Transition name="aj-dialogo">
-      <div
-        v-if="hoja && (mesaHoja || zonaHoja)"
-        class="fixed inset-0 z-[60] flex items-end justify-center bg-[rgb(20_24_20/0.32)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
-        @click.self="cerrarHoja"
-      >
-        <div
-          role="dialog" aria-modal="true" :aria-label="tituloHoja"
-          class="aj-hoja max-h-[calc(100dvh-2rem)] w-full max-w-[440px] overflow-y-auto rounded-[22px] bg-white p-5 shadow-[0_20px_60px_rgba(0,0,0,.25)] sm:p-[1.375rem]"
-        >
-          <div class="mb-3.5 flex items-center gap-2.5">
-            <button
-              v-if="hoja.modo !== 'menu'"
-              @click="irA('menu')" aria-label="Volver"
-              class="aj-pulsa -ml-1.5 grid size-11 flex-none place-items-center rounded-full text-panel-marca"
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
-            </button>
-            <div class="min-w-0 flex-1">
-              <h3 class="truncate text-[22px] leading-tight font-extrabold tracking-[-0.01em]">{{ tituloHoja }}</h3>
-              <p v-if="mesaHoja" class="truncate text-[13px] text-ajustes-texto-3">
-                {{ zonaDeMesa?.nombre ?? mesaHoja.zona_nombre }} · <span class="font-mono">/m/{{ mesaHoja.codigo }}</span>
-                <template v-if="mesaHoja.pedidos_historicos"> · {{ mesaHoja.pedidos_historicos }} {{ mesaHoja.pedidos_historicos === 1 ? "pedido" : "pedidos" }}</template>
-              </p>
-              <p v-else class="text-[13px] text-ajustes-texto-3">Zona · {{ cuentaMesas(mesasDeZonaHoja) }}</p>
-            </div>
-            <button
-              @click="cerrarHoja" aria-label="Cerrar"
-              class="aj-pulsa grid size-11 flex-none place-items-center rounded-full bg-ajustes-chip"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-            </button>
-          </div>
+      <!-- ----- Mesa: menú ----- -->
+      <div v-if="mesaHoja && hoja.modo === 'menu'" class="lista">
+        <button @click="irA('qr')" :disabled="!mesaHoja.activa" class="aj-pulsa fila">
+          Ver e imprimir QR
+          <span v-if="!mesaHoja.activa" class="ml-auto text-[13px] font-semibold">Mesa inactiva</span>
+        </button>
+        <button @click="irA('nombre')" class="aj-pulsa fila">Cambiar nombre</button>
+        <button @click="irA('mover')" :disabled="zonas.length < 2" class="aj-pulsa fila">
+          Mover a otra zona
+          <span v-if="zonas.length < 2" class="ml-auto text-[13px] font-semibold">Solo hay una zona</span>
+        </button>
+        <div class="fila gap-2">
+          <span class="flex-1">Lugar en el salón</span>
+          <button
+            @click="moverEnZona(-1)" :disabled="vecinas.i <= 0 || ocupado"
+            class="aj-pulsa aj-boton-suave min-h-11 px-3" aria-label="Mover antes"
+          >Antes</button>
+          <button
+            @click="moverEnZona(1)" :disabled="vecinas.i < 0 || vecinas.i >= vecinas.lista.length - 1 || ocupado"
+            class="aj-pulsa aj-boton-suave min-h-11 px-3" aria-label="Mover después"
+          >Después</button>
+        </div>
+        <button @click="irA('regenerar')" class="aj-pulsa fila">Cambiar el QR por uno nuevo</button>
+        <button
+          @click="alternarMesa" class="aj-pulsa fila"
+          :class="mesaHoja.activa ? 'text-alerta' : 'text-panel-marca'"
+        >{{ mesaHoja.activa ? "Desactivar mesa" : "Activar mesa" }}</button>
+      </div>
 
-          <!-- ----- Mesa: menú ----- -->
-          <div v-if="mesaHoja && hoja.modo === 'menu'" class="lista">
-            <button @click="irA('qr')" :disabled="!mesaHoja.activa" class="aj-pulsa fila">
-              Ver e imprimir QR
-              <span v-if="!mesaHoja.activa" class="ml-auto text-[13px] font-semibold">Mesa inactiva</span>
-            </button>
-            <button @click="irA('nombre')" class="aj-pulsa fila">Cambiar nombre</button>
-            <button @click="irA('mover')" :disabled="zonas.length < 2" class="aj-pulsa fila">
-              Mover a otra zona
-              <span v-if="zonas.length < 2" class="ml-auto text-[13px] font-semibold">Solo hay una zona</span>
-            </button>
-            <div class="fila gap-2">
-              <span class="flex-1">Lugar en el salón</span>
-              <button
-                @click="moverEnZona(-1)" :disabled="vecinas.i <= 0 || ocupado"
-                class="aj-pulsa aj-boton-suave min-h-11 px-3" aria-label="Mover antes"
-              >Antes</button>
-              <button
-                @click="moverEnZona(1)" :disabled="vecinas.i < 0 || vecinas.i >= vecinas.lista.length - 1 || ocupado"
-                class="aj-pulsa aj-boton-suave min-h-11 px-3" aria-label="Mover después"
-              >Después</button>
-            </div>
-            <button @click="irA('regenerar')" class="aj-pulsa fila">Regenerar QR…</button>
-            <button
-              @click="alternarMesa" class="aj-pulsa fila"
-              :class="mesaHoja.activa ? 'text-alerta' : 'text-panel-marca'"
-            >{{ mesaHoja.activa ? "Desactivar mesa" : "Activar mesa" }}</button>
-          </div>
-
-          <!-- ----- Mesa: QR ----- -->
-          <div v-else-if="mesaHoja && hoja.modo === 'qr'" class="text-center">
-            <img v-if="qr" :src="qr.dataUrl" :alt="`QR de ${mesaHoja.nombre}`" class="mx-auto my-2 w-56 max-w-full" />
-            <p v-else class="py-16 text-ajustes-texto-3">Dibujando el QR…</p>
-            <p v-if="qr" class="mb-4 font-mono text-[12px] break-all text-ajustes-texto-3">{{ qr.url }}</p>
-            <div class="grid gap-2 sm:grid-cols-2">
-              <button @click="descargarQr" :disabled="!qr" class="aj-boton">Descargar</button>
-              <button @click="imprimirQr" :disabled="!qr" class="aj-boton-suave">Imprimir</button>
-            </div>
-          </div>
-
-          <!-- ----- Mesa o zona: nombre ----- -->
-          <form v-else-if="hoja.modo === 'nombre'" @submit.prevent="guardarNombre" class="flex flex-col gap-3">
-            <label for="hoja-nombre" class="text-[15px] font-bold">
-              {{ mesaHoja ? "Nombre de la mesa" : "Nombre de la zona" }}
-            </label>
-            <input id="hoja-nombre" v-model="nombreEditado" type="text" maxlength="40" autocomplete="off" class="aj-campo" />
-            <p v-if="mesaHoja" class="text-[13px] leading-snug text-ajustes-texto-3">
-              El QR impreso sigue sirviendo: cambia el nombre, no el código.
-            </p>
-            <button type="submit" :disabled="ocupado || !nombreEditado.trim()" class="aj-boton">Guardar</button>
-          </form>
-
-          <!-- ----- Mesa: mover ----- -->
-          <div v-else-if="mesaHoja && hoja.modo === 'mover'">
-            <p class="mb-3 text-[15px] text-ajustes-texto-2">Va al final de la zona que elija.</p>
-            <div class="lista">
-              <button
-                v-for="b in bloques" :key="b.zona.id"
-                @click="moverA(b.zona)"
-                :disabled="b.zona.id === mesaHoja.zona || ocupado"
-                class="aj-pulsa fila"
-              >
-                <span class="min-w-0 flex-1 truncate">{{ b.zona.nombre }}</span>
-                <span class="flex-none text-[13px] font-semibold text-ajustes-texto-3">
-                  {{ b.zona.id === mesaHoja.zona ? "Está aquí" : (b.zona.activa ? cuentaMesas(b.mesas.length) : "Inactiva") }}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <!-- ----- Mesa: regenerar, con confirmación ----- -->
-          <div v-else-if="mesaHoja && hoja.modo === 'regenerar'">
-            <p class="mb-4 text-[15px] leading-normal">
-              El QR impreso que está pegado en <b>{{ mesaHoja.nombre }}</b> deja de funcionar.
-              Tendrá que imprimir y pegar el nuevo.
-            </p>
-            <div class="flex gap-2.5">
-              <button @click="irA('menu')" class="aj-boton-claro flex-1 bg-ajustes-chip!">Cancelar</button>
-              <button @click="regenerar" :disabled="ocupado" class="aj-boton flex-1 bg-alerta! hover:bg-[#8E001A]!">Regenerar QR</button>
-            </div>
-          </div>
-
-          <!-- ----- Zona: menú ----- -->
-          <div v-else-if="zonaHoja && hoja.modo === 'menu'" class="lista">
-            <button @click="irA('nombre')" class="aj-pulsa fila">Cambiar nombre</button>
-            <button @click="moverZona(-1)" :disabled="posicionZona <= 0 || ocupado" class="aj-pulsa fila">
-              Subir en el salón
-              <svg class="ml-auto" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6" /></svg>
-            </button>
-            <button @click="moverZona(1)" :disabled="posicionZona >= bloques.length - 1 || ocupado" class="aj-pulsa fila">
-              Bajar en el salón
-              <svg class="ml-auto" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-            </button>
-            <button
-              @click="alternarZona" class="aj-pulsa fila"
-              :class="zonaHoja.activa ? 'text-alerta' : 'text-panel-marca'"
-            >{{ zonaHoja.activa ? "Desactivar zona" : "Activar zona" }}</button>
-            <button @click="irA('borrar')" :disabled="mesasDeZonaHoja > 0" class="aj-pulsa fila text-alerta">
-              Borrar zona
-              <span v-if="mesasDeZonaHoja > 0" class="ml-auto text-right text-[13px] font-semibold">Tiene mesas: desactívela</span>
-            </button>
-          </div>
-
-          <!-- ----- Zona: borrar, con confirmación ----- -->
-          <div v-else-if="zonaHoja && hoja.modo === 'borrar'">
-            <p class="mb-4 text-[15px] leading-normal">
-              La zona <b>{{ zonaHoja.nombre }}</b> está vacía y se borra del todo.
-            </p>
-            <div class="flex gap-2.5">
-              <button @click="irA('menu')" class="aj-boton-claro flex-1 bg-ajustes-chip!">Cancelar</button>
-              <button @click="confirmarBorrarZona" :disabled="ocupado" class="aj-boton flex-1 bg-alerta! hover:bg-[#8E001A]!">Borrar zona</button>
-            </div>
-          </div>
+      <!-- ----- Mesa: QR ----- -->
+      <div v-else-if="mesaHoja && hoja.modo === 'qr'" class="text-center">
+        <img v-if="qr" :src="qr.dataUrl" :alt="`QR de ${mesaHoja.nombre}`" class="mx-auto my-2 w-56 max-w-full" />
+        <p v-else class="py-16 text-ajustes-texto-3">Dibujando el QR…</p>
+        <p v-if="qr" class="mb-4 text-[13px] break-all text-ajustes-texto-3">{{ qr.url }}</p>
+        <div class="grid grid-cols-2 gap-2">
+          <button @click="descargarQr" :disabled="!qr" class="aj-boton-suave min-h-12">Descargar</button>
+          <button @click="imprimirQr" :disabled="!qr" class="aj-boton min-h-12">Imprimir</button>
         </div>
       </div>
-    </Transition>
+
+      <!-- ----- Mesa o zona: nombre ----- -->
+      <form v-else-if="hoja.modo === 'nombre'" @submit.prevent="guardarNombre" class="flex flex-col gap-3">
+        <label for="hoja-nombre" class="text-[15px] font-bold">
+          {{ mesaHoja ? "Nombre de la mesa" : "Nombre de la zona" }}
+        </label>
+        <input id="hoja-nombre" v-model="nombreEditado" type="text" maxlength="40" autocomplete="off" class="aj-campo" />
+        <p v-if="mesaHoja" class="text-[13px] leading-snug text-ajustes-texto-3">
+          El QR impreso sigue sirviendo: cambia el nombre, no el código.
+        </p>
+        <button type="submit" :disabled="ocupado || !nombreEditado.trim()" class="aj-boton">Guardar</button>
+      </form>
+
+      <!-- ----- Mesa: mover ----- -->
+      <div v-else-if="mesaHoja && hoja.modo === 'mover'">
+        <p class="mb-3 text-[15px] text-ajustes-texto-2">Va al final de la zona que elija.</p>
+        <div class="lista">
+          <button
+            v-for="b in bloques" :key="b.zona.id"
+            @click="moverA(b.zona)"
+            :disabled="b.zona.id === mesaHoja.zona || ocupado"
+            class="aj-pulsa fila"
+          >
+            <span class="min-w-0 flex-1 truncate">{{ b.zona.nombre }}</span>
+            <span class="flex-none text-[13px] font-semibold text-ajustes-texto-3">
+              {{ b.zona.id === mesaHoja.zona ? "Está aquí" : (b.zona.activa ? cuentaMesas(b.mesas.length) : "Inactiva") }}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- ----- Mesa: regenerar, con confirmación ----- -->
+      <div v-else-if="mesaHoja && hoja.modo === 'regenerar'">
+        <p class="mb-4 text-[15px] leading-normal">
+          El QR impreso que está pegado en <b>{{ mesaHoja.nombre }}</b> deja de funcionar.
+          Tendrá que imprimir y pegar el nuevo. Hágalo solo si alguien está usando el QR desde afuera.
+        </p>
+        <div class="flex gap-2.5">
+          <button @click="irA('menu')" class="aj-boton-claro flex-1 bg-ajustes-chip!">Cancelar</button>
+          <button @click="regenerar" :disabled="ocupado" class="aj-boton flex-1 bg-alerta! hover:bg-[#8E001A]!">Cambiar el QR</button>
+        </div>
+      </div>
+
+      <!-- ----- Zona: menú ----- -->
+      <div v-else-if="zonaHoja && hoja.modo === 'menu'" class="lista">
+        <button @click="irA('nombre')" class="aj-pulsa fila">Cambiar nombre</button>
+        <button @click="moverZona(-1)" :disabled="posicionZona <= 0 || ocupado" class="aj-pulsa fila">
+          Subir en el salón
+          <svg class="ml-auto" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6" /></svg>
+        </button>
+        <button @click="moverZona(1)" :disabled="posicionZona >= bloques.length - 1 || ocupado" class="aj-pulsa fila">
+          Bajar en el salón
+          <svg class="ml-auto" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+        </button>
+        <button
+          @click="alternarZona" class="aj-pulsa fila"
+          :class="zonaHoja.activa ? 'text-alerta' : 'text-panel-marca'"
+        >{{ zonaHoja.activa ? "Desactivar zona" : "Activar zona" }}</button>
+        <button @click="irA('borrar')" :disabled="mesasDeZonaHoja > 0" class="aj-pulsa fila text-alerta">
+          Borrar zona
+          <span v-if="mesasDeZonaHoja > 0" class="ml-auto text-right text-[13px] font-semibold">Tiene mesas: desactívela</span>
+        </button>
+      </div>
+
+      <!-- ----- Zona: borrar, con confirmación ----- -->
+      <div v-else-if="zonaHoja && hoja.modo === 'borrar'">
+        <p class="mb-4 text-[15px] leading-normal">
+          La zona <b>{{ zonaHoja.nombre }}</b> está vacía y se borra del todo.
+        </p>
+        <div class="flex gap-2.5">
+          <button @click="irA('menu')" class="aj-boton-claro flex-1 bg-ajustes-chip!">Cancelar</button>
+          <button @click="confirmarBorrarZona" :disabled="ocupado" class="aj-boton flex-1 bg-alerta! hover:bg-[#8E001A]!">Borrar zona</button>
+        </div>
+      </div>
+    </AjustesHoja>
   </div>
 </template>
 
@@ -759,7 +714,7 @@ onUnmounted(() => {
   background: #fafaf8;
 }
 .fila:disabled {
-  color: var(--color-ajustes-apagado);
+  color: var(--color-ajustes-texto-3);
   cursor: default;
 }
 </style>

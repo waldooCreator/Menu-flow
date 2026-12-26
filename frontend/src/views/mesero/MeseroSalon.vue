@@ -32,11 +32,11 @@ import {
   listarSalon, cambiarEstadoMesa, listarPedidosActivos, cambiarDestino, entregarPedido,
   habilitarPedidoDirecto, tomarMesa,
 } from "../../api/pedidos";
+import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import AvisosTelefono from "../../components/AvisosTelefono.vue";
 import { useAuthStore } from "../../stores/auth";
-import { bloquearScroll, liberarScroll } from "../../lib/bloqueoScroll";
 import {
   llamados as misLlamados, irEnCamino, cerrarLlamado, esperando, esMiLlamado, loLlevo,
   soyYo, emitir,
@@ -51,6 +51,8 @@ const domicilios = ref([]);
 // Si el local usa el pedido directo desde la mesa (SPEC-028 §C, en Ajustes).
 const pedidoDirecto = ref(false);
 const cargando = ref(true);
+// Falló la primera carga. Después, un fallo suelto no borra lo ya pintado.
+const sinConexion = ref(false);
 // Se guarda el CÓDIGO y no el objeto: el sondeo reemplaza las mesas cada
 // pocos segundos y la hoja abierta tiene que mostrar la versión fresca.
 const codigoAbierto = ref(null);
@@ -128,9 +130,14 @@ function estadoVisible(m) {
   return m.estado;
 }
 
-/** «Mesa 12» se ve como «12» en la ficha: cabe en un teléfono de 360 px. */
-function nombreCorto(nombre) {
-  return nombre.replace(/^mesa\s+/i, "");
+/**
+ * «Mesa 12» se ve como «12» en la ficha, y «Terraza 4» dentro de «Terraza»
+ * como «4»: el número grande es lo que se busca, y cabe en 360 px.
+ */
+function nombreCorto(m) {
+  const zona = m.zona_nombre?.trim().toLowerCase();
+  if (zona && m.nombre.toLowerCase().startsWith(`${zona} `)) return m.nombre.slice(zona.length + 1).trim();
+  return m.nombre.replace(/^mesa\s+/i, "");
 }
 
 const resumen = computed(() => {
@@ -175,18 +182,18 @@ const filtros = computed(() => [
   ...zonas.value.map((z) => ({ id: String(z.id), nombre: z.nombre, n: z.mesas.length })),
 ]);
 
-const zonasVisibles = computed(() => {
-  const elegida = zonas.value.find((z) => String(z.id) === filtro.value);
-  // Una zona recordada que ya no existe (se desactivó) no deja el salón vacío.
-  return elegida ? [elegida] : zonas.value;
-});
+// Una zona recordada que ya no existe (se desactivó) no deja el salón vacío
+// ni el filtro sin nada marcado: vuelve a «Todas».
+const elegida = computed(() => zonas.value.find((z) => String(z.id) === filtro.value));
+const filtroActivo = computed(() => (elegida.value ? filtro.value : "todas"));
+const zonasVisibles = computed(() => (elegida.value ? [elegida.value] : zonas.value));
 
 /** Todo lo que la ficha dice por escrito, para el lector de pantalla. */
 function descripcionDe(m) {
   return [
     m.nombre,
     estilo(estadoVisible(m)).etiqueta,
-    m.mesero && (soyYo(m.mesero) ? "la atiendes tú" : `la atiende ${m.mesero.nombre}`),
+    m.mesero && (soyYo(m.mesero) ? "la atiende usted" : `la atiende ${m.mesero.nombre}`),
     m.pedido_habilitado && "puede pedir desde su celular",
   ].filter(Boolean).join(", ");
 }
@@ -217,12 +224,12 @@ function haceCuanto(iso) {
 
 /** Lo de abajo de la ficha: cuánto lleva y cuánto va, sin tener que entrar. */
 function pieDe(m) {
-  if (m.estado === "libre") return "";
+  if (m.estado === "libre") return [];
   const partes = [];
   const t = tiempoLegible(m.estado_desde);
   if (t) partes.push(t);
   if (m.cuenta_total > 0) partes.push(moneda.format(m.cuenta_total));
-  return partes.join(" · ");
+  return partes;
 }
 
 /* --- Carga y sondeo -------------------------------------------------------- */
@@ -250,8 +257,10 @@ async function cargar() {
     zonas.value = nuevas;
     domicilios.value = salon.domicilios;
     pedidoDirecto.value = !!salon.pedido_directo;
+    sinConexion.value = false;
   } catch {
     // El salón que ya está pintado sigue sirviendo si una consulta falla.
+    if (!zonas.value.length) sinConexion.value = true;
   } finally {
     cargando.value = false;
   }
@@ -294,16 +303,16 @@ const meLlama = (m) => !!mio(m) && esMiLlamado(mio(m));
 
 function tituloLlamado(m) {
   if (!esperando(m.llamado)) {
-    if (loLlevoYo(m)) return `Vas en camino a ${m.nombre}`;
+    if (loLlevoYo(m)) return `Usted va en camino a ${m.nombre}`;
     return `${m.llamado.destinatario_nombre || "Alguien"} va en camino a ${m.nombre}`;
   }
   if (m.llamado.motivo === "cuenta") return `${m.nombre} pide la cuenta`;
-  return meLlama(m) ? `${m.nombre} te está llamando` : `${m.nombre} está llamando`;
+  return `${m.nombre} está llamando`;
 }
 
 function paraQuien(m) {
   if (!esperando(m.llamado)) return m.llamado.motivo === "cuenta" ? "pidió la cuenta" : "el cliente ya lo sabe";
-  if (meLlama(m)) return "para ti";
+  if (meLlama(m)) return "para usted";
   return m.llamado.destinatario_nombre ? `para ${m.llamado.destinatario_nombre}` : "sin mesero disponible";
 }
 
@@ -363,7 +372,7 @@ function cambiarPedidoDirecto(m, habilitado) {
       await habilitarPedidoDirecto(m.codigo, habilitado);
     } catch (e) {
       Object.assign(m, antes);
-      avisar(e.response?.data?.detalle || `No se pudo cambiar ${m.nombre}. Revisa la conexión e inténtalo de nuevo.`);
+      avisar(e.response?.data?.detalle || `No se pudo cambiar ${m.nombre}. Revise la conexión e intente de nuevo.`);
     }
   });
 }
@@ -372,9 +381,9 @@ function tomar(m) {
   return conAccion(async () => {
     try {
       await tomarMesa(m.codigo);
-      avisar(`${m.nombre} ahora es tuya`, "bien");
+      avisar(`${m.nombre} quedó a su nombre`, "bien");
     } catch (e) {
-      avisar(e.response?.data?.detalle || `No se pudo tomar ${m.nombre}. Revisa la conexión e inténtalo de nuevo.`);
+      avisar(e.response?.data?.detalle || `No se pudo tomar ${m.nombre}. Revise la conexión e intente de nuevo.`);
     }
   });
 }
@@ -385,13 +394,15 @@ function tomar(m) {
  * Marcar entregado (SPEC-012). Es lo ÚNICO que saca un domicilio de la zona:
  * cobrarlo no lo retira, porque se puede pagar por anticipado o al recibir.
  */
-async function entregar(dom) {
+function entregar(dom) {
   domicilios.value = domicilios.value.filter((d) => d.pedido_id !== dom.pedido_id);
-  try {
-    await entregarPedido(dom.pedido_id);
-  } catch {
-    await cargar();
-  }
+  return conAccion(async () => {
+    try {
+      await entregarPedido(dom.pedido_id);
+    } catch (e) {
+      avisar(e.response?.data?.detalle || `No se pudo marcar entregado el pedido #${dom.pedido_id}. Revise la conexión e intente de nuevo.`);
+    }
+  });
 }
 
 function minutosDeDomicilio(iso) {
@@ -428,21 +439,38 @@ async function liberar(mesa) {
 }
 
 async function reubicar(pedido, destino) {
-  await cambiarDestino(pedido.id, destino);
-  pedidoHuerfano.value = null;
+  if (!destino.esDomicilio && !destino.mesa) return;
+  try {
+    await cambiarDestino(pedido.id, destino);
+    // Con varios pedidos se sigue con los que faltan; con el último, se cierra.
+    const quedan = pedidoHuerfano.value?.pedidos.filter((p) => p.id !== pedido.id) ?? [];
+    pedidoHuerfano.value = quedan.length ? { ...pedidoHuerfano.value, pedidos: quedan } : null;
+  } catch (e) {
+    avisar(e.response?.data?.detalle || `No se pudo mover el pedido #${pedido.id}. Revise la conexión e intente de nuevo.`);
+  }
   await cargar();
 }
 
 /* --- Deshacer: recuadro abajo, 5 segundos (SPEC-012) ----------------------- */
 
-const revertir = ref(null); // { codigo, nombre, estadoAnterior }
+const revertir = ref(null); // { codigo, nombre, texto, estadoAnterior }
 let temporizadorRevertir = null;
 
 function ofrecerRevertir(mesa, estadoAnterior) {
   clearTimeout(temporizadorRevertir);
-  revertir.value = { codigo: mesa.codigo, nombre: mesa.nombre, estadoAnterior };
+  const texto = { libre: "quedó libre", apartada: "quedó apartada", ocupada: "quedó ocupada" }[mesa.estado] ?? "cambió";
+  revertir.value = { codigo: mesa.codigo, nombre: mesa.nombre, texto, estadoAnterior };
   temporizadorRevertir = setTimeout(() => (revertir.value = null), 5000);
 }
+
+// Con una hoja abierta la barra taparía sus botones, así que espera debajo. Y
+// si la hoja es la del pedido sin mesa, los cinco segundos cuentan desde que se
+// cierra: antes se gastaban mientras el mesero respondía.
+const hayHoja = computed(() => !!mesaAbierta.value || !!pedidoHuerfano.value || avisosAbiertos.value);
+watch(pedidoHuerfano, (p) => {
+  clearTimeout(temporizadorRevertir);
+  if (!p && revertir.value) temporizadorRevertir = setTimeout(() => (revertir.value = null), 5000);
+});
 
 async function aplicarReversion() {
   const r = revertir.value;
@@ -483,6 +511,8 @@ async function aplicar(codigo, estado, { ofrecerDeshacer = true } = {}) {
     if (ofrecerDeshacer) ofrecerRevertir(mesa, anterior);
   } catch {
     mesa.estado = anterior;
+    // Sin esto la ficha volvía sola a su color y parecía que nadie la tocó.
+    avisar(`No se pudo cambiar ${mesa.nombre}. Revise la conexión e intente de nuevo.`);
   } finally {
     enVuelo -= 1;
     version += 1;
@@ -494,11 +524,32 @@ function hacerPedido(mesa) {
   router.push({ name: "mesero-pedido", query: { mesa: mesa.codigo } });
 }
 
+// El estado en que está se lee como estado («Libre»); los otros dos, como lo
+// que harían («Apartar», «Ocupar»). Antes la mesa libre tenía «Liberar» en
+// negro, y lo más vistoso de la hoja era un botón que no hacía nada.
 const BOTONES_ESTADO = [
   { estado: "libre", texto: "Liberar" },
   { estado: "apartada", texto: "Apartar" },
   { estado: "ocupada", texto: "Ocupar" },
 ];
+
+/**
+ * Lo que casi seguro viene a hacer el mesero según cómo está la mesa. Es el
+ * único botón lleno de la hoja; el resto sigue ahí, más callado:
+ *
+ * - si la mesa llama, responder (ese botón va en su propio recuadro);
+ * - si debe una cuenta y puede cobrarla, cobrar;
+ * - si el local usa pedido directo y la mesa está sin cuenta, habilitarla;
+ * - si no, tomarle el pedido.
+ */
+const accionPrincipal = computed(() => {
+  const m = mesaAbierta.value;
+  if (!m) return null;
+  if (puedeAtender.value && m.llamado && (esperando(m.llamado) || loLlevoYo(m))) return "llamado";
+  if (m.cuenta_id && puedeCobrar.value) return "cuenta";
+  if (pedidoDirecto.value && puedePedidos.value && !m.pedido_habilitado && !m.cuenta_id) return "habilitar";
+  return "pedido";
+});
 
 /** Los tres, siempre, en cualquier estado: el mesero decide (SPEC-012). */
 function ponerEstado(mesa, estado) {
@@ -508,27 +559,10 @@ function ponerEstado(mesa, estado) {
 
 /* --- Hojas ------------------------------------------------------------------ */
 
-// Mientras una hoja está abierta la página de atrás no se desplaza con el
-// dedo (en iPhone se iba el salón entero por debajo).
-let bloqueada = false;
-watch([codigoAbierto, pedidoHuerfano, avisosAbiertos], ([codigo, huerfano, avisos]) => {
-  const abierta = !!codigo || !!huerfano || avisos;
-  if (abierta && !bloqueada) bloquearScroll();
-  if (!abierta && bloqueada) liberarScroll();
-  bloqueada = abierta;
-});
-
 // Si la mesa abierta desaparece del salón (la desactivaron), la hoja se va.
 watch(mesaAbierta, (m) => {
   if (!m && codigoAbierto.value) codigoAbierto.value = null;
 });
-
-function alTeclado(e) {
-  if (e.key !== "Escape") return;
-  codigoAbierto.value = null;
-  pedidoHuerfano.value = null;
-  avisosAbiertos.value = false;
-}
 
 let reloj = null;
 let sondeo = null;
@@ -542,7 +576,6 @@ onMounted(() => {
     if (!document.hidden) cargar();
   }, 8000);
   document.addEventListener("visibilitychange", alVolver);
-  document.addEventListener("keydown", alTeclado);
   window.addEventListener("menuflow:llamado-nuevo", cargar);
   window.addEventListener("menuflow:salon-cambio", cargar);
   window.addEventListener("menuflow:llamado", alCambiarLlamado);
@@ -552,11 +585,9 @@ onUnmounted(() => {
   clearInterval(sondeo);
   clearTimeout(temporizadorRevertir);
   document.removeEventListener("visibilitychange", alVolver);
-  document.removeEventListener("keydown", alTeclado);
   window.removeEventListener("menuflow:llamado-nuevo", cargar);
   window.removeEventListener("menuflow:salon-cambio", cargar);
   window.removeEventListener("menuflow:llamado", alCambiarLlamado);
-  if (bloqueada) liberarScroll();
 });
 </script>
 
@@ -566,9 +597,9 @@ onUnmounted(() => {
       <!-- La tarjeta de avisos es grande: en la cabecera va solo su botón,
            y la tarjeta se abre en una hoja. -->
       <button
-        @click="avisosAbiertos = true"
+        v-if="puedeAtender" @click="avisosAbiertos = true"
         aria-label="Avisos en este teléfono" title="Avisos en este teléfono"
-        class="pulsa grid size-11 cursor-pointer place-items-center rounded-full bg-black/5 text-panel-marca"
+        class="aj-pulsa grid size-11 place-items-center rounded-full bg-black/5 text-panel-marca"
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
@@ -579,44 +610,55 @@ onUnmounted(() => {
     </template>
 
     <!-- Cabecera translúcida: resumen y filtro por zona se quedan a mano
-         mientras el salón pasa por debajo. Va pegada justo bajo la barra del
-         marco (≈69 px: 44 del botón + 24 de relleno + 1 de borde). -->
-    <div class="vidrio sticky top-[68px] z-30 -mx-5 -mt-3 mb-5 border-b border-black/6 px-5 pt-3 pb-3">
-      <div class="flex flex-wrap gap-2" aria-label="Resumen del salón">
-        <span
+         mientras el salón pasa por debajo, pegados a la barra del marco. -->
+    <div class="in-vidrio sticky top-(--marco-cabecera) z-30 -mx-4 -mt-4 mb-4 flex flex-col gap-x-5 gap-y-2.5 px-4 py-3 shadow-[0_1px_0_rgb(0_0_0/0.07)] sm:-mx-5 sm:-mt-5 sm:mb-5 sm:px-5 lg:-mx-6 lg:px-6 xl:flex-row-reverse xl:items-center xl:justify-between">
+      <!-- Son cifras, no botones: sin recuadro para que nadie las toque. -->
+      <ul class="flex flex-none flex-wrap gap-x-3 gap-y-1 sm:gap-x-4" aria-label="Resumen del salón">
+        <li
           v-for="r in resumen" :key="r.estado"
-          class="inline-flex min-h-8 items-center gap-2 rounded-full bg-white px-3 text-[13px] font-bold text-panel-tinta ring-1 ring-black/7"
+          class="inline-flex items-center gap-1.5 text-[13px] font-bold whitespace-nowrap sm:text-[15px]"
+          :class="r.estado === 'llamando' ? 'text-alerta' : ''"
         >
-          <span class="size-2.5 rounded-full" :class="estilo(r.estado).punto"></span>
+          <span class="size-2.5 rounded-full" :class="r.estado === 'ocupada' ? 'bg-panel-marca' : r.estado === 'libre' ? 'bg-white ring-2 ring-emerald-600 ring-inset' : estilo(r.estado).punto" aria-hidden="true"></span>
           {{ r.texto }}
-        </span>
-      </div>
+        </li>
+      </ul>
 
       <!-- Filtro segmentado. Si las zonas no caben se desplaza de lado DENTRO
-           de sí mismo: la página nunca. -->
+           de sí mismo: la página nunca. El borde derecho se desvanece para
+           que se note que hay más. -->
       <div
         v-if="zonas.length > 1"
-        class="segmentado mt-3 flex gap-1 overflow-x-auto rounded-[14px] bg-black/6 p-1"
-        role="tablist" aria-label="Zonas"
+        class="segmentado -mx-4 flex min-w-0 gap-1 overflow-x-auto px-4 sm:mx-0 sm:px-0"
+        role="group" aria-label="Zonas"
       >
-        <button
-          v-for="f in filtros" :key="f.id"
-          role="tab" :aria-selected="filtro === f.id"
-          @click="filtro = f.id"
-          class="pulsa min-h-11 flex-none cursor-pointer rounded-[10px] px-3.5 text-[14px] font-bold whitespace-nowrap text-panel-tinta"
-          :class="filtro === f.id ? 'bg-white shadow-[0_1px_3px_rgba(0,0,0,.12)]' : 'bg-transparent'"
-        >{{ f.nombre }} <span class="font-semibold opacity-55">{{ f.n }}</span></button>
+        <div class="flex min-w-max gap-1 rounded-[14px] bg-black/6 p-1">
+          <button
+            v-for="f in filtros" :key="f.id"
+            :aria-pressed="filtroActivo === f.id"
+            @click="filtro = f.id"
+            class="aj-pulsa min-h-11 flex-none rounded-[10px] px-3.5 text-[15px] font-bold whitespace-nowrap"
+            :class="filtroActivo === f.id ? 'bg-white shadow-[0_1px_3px_rgba(0,0,0,.14)]' : 'bg-transparent'"
+          >{{ f.nombre }} <span class="font-semibold text-ajustes-texto-2">{{ f.n }}</span></button>
+        </div>
       </div>
     </div>
 
-    <p v-if="cargando" class="py-14 text-center text-panel-tinta/50">Cargando el salón…</p>
+    <!-- Al cargar se ve la forma de lo que viene, no una pantalla en blanco -->
+    <div v-if="cargando" class="rejilla" role="status" aria-label="Cargando el salón">
+      <div v-for="i in 9" :key="i" class="h-[88px] animate-pulse rounded-2xl bg-white/70"></div>
+    </div>
 
-    <p
-      v-else-if="mesas.length === 0"
-      class="rounded-3xl border-2 border-dashed border-black/10 py-14 text-center text-[14px] font-medium text-panel-tinta/45"
-    >
-      No hay mesas configuradas todavía.
-    </p>
+    <div v-else-if="sinConexion" role="alert" class="in-vacio">
+      <p class="text-[17px] font-bold text-panel-tinta">No se pudo cargar el salón</p>
+      <p class="mt-1">Revise la conexión. Se vuelve a intentar solo cada pocos segundos.</p>
+      <button @click="cargar" class="aj-boton mt-4">Intentar ahora</button>
+    </div>
+
+    <div v-else-if="mesas.length === 0 && !domicilios.length" class="in-vacio">
+      <p class="text-[17px] font-bold text-panel-tinta">Todavía no hay mesas</p>
+      <p class="mt-1">Se crean en Ajustes, en «Zonas y mesas».</p>
+    </div>
 
     <div v-else class="flex flex-col gap-7">
       <!-- Llamados: lo urgente primero, encima de todas las zonas (y de todo
@@ -629,8 +671,8 @@ onUnmounted(() => {
           v-for="m in llamados" :key="m.llamado.id"
           class="flex flex-wrap items-center gap-3 rounded-[18px] bg-white p-3.5 sm:gap-3.5 sm:px-4"
           :class="esperando(m.llamado)
-            ? 'shadow-[0_0_0_2px_#B00020,0_8px_24px_rgba(176,0,32,.12)]'
-            : 'shadow-[0_0_0_1.5px_#047857]'"
+            ? 'shadow-[0_0_0_2px_var(--color-alerta),0_8px_24px_rgba(176,0,32,.12)]'
+            : 'shadow-[0_0_0_1.5px_var(--color-emerald-700)]'"
         >
           <span
             class="grid size-10 flex-none place-items-center rounded-xl text-white"
@@ -642,30 +684,30 @@ onUnmounted(() => {
           </span>
           <span class="min-w-0 flex-1 basis-40">
             <span class="block text-[17px] leading-tight font-extrabold text-panel-tinta">{{ tituloLlamado(m) }}</span>
-            <span class="mt-0.5 block text-[14px] text-panel-tinta/65">{{ detalleLlamado(m) }}</span>
+            <span class="mt-0.5 block text-[14px] text-ajustes-texto-2">{{ detalleLlamado(m) }}</span>
           </span>
           <button
             v-if="puedeAtender && esperando(m.llamado)"
             @click="responder(m, irEnCamino)"
-            class="pulsa min-h-11 w-full flex-none cursor-pointer rounded-xl bg-alerta px-5 font-extrabold text-white sm:w-auto"
+            class="aj-pulsa min-h-12 w-full flex-none rounded-xl bg-alerta px-5 text-[16px] font-extrabold text-white sm:w-auto"
           >Voy en camino</button>
           <button
             v-else-if="puedeAtender && loLlevoYo(m)"
             @click="responder(m, cerrarLlamado)"
-            class="pulsa min-h-11 w-full flex-none cursor-pointer rounded-xl bg-panel-marca px-5 font-extrabold text-white sm:w-auto"
+            class="aj-pulsa min-h-12 w-full flex-none rounded-xl bg-panel-marca px-5 text-[16px] font-extrabold text-white sm:w-auto"
           >Ya los atendí</button>
         </div>
       </TransitionGroup>
 
       <section v-for="z in zonasVisibles" :key="z.id" :aria-label="z.nombre">
         <div class="mx-0.5 mb-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 class="text-[22px] leading-tight font-extrabold tracking-[-0.01em] text-panel-tinta">{{ z.nombre }}</h2>
-          <span class="text-[14px] font-semibold text-panel-tinta/55">
+          <h2 class="in-titulo">{{ z.nombre }}</h2>
+          <span class="text-[14px] font-semibold text-ajustes-texto-2">
             {{ libresDe(z) }} {{ libresDe(z) === 1 ? "libre" : "libres" }} de {{ z.mesas.length }}
           </span>
         </div>
 
-        <p v-if="!z.mesas.length" class="rounded-2xl border border-dashed border-black/12 px-4 py-5 text-[14px] text-panel-tinta/45">
+        <p v-if="!z.mesas.length" class="rounded-2xl border border-dashed border-black/12 px-4 py-5 text-[14px] text-ajustes-texto-2">
           Esta zona no tiene mesas activas.
         </p>
 
@@ -674,25 +716,27 @@ onUnmounted(() => {
             v-for="m in z.mesas" :key="m.codigo"
             @click="codigoAbierto = m.codigo"
             :aria-label="descripcionDe(m)"
-            class="ficha pulsa cursor-pointer"
+            class="ficha aj-pulsa"
             :class="[estilo(estadoVisible(m)).ficha, { llama: estadoVisible(m) === 'llamando' }]"
           >
-            <span class="max-w-full text-[20px] leading-[1.1] font-extrabold tracking-[-0.01em] break-words">{{ nombreCorto(m.nombre) }}</span>
-            <span class="inline-flex items-center gap-1.5 text-[13px] leading-tight font-extrabold">
-              <span class="size-2 flex-none rounded-full" :class="estilo(estadoVisible(m)).punto"></span>
+            <span class="max-w-full text-[21px] leading-[1.1] font-extrabold tracking-[-0.02em] break-words">{{ nombreCorto(m) }}</span>
+            <span class="inline-flex items-center gap-1.5 text-[14px] leading-tight font-bold">
+              <span class="size-2 flex-none rounded-full" :class="estilo(estadoVisible(m)).punto" aria-hidden="true"></span>
               {{ estilo(estadoVisible(m)).etiqueta }}
             </span>
             <!-- De quién es la mesa: se lee al pasar, sin abrirla -->
-            <span v-if="m.mesero" class="flex max-w-full items-center gap-1 text-[13px] leading-tight font-bold">
+            <span v-if="m.mesero" class="flex max-w-full items-center gap-1 text-[13px] leading-tight font-semibold">
               <svg class="flex-none" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4.5 20.5c1-4 4-6 7.5-6s6.5 2 7.5 6" /></svg>
-              <span class="truncate">{{ soyYo(m.mesero) ? "Tú" : m.mesero.nombre }}</span>
+              <span class="truncate" :class="{ 'font-extrabold': soyYo(m.mesero) }">{{ soyYo(m.mesero) ? "Usted" : m.mesero.nombre }}</span>
             </span>
-            <!-- Mesa habilitada: lo dice con palabras; el borde solo la acompaña -->
-            <span
-              v-if="m.pedido_habilitado"
-              class="max-w-full rounded-full px-2 py-[3px] text-[12px] leading-tight font-extrabold ring-[1.5px] ring-current ring-inset"
-            >Puede pedir</span>
-            <span v-if="pieDe(m)" class="mt-auto text-[12px] font-semibold opacity-70">{{ pieDe(m) }}</span>
+            <!-- Mesa habilitada: lo dice con palabras; el dibujo solo acompaña -->
+            <span v-if="m.pedido_habilitado" class="flex max-w-full items-center gap-1 text-[13px] leading-tight font-semibold">
+              <svg class="hidden flex-none sm:block" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.500" width="12" height="19" rx="2.500" /><path d="M11 18h2" /></svg>
+              Puede pedir
+            </span>
+            <span v-if="pieDe(m).length" class="mt-auto flex flex-wrap gap-x-2.5 text-[13px] leading-tight font-semibold tabular-nums opacity-85">
+              <span v-for="parte in pieDe(m)" :key="parte">{{ parte }}</span>
+            </span>
           </button>
         </div>
       </section>
@@ -703,8 +747,8 @@ onUnmounted(() => {
            no debería quedarse sin dónde ponerlos. -->
       <section v-if="domicilios.length" aria-label="Domicilios">
         <div class="mx-0.5 mb-2.5 flex items-center gap-2.5">
-          <h2 class="text-[22px] leading-tight font-extrabold tracking-[-0.01em] text-panel-tinta">Domicilios</h2>
-          <span class="rounded-full bg-panel-marca px-2.5 py-0.5 text-[12px] font-bold text-white">
+          <h2 class="in-titulo">Domicilios</h2>
+          <span class="rounded-full bg-panel-marca px-2.5 py-0.5 text-[13px] font-bold text-white">
             {{ domicilios.length }}
           </span>
         </div>
@@ -722,7 +766,7 @@ onUnmounted(() => {
                 <strong class="line-clamp-2 block text-[16px] leading-snug font-bold text-panel-tinta">
                   {{ d.cliente || "Sin nombre" }}
                 </strong>
-                <p class="mt-0.5 text-[12px] font-semibold text-panel-tinta/50">
+                <p class="mt-0.5 text-[14px] text-ajustes-texto-2">
                   Pedido #{{ d.pedido_id }} · hace {{ minutosDeDomicilio(d.creado) }} min
                 </p>
               </div>
@@ -734,8 +778,8 @@ onUnmounted(() => {
             <!-- Cobrado y entregado son independientes: quien reparte necesita
                  saber de un vistazo si este ya está pago o si cobra al llegar. -->
             <p
-              class="mt-2.5 inline-block rounded-full px-3 py-1 text-[11px] font-bold tracking-[0.08em] uppercase"
-              :class="d.cobrada ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-900'"
+              class="mt-2.5 inline-block rounded-full px-3 py-1 text-[13px] font-bold"
+              :class="d.cobrada ? 'bg-emerald-700 text-white' : 'bg-amber-100 text-amber-900'"
             >
               {{ d.cobrada ? "Pagado" : "Cobrar al entregar" }}
             </p>
@@ -744,11 +788,11 @@ onUnmounted(() => {
               <button
                 v-if="!d.cobrada && puedeCobrar"
                 @click="router.push({ name: 'mesero-cuentas' })"
-                class="pulsa min-h-12 flex-1 cursor-pointer rounded-xl bg-black/5 text-[14px] font-bold text-panel-marca"
+                class="aj-boton-suave min-h-12 flex-1"
               >Cobrar</button>
               <button
                 @click="entregar(d)"
-                class="pulsa min-h-12 flex-1 cursor-pointer rounded-xl bg-panel-marca text-[14px] font-bold text-white"
+                class="aj-boton min-h-12 flex-1"
               >Marcar entregado</button>
             </div>
           </article>
@@ -757,251 +801,195 @@ onUnmounted(() => {
     </div>
 
     <!-- ===== Hoja de la mesa: sube desde abajo y se va por el mismo camino =====
-         Tres botones de estado, siempre los tres, en cualquier estado: el
-         mesero decide, el sistema no le cierra puertas. -->
-    <Transition name="velo">
-      <div v-if="mesaAbierta" class="fixed inset-0 z-50 bg-[rgba(20,24,20,.32)]" @click="codigoAbierto = null"></div>
-    </Transition>
-    <Transition name="hoja">
-      <div
-        v-if="mesaAbierta"
-        role="dialog" aria-modal="true" :aria-label="mesaAbierta.nombre"
-        class="fixed inset-x-0 bottom-0 z-50 mx-auto max-h-[90dvh] w-full max-w-[520px] overflow-y-auto rounded-t-3xl bg-white px-5 pt-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-[0_-10px_40px_rgba(0,0,0,.18)]"
-      >
-        <div class="mx-auto mb-3.5 h-[5px] w-10 rounded-full bg-black/15" aria-hidden="true"></div>
-
-        <div class="mb-1 flex items-center gap-3">
-          <h2 class="min-w-0 flex-1 text-[26px] leading-tight font-extrabold tracking-[-0.02em] text-panel-tinta">
-            {{ mesaAbierta.nombre }}
-          </h2>
-          <span
-            class="inline-flex flex-none items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-extrabold"
-            :class="estilo(estadoVisible(mesaAbierta)).ficha"
-          >
-            <span class="size-2 rounded-full" :class="estilo(estadoVisible(mesaAbierta)).punto"></span>
-            {{ estilo(estadoVisible(mesaAbierta)).etiqueta }}
-          </span>
-        </div>
-        <p class="mb-4 text-[15px] text-panel-tinta/65">
-          {{ mesaAbierta.zona_nombre }}
-          <template v-if="mesaAbierta.estado !== 'libre' && tiempoLegible(mesaAbierta.estado_desde)">
-            · hace {{ tiempoLegible(mesaAbierta.estado_desde) }}
-          </template>
-          <template v-if="mesaAbierta.cuenta_total > 0"> · va {{ moneda.format(mesaAbierta.cuenta_total) }}</template>
-        </p>
-
-        <!-- De quién es la mesa y, si es de otro, cómo pasarla a mi nombre -->
-        <div class="mb-3 flex min-h-[52px] flex-wrap items-center gap-x-3 gap-y-1 rounded-[14px] bg-black/4 py-1 pr-1 pl-4">
-          <span class="min-w-0 flex-1 basis-36 py-1.5 text-[15px] leading-snug font-bold text-panel-tinta">
-            <template v-if="!mesaAbierta.mesero">Todavía sin mesero</template>
-            <template v-else-if="soyYo(mesaAbierta.mesero)">La atiendes tú</template>
-            <template v-else>La atiende {{ mesaAbierta.mesero.nombre }}</template>
-          </span>
-          <button
-            v-if="puedePedidos && mesaAbierta.mesero && !soyYo(mesaAbierta.mesero)"
-            @click="tomar(mesaAbierta)"
-            class="pulsa min-h-11 flex-none cursor-pointer rounded-[11px] bg-white px-4 text-[14px] font-extrabold text-panel-marca shadow-[0_1px_3px_rgba(0,0,0,.14)]"
-          >Tomar esta mesa</button>
-        </div>
-
-        <!-- El llamado de la mesa, si lo hay: responderlo es un toque -->
-        <div
-          v-if="mesaAbierta.llamado"
-          class="mb-3 rounded-2xl p-3.5 ring-2"
-          :class="esperando(mesaAbierta.llamado) ? 'bg-alerta/6 ring-alerta' : 'bg-emerald-50 ring-emerald-700'"
+         De arriba abajo: qué pasa, lo que toca hacer (un solo botón lleno),
+         lo demás y, al final, el estado. Los tres estados están siempre, en
+         cualquier caso: el mesero decide, el sistema no le cierra puertas. -->
+    <HojaInterna
+      :abierta="!!mesaAbierta" :titulo="mesaAbierta?.nombre ?? ''" ancho="max-w-[520px]" abajo
+      @cerrar="codigoAbierto = null"
+    >
+      <template #detalle>
+        {{ mesaAbierta.zona_nombre }}
+        <template v-if="mesaAbierta.estado !== 'libre' && tiempoLegible(mesaAbierta.estado_desde)">
+          · hace {{ tiempoLegible(mesaAbierta.estado_desde) }}
+        </template>
+        <template v-if="soyYo(mesaAbierta.mesero)"> · la atiende usted</template>
+        <template v-else-if="!mesaAbierta.mesero && mesaAbierta.estado !== 'libre'"> · sin mesero</template>
+      </template>
+      <template #estado>
+        <span
+          class="mt-1.5 inline-flex flex-none items-center gap-1.5 rounded-full px-3 py-1.5 text-[14px] leading-tight font-bold"
+          :class="estilo(estadoVisible(mesaAbierta)).ficha"
         >
-          <span
-            class="block text-[17px] leading-tight font-extrabold"
-            :class="esperando(mesaAbierta.llamado) ? 'text-alerta' : 'text-emerald-900'"
-          >{{ tituloLlamado(mesaAbierta) }}</span>
-          <span class="mt-0.5 block text-[14px] text-panel-tinta/70 first-letter:uppercase">
-            {{ paraQuien(mesaAbierta) }} · {{ haceCuanto(mesaAbierta.llamado.creado) }}
-          </span>
-          <div
-            v-if="puedeAtender && (esperando(mesaAbierta.llamado) || loLlevoYo(mesaAbierta))"
-            class="mt-3 flex flex-wrap gap-2"
-          >
-            <button
-              v-if="esperando(mesaAbierta.llamado)"
-              @click="responder(mesaAbierta, irEnCamino)"
-              class="pulsa min-h-12 flex-1 basis-36 cursor-pointer rounded-xl bg-alerta px-4 text-[15px] font-extrabold text-white"
-            >Voy en camino</button>
-            <button
-              @click="responder(mesaAbierta, cerrarLlamado)"
-              class="pulsa min-h-12 flex-1 basis-36 cursor-pointer rounded-xl px-4 text-[15px] font-extrabold"
-              :class="esperando(mesaAbierta.llamado) ? 'bg-white text-panel-tinta ring-1 ring-black/15' : 'bg-panel-marca text-white'"
-            >Ya los atendí</button>
-          </div>
-        </div>
+          <span class="size-2 rounded-full" :class="estilo(estadoVisible(mesaAbierta)).punto" aria-hidden="true"></span>
+          {{ estilo(estadoVisible(mesaAbierta)).etiqueta }}
+        </span>
+      </template>
 
-        <!-- Pedido directo (SPEC-028 §C): solo si el local lo tiene encendido -->
-        <div v-if="pedidoDirecto && puedePedidos" class="mb-3">
+      <!-- Si la mesa es de otro: de quién, y cómo pasarla a mi nombre -->
+      <div
+        v-if="mesaAbierta.mesero && !soyYo(mesaAbierta.mesero)"
+        class="mb-3 flex min-h-[52px] flex-wrap items-center gap-x-3 rounded-[14px] bg-ajustes-chip py-1 pr-1 pl-4"
+      >
+        <span class="min-w-0 flex-1 basis-24 py-1.5 text-[15px] leading-snug font-semibold">La atiende {{ mesaAbierta.mesero.nombre }}</span>
+        <button
+          v-if="puedePedidos" @click="tomar(mesaAbierta)"
+          class="aj-pulsa min-h-11 flex-none rounded-[11px] bg-white px-4 text-[15px] font-bold text-panel-marca shadow-[0_1px_3px_rgba(0,0,0,.14)]"
+        >Tomar esta mesa</button>
+      </div>
+
+      <!-- El llamado de la mesa, si lo hay: responderlo es un toque -->
+      <div
+        v-if="mesaAbierta.llamado"
+        class="mb-3 rounded-2xl p-3.5"
+        :class="esperando(mesaAbierta.llamado) ? 'bg-alerta/8' : 'bg-emerald-50'"
+      >
+        <span
+          class="block text-[17px] leading-tight font-extrabold"
+          :class="esperando(mesaAbierta.llamado) ? 'text-alerta' : 'text-emerald-900'"
+        >{{ tituloLlamado(mesaAbierta) }}</span>
+        <span class="mt-0.5 block text-[15px] text-ajustes-texto-2 first-letter:uppercase">
+          {{ paraQuien(mesaAbierta) }} · {{ haceCuanto(mesaAbierta.llamado.creado) }}
+        </span>
+        <div v-if="accionPrincipal === 'llamado'" class="mt-3 flex flex-wrap gap-2">
           <button
-            v-if="!mesaAbierta.pedido_habilitado"
-            @click="cambiarPedidoDirecto(mesaAbierta, true)"
-            class="pulsa min-h-[56px] w-full cursor-pointer rounded-[14px] bg-emerald-50 px-4 py-2.5 text-[16px] leading-tight font-extrabold text-panel-marca ring-2 ring-panel-marca ring-inset"
-          >Habilitar mesa para hacer pedido automático</button>
-          <div v-else class="rounded-2xl bg-emerald-50 p-3.5 ring-1 ring-emerald-700/40">
-            <p role="status" class="text-[15px] leading-snug font-extrabold text-emerald-900">Esta mesa puede pedir desde su celular</p>
-            <p class="mt-0.5 text-[14px] leading-snug text-panel-tinta/75">
-              El pedido llega directo a cocina y te avisamos. Se cierra solo al cobrar o liberar la mesa.
-            </p>
-            <button
-              @click="cambiarPedidoDirecto(mesaAbierta, false)"
-              class="pulsa mt-3 min-h-11 w-full cursor-pointer rounded-xl bg-white px-4 text-[15px] font-extrabold text-panel-tinta ring-1 ring-black/15"
-            >Quitar pedido automático</button>
-          </div>
+            v-if="esperando(mesaAbierta.llamado)"
+            @click="responder(mesaAbierta, irEnCamino)"
+            class="aj-pulsa min-h-14 flex-[2] basis-40 rounded-[14px] bg-alerta px-4 text-[17px] font-extrabold text-white"
+          >Voy en camino</button>
+          <button
+            @click="responder(mesaAbierta, cerrarLlamado)"
+            class="aj-pulsa min-h-14 flex-1 basis-32 rounded-[14px] px-3"
+            :class="esperando(mesaAbierta.llamado) ? 'bg-white text-[15px] font-bold' : 'bg-panel-marca text-[17px] font-extrabold text-white'"
+          >Ya los atendí</button>
         </div>
+      </div>
 
-        <div v-if="puedeCambiar" class="mb-2.5 grid grid-cols-3 gap-2">
+      <!-- La mesa ya puede pedir sola (SPEC-028 §C) -->
+      <div v-if="pedidoDirecto && mesaAbierta.pedido_habilitado" class="mb-3 rounded-2xl bg-ajustes-suave p-3.5">
+        <p role="status" class="text-[16px] leading-snug font-bold text-panel-marca">Esta mesa puede pedir desde su celular</p>
+        <p class="mt-0.5 text-[14px] leading-snug text-ajustes-texto-2">
+          El pedido llega directo a cocina y a usted le avisamos. Se cierra solo al cobrar o liberar la mesa.
+        </p>
+        <button
+          v-if="puedePedidos" @click="cambiarPedidoDirecto(mesaAbierta, false)"
+          class="aj-pulsa -mb-1.5 -ml-3 min-h-11 rounded-xl px-3 text-[15px] font-bold text-panel-marca underline decoration-panel-marca/40 underline-offset-4"
+        >Quitar pedido automático</button>
+      </div>
+
+      <!-- Lo que se hace con la mesa. Lleno solo lo que toca ahora. -->
+      <div class="grid grid-cols-2 gap-2">
+        <button
+          v-if="mesaAbierta.cuenta_id && puedeVerCuentas"
+          @click="router.push({ name: 'mesero-cuentas', query: { cuenta: mesaAbierta.cuenta_id } })"
+          class="min-h-14 text-[17px]"
+          :class="[accionPrincipal === 'cuenta' ? 'aj-boton order-1' : 'aj-boton-suave order-2', { 'col-span-2': accionPrincipal !== 'llamado' }]"
+        >{{ puedeCobrar ? "Cobrar" : "Ver cuenta" }} {{ moneda.format(mesaAbierta.cuenta_total) }}</button>
+
+        <button
+          v-if="pedidoDirecto && puedePedidos && !mesaAbierta.pedido_habilitado"
+          @click="cambiarPedidoDirecto(mesaAbierta, true)"
+          class="col-span-2 min-h-14 py-2 text-[17px] leading-tight whitespace-normal"
+          :class="accionPrincipal === 'habilitar' ? 'aj-boton order-1' : 'aj-boton-suave order-3'"
+        >Habilitar mesa para hacer pedido automático</button>
+
+        <button
+          v-if="puedePedidos"
+          @click="hacerPedido(mesaAbierta)"
+          class="min-h-14 text-[17px]"
+          :class="[accionPrincipal === 'pedido' ? 'aj-boton order-1' : 'aj-boton-suave order-2', { 'col-span-2': accionPrincipal !== 'llamado' || !mesaAbierta.cuenta_id }]"
+        >Hacer pedido</button>
+      </div>
+
+      <div v-if="puedeCambiar" class="mt-4 border-t border-ajustes-separador pt-3.5">
+        <p id="estado-mesa" class="mb-2 text-[14px] font-semibold text-ajustes-texto-2">Estado de la mesa</p>
+        <div class="in-segmentos" role="group" aria-labelledby="estado-mesa">
           <button
             v-for="b in BOTONES_ESTADO" :key="b.estado"
             @click="ponerEstado(mesaAbierta, b.estado)"
             :aria-pressed="mesaAbierta.estado === b.estado"
-            class="pulsa min-h-[50px] cursor-pointer rounded-[14px] font-extrabold"
-            :class="mesaAbierta.estado === b.estado ? 'bg-panel-tinta text-white' : 'bg-black/5 text-panel-tinta'"
-          >{{ b.texto }}</button>
-        </div>
-
-        <div class="grid gap-2">
-          <button
-            v-if="mesaAbierta.cuenta_id && puedeVerCuentas"
-            @click="router.push({ name: 'mesero-cuentas' })"
-            class="pulsa min-h-[50px] cursor-pointer rounded-[14px] bg-panel-marca text-[16px] font-extrabold text-white"
-          >{{ puedeCobrar ? "Cobrar" : "Ver cuenta" }} {{ moneda.format(mesaAbierta.cuenta_total) }}</button>
-
-          <button
-            @click="hacerPedido(mesaAbierta)"
-            class="pulsa min-h-[50px] cursor-pointer rounded-[14px] text-[16px] font-extrabold"
-            :class="mesaAbierta.cuenta_id ? 'bg-black/5 text-panel-marca' : 'bg-panel-marca text-white'"
-          >Hacer pedido</button>
-
-          <button
-            @click="codigoAbierto = null"
-            class="min-h-11 cursor-pointer text-[15px] font-semibold text-panel-tinta/55"
-          >Cerrar</button>
+            :class="mesaAbierta.estado === b.estado ? '' : 'text-panel-marca'"
+          >{{ mesaAbierta.estado === b.estado ? estilo(b.estado).etiqueta : b.texto }}</button>
         </div>
       </div>
-    </Transition>
+    </HojaInterna>
 
     <!-- La mesa YA quedó libre; esto no bloquea nada, solo evita que el
          pedido se quede apuntando a una mesa donde ahora hay otra gente
          (SPEC-011). "Se queda" es un toque. -->
-    <Transition name="velo">
-      <div v-if="pedidoHuerfano" class="fixed inset-0 z-50 bg-[rgba(20,24,20,.32)]" @click="pedidoHuerfano = null"></div>
-    </Transition>
-    <Transition name="hoja">
-      <div
-        v-if="pedidoHuerfano"
-        role="dialog" aria-modal="true" :aria-label="`${pedidoHuerfano.mesa.nombre} quedó libre`"
-        class="fixed inset-x-0 bottom-0 z-50 mx-auto max-h-[90dvh] w-full max-w-[520px] overflow-y-auto rounded-t-3xl bg-white px-5 pt-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-[0_-10px_40px_rgba(0,0,0,.18)]"
-      >
-        <div class="mx-auto mb-3.5 h-[5px] w-10 rounded-full bg-black/15" aria-hidden="true"></div>
-        <h2 class="text-[24px] leading-tight font-extrabold tracking-[-0.02em] text-panel-tinta">
-          {{ pedidoHuerfano.mesa.nombre }} quedó libre
-        </h2>
-        <p class="mt-1.5 text-[15px] leading-snug text-panel-tinta/65">
-          {{ pedidoHuerfano.pedidos.length === 1
-            ? "Todavía hay un pedido en cocina para esa mesa."
-            : `Todavía hay ${pedidoHuerfano.pedidos.length} pedidos en cocina para esa mesa.` }}
-          ¿A dónde va?
+    <HojaInterna
+      :abierta="!!pedidoHuerfano" :titulo="`${pedidoHuerfano?.mesa.nombre} quedó libre`" ancho="max-w-[520px]" abajo
+      @cerrar="pedidoHuerfano = null"
+    >
+      <template #detalle>
+        {{ pedidoHuerfano.pedidos.length === 1
+          ? "Todavía hay un pedido en curso para esa mesa."
+          : `Todavía hay ${pedidoHuerfano.pedidos.length} pedidos en curso para esa mesa.` }}
+        ¿A dónde va?
+      </template>
+
+      <div v-for="p in pedidoHuerfano.pedidos" :key="p.id" class="border-t border-ajustes-separador py-4 first:border-0 first:pt-1">
+        <p class="mb-2.5 text-[15px] font-semibold text-ajustes-texto-2">
+          Pedido #{{ p.id }}, {{ p.detalles.length }}
+          {{ p.detalles.length === 1 ? "plato" : "platos" }}
         </p>
-
-        <div v-for="p in pedidoHuerfano.pedidos" :key="p.id" class="mt-4 border-t border-black/8 pt-4">
-          <p class="mb-2.5 text-[14px] font-semibold text-panel-tinta/60">
-            Pedido #{{ p.id }} — {{ p.detalles.length }}
-            {{ p.detalles.length === 1 ? "plato" : "platos" }}
-          </p>
-          <div class="grid grid-cols-1 gap-2">
-            <button
-              @click="reubicar(p, { esDomicilio: true })"
-              class="pulsa min-h-[50px] cursor-pointer rounded-[14px] bg-panel-marca text-[15px] font-extrabold text-white"
-            >Pásalo a domicilio</button>
-            <select
-              @change="reubicar(p, { mesa: $event.target.value })"
-              class="min-h-[50px] cursor-pointer rounded-[14px] border-0 bg-black/5 px-4 text-[15px] font-bold text-panel-marca"
-            >
-              <option value="">Muévelo a otra mesa…</option>
-              <optgroup v-for="z in zonas" :key="z.id" :label="z.nombre">
-                <option
-                  v-for="m in z.mesas.filter((x) => x.codigo !== pedidoHuerfano.mesa.codigo)"
-                  :key="m.codigo" :value="m.codigo"
-                >{{ m.nombre }}</option>
-              </optgroup>
-            </select>
-          </div>
+        <div class="grid grid-cols-1 gap-2">
+          <select
+            @change="reubicar(p, { mesa: $event.target.value })" :aria-label="`Mover el pedido #${p.id} a otra mesa`"
+            class="aj-campo min-h-[50px] font-bold text-panel-marca"
+          >
+            <option value="">Moverlo a otra mesa…</option>
+            <optgroup v-for="z in zonas" :key="z.id" :label="z.nombre">
+              <option
+                v-for="m in z.mesas.filter((x) => x.codigo !== pedidoHuerfano.mesa.codigo)"
+                :key="m.codigo" :value="m.codigo"
+              >{{ m.nombre }}</option>
+            </optgroup>
+          </select>
+          <button @click="reubicar(p, { esDomicilio: true })" class="aj-boton-suave min-h-[50px]">Pasarlo a domicilio</button>
         </div>
-
-        <button
-          @click="pedidoHuerfano = null"
-          class="mt-4 min-h-11 w-full cursor-pointer text-[15px] font-semibold text-panel-tinta/55"
-        >Se queda donde está</button>
       </div>
-    </Transition>
+
+      <button @click="pedidoHuerfano = null" class="aj-boton-claro min-h-12 w-full">Se queda donde está</button>
+    </HojaInterna>
 
     <!-- Avisos en este teléfono (SPEC-027 §5) -->
-    <Transition name="velo">
-      <div v-if="avisosAbiertos" class="fixed inset-0 z-50 bg-[rgba(20,24,20,.32)]" @click="avisosAbiertos = false"></div>
-    </Transition>
-    <Transition name="hoja">
-      <div
-        v-if="avisosAbiertos"
-        role="dialog" aria-modal="true" aria-label="Avisos en este teléfono"
-        class="fixed inset-x-0 bottom-0 z-50 mx-auto max-h-[90dvh] w-full max-w-[520px] overflow-y-auto rounded-t-3xl bg-panel px-4 pt-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-[0_-10px_40px_rgba(0,0,0,.18)]"
-      >
-        <div class="mx-auto mb-3.5 h-[5px] w-10 rounded-full bg-black/15" aria-hidden="true"></div>
-        <AvisosTelefono />
-        <button
-          @click="avisosAbiertos = false"
-          class="mt-2 min-h-11 w-full cursor-pointer text-[15px] font-semibold text-panel-tinta/55"
-        >Cerrar</button>
-      </div>
-    </Transition>
+    <HojaInterna
+      :abierta="avisosAbiertos" titulo="Avisos en este teléfono" ancho="max-w-[520px]" abajo
+      detalle="Cuando una mesa lo llame, aunque la pantalla esté apagada."
+      @cerrar="avisosAbiertos = false"
+    >
+      <AvisosTelefono />
+    </HojaInterna>
 
     <!-- Deshacer, 5 s. No hay diálogo de confirmación a propósito: se actúa
          primero y se ofrece volver atrás (SPEC-012). A lo ancho abajo en el
          teléfono, donde está el pulgar; a la derecha desde tablet. -->
-    <Transition name="hoja">
+    <Transition name="deshacer">
       <div
-        v-if="revertir"
+        v-if="revertir && !hayHoja"
         role="status"
         class="fixed inset-x-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-3 rounded-2xl bg-panel-tinta px-4 py-3 text-white shadow-lg sm:inset-x-auto sm:right-4"
       >
-        <span class="min-w-0 flex-1 truncate text-[14px] font-semibold">{{ revertir.nombre }} actualizada</span>
+        <span class="min-w-0 flex-1 truncate text-[15px] font-semibold">{{ revertir.nombre }} {{ revertir.texto }}</span>
         <button
           @click="aplicarReversion"
-          class="pulsa min-h-11 flex-none cursor-pointer rounded-full bg-white/15 px-4 text-[13px] font-bold tracking-[0.06em] uppercase hover:bg-white/25"
-        >Revertir</button>
+          class="aj-pulsa min-h-11 flex-none rounded-full bg-white/15 px-4 text-[15px] font-bold hover:bg-white/25"
+        >Deshacer</button>
       </div>
     </Transition>
   </MarcoInterno>
 </template>
 
 <style scoped>
-/* Resorte amortiguado, sin rebote (SPEC-027 §7). Si el marco de Ajustes ya
-   definió `--ease-resorte` en la raíz se usa ese; si no, esta misma curva. */
-.hoja-enter-active,
-.aviso-enter-active {
-  --resorte: var(--ease-resorte, linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 20.5%, 1.043 24.6%, 1.035 29.3%, 1.007 41.5%, 0.998 51.8%, 1));
-}
-
-/* Material translúcido: el salón pasa por debajo de la cabecera. */
-.vidrio {
-  background: rgba(242, 242, 238, 0.78);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-}
-
-/* Todo botón responde al presionar (SPEC-027 §7). */
-.pulsa {
-  transition: transform 100ms ease-out, background-color 200ms, box-shadow 200ms;
-}
-.pulsa:active {
-  transform: scale(0.96);
-}
-
 .segmentado {
   scrollbar-width: none;
+}
+@media (max-width: 39.99rem) {
+  .segmentado {
+    -webkit-mask-image: linear-gradient(to left, transparent, #000 28px);
+    mask-image: linear-gradient(to left, transparent, #000 28px);
+  }
 }
 .segmentado::-webkit-scrollbar {
   display: none;
@@ -1042,33 +1030,18 @@ onUnmounted(() => {
   animation: llama 1.6s ease-in-out infinite;
 }
 @keyframes llama {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(176, 0, 32, 0), 0 0 0 2px #b00020; }
-  50% { box-shadow: 0 0 0 7px rgba(176, 0, 32, 0.16), 0 0 0 2px #b00020; }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(176, 0, 32, 0), 0 0 0 2px var(--color-alerta); }
+  50% { box-shadow: 0 0 0 7px rgba(176, 0, 32, 0.16), 0 0 0 2px var(--color-alerta); }
 }
 
-/* Hoja: entra y sale por el mismo camino, desde abajo. */
-.hoja-enter-active {
-  transition: transform 420ms var(--resorte), opacity 200ms ease-out;
-}
-.hoja-leave-active {
-  transition: transform 240ms ease-in, opacity 200ms ease-in;
-}
-.hoja-enter-from,
-.hoja-leave-to {
-  transform: translateY(40px);
-  opacity: 0;
-}
-.velo-enter-active,
-.velo-leave-active {
-  transition: opacity 200ms ease;
-}
-.velo-enter-from,
-.velo-leave-to {
-  opacity: 0;
-}
+/* «Deshacer» sube desde el borde de abajo y se va por ahí mismo. */
+.deshacer-enter-active { transition: transform 380ms var(--ease-resorte), opacity 200ms ease-out; }
+.deshacer-leave-active { transition: transform 200ms ease-in, opacity 200ms ease-in; }
+.deshacer-enter-from,
+.deshacer-leave-to { transform: translateY(24px); opacity: 0; }
 
 .aviso-enter-active {
-  transition: transform 420ms var(--resorte), opacity 200ms ease-out;
+  transition: transform 420ms var(--ease-resorte), opacity 200ms ease-out;
 }
 .aviso-leave-active {
   transition: opacity 180ms ease-in;
@@ -1086,23 +1059,12 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .llama {
     animation: none;
-    box-shadow: 0 0 0 3px #b00020;
+    box-shadow: 0 0 0 3px var(--color-alerta);
   }
-  .hoja-enter-from,
-  .hoja-leave-to,
+  .deshacer-enter-from,
+  .deshacer-leave-to,
   .aviso-enter-from {
     transform: none;
-  }
-  .pulsa:active {
-    transform: none;
-  }
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .vidrio {
-    background: #f2f2ee;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
 }
 </style>

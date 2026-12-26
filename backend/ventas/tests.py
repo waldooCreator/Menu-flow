@@ -31,6 +31,7 @@ from pedidos.firma import firmar_pedido
 from pedidos.models import Mesa, Pedido
 from ventas.models import Caja, CategoriaGasto, Cuenta, MovimientoCaja, Turno
 from nucleo.pruebas import con_rol
+from ventas.busqueda import con_diferencia
 from ventas.operaciones import (
     OperacionInvalida,
     abrir_turno,
@@ -1328,6 +1329,28 @@ class ActivosLiquidos(TransactionTestCase):
         retiro = self.efectivo.movimientos.get(concepto=MovimientoCaja.RETIRO_CIERRE)
         self.assertEqual(retiro.monto, 150_000)
         self.assertEqual(retiro.tipo, MovimientoCaja.EGRESO)
+
+    def test_retirar_al_cerrar_no_aparece_como_sobrante(self):
+        """
+        Contó 200, dejó 50 y retiró 150: cuadró. El historial decía «Sobró
+        150.000», porque restaba el retiro como si fuera un gasto del turno.
+        """
+        turno = self._turno_con_efectivo(200_000)
+        cerrar_turno(turno, efectivo_contado=200_000, autor=self.cajero, base_dejada=50_000)
+        turno.refresh_from_db()
+
+        self.assertEqual(cuadre_de(turno)["diferencia"], 0)
+        self.assertEqual(cuadre_de(turno)["esperado_efectivo"], 200_000)
+        self.assertEqual(con_diferencia(Turno.objects.all()).get(pk=turno.pk).diferencia, 0)
+
+    def test_lo_que_falta_al_cerrar_el_cajon_sale_exacto(self):
+        turno = self._turno_con_efectivo(200_000)
+        cerrar_turno(turno, efectivo_contado=190_000, autor=self.cajero, base_dejada=50_000,
+                     motivo_diferencia="No aparecen diez mil")
+        turno.refresh_from_db()
+
+        self.assertEqual(cuadre_de(turno)["diferencia"], -10_000)
+        self.assertEqual(con_diferencia(Turno.objects.all()).get(pk=turno.pk).diferencia, -10_000)
 
     def test_al_cerrar_las_cajas_de_banco_no_se_tocan(self):
         fijar_saldo_inicial(self.banco, 3_000_000, self.admin)

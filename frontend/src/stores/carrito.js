@@ -20,6 +20,37 @@ function mesaRecordada() {
 }
 
 /**
+ * El pedido a medio armar. Los teléfonos recargan la pestaña solos (poca
+ * memoria, mala señal, un dedo de más), y volver a escoger diez platos es
+ * perder al cliente. Va en `sessionStorage`, como la mesa: dura esta visita.
+ *
+ * De cada plato se guarda SOLO qué es y cómo lo quiere. El precio, la foto y
+ * si queda disponible salen siempre de la carta que acaba de llegar.
+ */
+const CLAVE_PEDIDO = "menuflow_pedido";
+// Una pestaña olvidada desde el almuerzo no debe ofrecer ese pedido en la cena.
+const VIDA_PEDIDO_MS = 4 * 60 * 60 * 1000;
+// Pasado este rato, un envío sin respuesta ya no se reintenta solo: se pregunta.
+const REINTENTO_SOLO_MS = 10 * 60 * 1000;
+// El mismo código QR sirve mientras el pedido no cambie: si el mesero ya leyó
+// el primero, uno nuevo con lo mismo entraría como otro pedido.
+const VIDA_QR_MS = 30 * 60 * 1000;
+
+// Si el navegador dejó guardar. En una ventana privada estricta no se puede.
+let guardadoSeguro = false;
+
+function leerPedido() {
+  try {
+    const guardado = JSON.parse(sessionStorage.getItem(CLAVE_PEDIDO));
+    if (!guardado || !Array.isArray(guardado.items)) return null;
+    if (Date.now() - guardado.guardado > VIDA_PEDIDO_MS) return null;
+    return guardado;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Identificador de un intento de envío (SPEC-028 §C). `randomUUID` solo existe
  * en HTTPS o localhost; en una prueba por la red del local se arma a mano.
  */
@@ -33,9 +64,9 @@ function nuevaClave() {
 }
 
 /**
- * Carrito en memoria únicamente — como manda SPEC-002: el pedido no existe
- * en base de datos hasta que el mesero lo confirma. Recargar la página lo
- * pierde, a propósito. (La MESA sí se recuerda, ver arriba: no es el pedido.)
+ * El carrito vive en el teléfono — como manda SPEC-002, el pedido no existe en
+ * base de datos hasta que el mesero lo confirma o la mesa lo envía. Recargar no
+ * lo pierde: `guardar` deja una copia en la pestaña y `retomar` la recupera.
  */
 export const useCarritoStore = defineStore("carrito", {
   state: () => {
@@ -48,10 +79,12 @@ export const useCarritoStore = defineStore("carrito", {
       comentario: "", // de todo el pedido (alergias), no de un plato
       items: [], // [{ plato, cantidad, observaciones: string[], nota: string }]
       // Pedido directo (SPEC-028 §C): lo que se mandó a cocina y todavía no
-      // tiene respuesta segura. { clave, mesa, nombre, items, unidades, total, incierto }
+      // tiene respuesta segura. { clave, mesa, nombre, items, unidades, total, incierto, desde }
       envio: null,
       enviando: false,
       ultimoPedido: null, // { pedido, mesa, total } — el último que entró a cocina
+      falloEnvio: null, // { motivo, detalle } — por qué no salió el último intento
+      qr: null, // { huella, texto, desde } — el último código generado
     };
   },
 
@@ -91,6 +124,89 @@ export const useCarritoStore = defineStore("carrito", {
       }
     },
 
+    /**
+     * Deja una copia del pedido en la pestaña. Lo llama la página con cada
+     * cambio y `enviarACocina` justo antes de salir a la red: si la recarga
+     * cae en medio del envío, la `clave` ya está a salvo.
+     */
+    guardar() {
+      try {
+        if (!this.items.length && !this.envio && !this.comentario.trim()) {
+          sessionStorage.removeItem(CLAVE_PEDIDO);
+        } else {
+          sessionStorage.setItem(CLAVE_PEDIDO, JSON.stringify({
+            guardado: Date.now(),
+            items: this.items.map(({ plato, cantidad, observaciones, nota }) => ({
+              id: plato.id, nombre: plato.nombre, cantidad, observaciones, nota,
+            })),
+            nombreCliente: this.nombreCliente,
+            comentario: this.comentario,
+            envio: this.envio,
+            qr: this.qr,
+          }));
+        }
+        guardadoSeguro = true;
+      } catch {
+        guardadoSeguro = false; // el pedido vale mientras no se recargue
+      }
+    },
+
+    /** Si recargar ahora conserva el pedido. */
+    sobreviveRecarga() {
+      this.guardar();
+      return guardadoSeguro;
+    },
+
+    /**
+     * Recupera el pedido con los platos de la carta recién cargada. Devuelve
+     * los nombres de los que ya no están en ella.
+     *
+     * Un envío sin respuesta vuelve con su MISMA clave y su misma lista: si
+     * había llegado, el servidor contesta con ese pedido y no crea otro.
+     */
+    retomar(platos) {
+      const guardado = leerPedido();
+      if (!guardado || this.items.length) return [];
+      const porId = new Map(platos.map((p) => [p.id, p]));
+      this.items = guardado.items
+        .filter((i) => porId.has(i.id) && i.cantidad > 0)
+        .map((i) => ({
+          plato: porId.get(i.id),
+          cantidad: i.cantidad,
+          observaciones: i.observaciones ?? [],
+          nota: i.nota ?? "",
+        }));
+      this.nombreCliente = guardado.nombreCliente ?? "";
+      this.comentario = guardado.comentario ?? "";
+      this.qr = guardado.qr ?? null;
+      if (guardado.envio) {
+        const { items } = guardado.envio;
+        const completos = items.every((i) => porId.has(i.plato));
+        this.envio = {
+          ...guardado.envio,
+          total: completos
+            ? items.reduce((t, i) => t + porId.get(i.plato).precio * i.cantidad, 0)
+            : guardado.envio.total,
+          incierto: true,
+        };
+      }
+      return guardado.items.filter((i) => !porId.has(i.id)).map((i) => i.nombre);
+    },
+
+    /** El cliente ya dijo «Sí, enviar» hace poco: reintentar solo es seguro. */
+    puedeReintentarSolo() {
+      return !!this.envio && !this.enviando && Date.now() - (this.envio.desde ?? 0) < REINTENTO_SOLO_MS;
+    },
+
+    /** El código ya generado para este mismo pedido, o `null`. */
+    qrVigente(huella) {
+      return this.qr?.huella === huella && Date.now() - this.qr.desde < VIDA_QR_MS ? this.qr.texto : null;
+    },
+
+    recordarQr(huella, texto) {
+      this.qr = { huella, texto, desde: Date.now() };
+    },
+
     agregar(plato) {
       const existente = this.items.find((i) => i.plato.id === plato.id);
       if (existente) existente.cantidad += 1;
@@ -104,6 +220,17 @@ export const useCarritoStore = defineStore("carrito", {
       if (item.cantidad <= 0) {
         this.items = this.items.filter((i) => i.plato.id !== platoId);
       }
+    },
+
+    quitar(platoId) {
+      this.items = this.items.filter((i) => i.plato.id !== platoId);
+    },
+
+    /** «Deshacer»: vuelve a su lugar con sus indicaciones. */
+    devolver(item, indice) {
+      const existente = this.items.find((i) => i.plato.id === item.plato.id);
+      if (existente) existente.cantidad += item.cantidad;
+      else this.items.splice(indice, 0, item);
     },
 
     alternarObservacion(platoId, texto) {
@@ -130,7 +257,9 @@ export const useCarritoStore = defineStore("carrito", {
      * servidor reconoce la clave y no lo duplica.
      *
      * Devuelve `{ok: true, pedido}` o `{ok: false, motivo, detalle}`, con
-     * `motivo` = "red" | "no_habilitada" | "agotado" | "otro". No lanza.
+     * `motivo` = "red" | "no_habilitada" | "agotado" | "otro". No lanza. El
+     * fallo queda también en `falloEnvio`: el reintento automático no tiene a
+     * quién devolvérselo.
      */
     async enviarACocina() {
       if (this.enviando) return null;
@@ -145,10 +274,13 @@ export const useCarritoStore = defineStore("carrito", {
           unidades: this.totalUnidades,
           total: this.totalPrecio,
           incierto: false,
+          desde: Date.now(),
         };
       }
       const envio = this.envio;
       this.enviando = true;
+      this.falloEnvio = null;
+      this.guardar();
       try {
         const pedido = await pedirDesdeMesa(envio.mesa, {
           clave: envio.clave, nombreCliente: envio.nombre, comentario: envio.comentario, items: envio.items,
@@ -164,19 +296,25 @@ export const useCarritoStore = defineStore("carrito", {
         // Sin respuesta, o con el servidor fallando a medias: pudo haber entrado.
         if (!status || status >= 500 || status === 408) {
           envio.incierto = true;
-          return { ok: false, motivo: "red", detalle: "" };
+          return this.fallar("red");
         }
         // Respuesta clara de que NO entró: el próximo intento es otro pedido.
         this.envio = null;
         if (status === 409 && codigo === "agotado") {
           const marcados = this.marcarAgotados(platos);
-          return { ok: false, motivo: "agotado", detalle: marcados ? "" : detalle };
+          return this.fallar("agotado", marcados ? "" : detalle);
         }
-        if (status === 403) return { ok: false, motivo: "no_habilitada", detalle };
-        return { ok: false, motivo: "otro", detalle };
+        if (status === 403) return this.fallar("no_habilitada", detalle);
+        return this.fallar("otro", detalle);
       } finally {
         this.enviando = false;
+        this.guardar();
       }
+    },
+
+    fallar(motivo, detalle = "") {
+      this.falloEnvio = { motivo, detalle };
+      return { ok: false, motivo, detalle };
     },
 
     /**
@@ -211,6 +349,7 @@ export const useCarritoStore = defineStore("carrito", {
       this.items = [];
       this.nombreCliente = "";
       this.comentario = "";
+      this.qr = null;
     },
   },
 });

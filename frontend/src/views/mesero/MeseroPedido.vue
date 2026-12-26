@@ -14,6 +14,7 @@ import { listarCategorias, listarPlatos, listarObservacionesRapidas } from "../.
 import { firmarPedido, confirmarPedido, listarMesas } from "../../api/pedidos";
 import { listarCajas } from "../../api/caja";
 import { useAuthStore } from "../../stores/auth";
+import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import { formatearMoneda } from "../../lib/tema";
@@ -24,6 +25,7 @@ const platos = ref([]);
 const observacionesRapidas = ref([]);
 const mesas = ref([]);
 const cargando = ref(true);
+const errorCarga = ref(false);
 
 // Si se llega desde el salón (SPEC-012), la mesa viene ya elegida en la URL
 // y el mesero no tiene que buscarla en la lista otra vez.
@@ -91,16 +93,20 @@ function alternarObservacion(platoId, texto) {
 }
 
 function irACategoria(id) {
-  document.getElementById(`mp-cat-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const quieto = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.getElementById(`mp-cat-${id}`)?.scrollIntoView({ behavior: quieto ? "auto" : "smooth", block: "start" });
 }
 
+const nombreMesa = computed(() => mesas.value.find((m) => m.codigo === mesaElegida.value)?.nombre ?? "");
+
 async function enviar() {
+  if (enviando.value) return;
   if (!mesaElegida.value) {
-    error.value = "Elige la mesa antes de enviar.";
+    error.value = "Elija la mesa antes de enviar.";
     return;
   }
   if (agotadosEnPedido.value.length) {
-    error.value = `Retira del pedido: ${agotadosEnPedido.value.map((item) => item.plato.nombre).join(", ")}.`;
+    error.value = `Quite del pedido: ${agotadosEnPedido.value.map((item) => item.plato.nombre).join(", ")}.`;
     return;
   }
   enviando.value = true;
@@ -117,7 +123,7 @@ async function enviar() {
     const medio = cobrarAlFinalizar.value ? medioPagoElegido.value : null;
     pedidoCreado.value = await confirmarPedido(texto, "", medio);
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo enviar el pedido.";
+    error.value = e.response?.data?.detalle || "No se pudo enviar el pedido. Revise la conexión e intente de nuevo.";
   } finally {
     enviando.value = false;
   }
@@ -131,7 +137,9 @@ function nuevoPedido() {
   error.value = null;
 }
 
-onMounted(async () => {
+async function cargarTodo() {
+  cargando.value = true;
+  errorCarga.value = false;
   try {
     const [cats, pls, obs, ms] = await Promise.all([
       listarCategorias(), listarPlatos(), listarObservacionesRapidas(), listarMesas(),
@@ -152,293 +160,264 @@ onMounted(async () => {
     if (mesaElegida.value && !ms.some((m) => m.codigo === mesaElegida.value)) {
       mesaElegida.value = "";
     }
+  } catch {
+    errorCarga.value = true;
   } finally {
     cargando.value = false;
   }
-});
+}
+
+onMounted(cargarTodo);
 </script>
 
 <template>
-  <MarcoInterno titulo="Crear pedido" ancho="max-w-5xl">
+  <MarcoInterno titulo="Crear pedido" ancho="max-w-6xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <p v-if="cargando" class="py-10 text-center text-tinta/50">Cargando menú…</p>
+    <p v-if="cargando" role="status" class="py-14 text-center text-ajustes-texto-2">Cargando el menú…</p>
+
+    <div v-else-if="errorCarga" role="alert" class="in-vacio">
+      <p class="text-[17px] font-bold text-panel-tinta">No se pudo cargar el menú</p>
+      <p class="mt-1">Revise la conexión e intente de nuevo.</p>
+      <button @click="cargarTodo" class="aj-boton mt-4">Intentar de nuevo</button>
+    </div>
 
     <template v-else>
-      <!-- Mesa y cliente -->
-      <div class="mb-6 rounded-3xl border border-marca/10 bg-white p-5">
-        <p class="mb-3 text-[11px] font-bold tracking-[0.14em] text-marca/60 uppercase">Mesa</p>
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            v-for="m in mesas" :key="m.codigo"
-            @click="mesaElegida = m.codigo"
-            class="cursor-pointer rounded-full border px-5 py-2.5 text-[13px] font-semibold transition-colors"
-            :class="mesaElegida === m.codigo
-              ? 'border-marca bg-marca text-lienzo'
-              : 'border-marca/15 text-marca hover:border-marca'"
-          >{{ m.nombre }}</button>
-
-          <input
-            v-model="nombreCliente" type="text" maxlength="60"
-            placeholder="Nombre del cliente (opcional)"
-            class="ml-auto min-w-52 flex-1 rounded-full border border-marca/15 px-4 py-2.5 text-sm outline-none placeholder:text-marca/40 focus:border-marca sm:flex-none"
-          />
+      <!-- Mesa y cliente. Una lista y no una ficha por mesa: con cuarenta
+           mesas las fichas empujaban el menú dos pantallas hacia abajo. -->
+      <div class="in-tarjeta grid gap-3 p-4 sm:grid-cols-2">
+        <div>
+          <label for="mp-mesa" class="in-etiqueta">Mesa</label>
+          <select id="mp-mesa" v-model="mesaElegida" class="aj-campo min-h-12 font-bold">
+            <option value="">Elija la mesa…</option>
+            <option v-for="m in mesas" :key="m.codigo" :value="m.codigo">{{ m.nombre }}</option>
+          </select>
+        </div>
+        <div>
+          <label for="mp-cliente" class="in-etiqueta">Nombre del cliente (opcional)</label>
+          <input id="mp-cliente" v-model="nombreCliente" type="text" maxlength="60" autocomplete="off" class="aj-campo min-h-12" />
         </div>
       </div>
 
-      <!-- Chips de categoría -->
-      <div class="sticky top-[61px] z-30 -mx-5 border-b border-marca/10 bg-lienzo px-5 py-3">
-        <div class="flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <button
-            v-if="promociones.length"
-            @click="irACategoria('promociones')"
-            class="shrink-0 cursor-pointer rounded-full border border-acento bg-acento px-4 py-2 text-[12px] font-bold tracking-[0.06em] text-tinta uppercase"
-          >★ Promociones</button>
+      <!-- Fichas de categoría -->
+      <nav class="in-vidrio sticky top-(--marco-cabecera) z-30 -mx-4 mt-2 px-4 py-2.5 shadow-[0_1px_0_rgb(0_0_0/0.07)] sm:-mx-5 sm:px-5 lg:-mx-6 lg:px-6" aria-label="Categorías">
+        <div class="-mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:none] sm:mx-0 sm:px-0.5 [&::-webkit-scrollbar]:hidden">
+          <button v-if="promociones.length" @click="irACategoria('promociones')" class="aj-chip shrink-0 text-[15px] font-bold">Promociones</button>
           <button
             v-for="cat in categorias" :key="cat.id"
-            @click="irACategoria(cat.id)"
-            class="shrink-0 cursor-pointer rounded-full border border-marca/15 px-4 py-2 text-[12px] font-semibold tracking-[0.06em] text-marca uppercase transition-colors hover:border-marca"
+            @click="irACategoria(cat.id)" class="aj-chip shrink-0 text-[15px] font-bold"
           >{{ cat.nombre }}</button>
         </div>
-      </div>
+      </nav>
 
       <!-- Promociones (SPEC-023) -->
-      <section v-if="promociones.length" class="mt-7">
-        <h2 id="mp-cat-promociones" class="mb-4 scroll-mt-32 font-display text-3xl font-light text-marca">
-          Promociones
-        </h2>
-        <div class="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-          <article
-            v-for="p in promociones" :key="p.id"
-            class="flex flex-col gap-2 rounded-2xl border-2 border-acento bg-white p-3.5"
-            :class="{ 'opacity-55': !p.disponible }"
-          >
-            <div class="flex items-start justify-between gap-3">
-              <p class="text-[14px] leading-tight font-semibold">{{ p.nombre }}</p>
-              <p class="shrink-0 text-[13px] font-semibold text-marca">{{ moneda.format(p.precio) }}</p>
+      <section v-if="promociones.length" class="mt-5">
+        <h2 id="mp-cat-promociones" class="in-titulo mb-2.5 scroll-mt-36 px-1">Promociones</h2>
+        <div class="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+          <article v-for="p in promociones" :key="p.id" class="in-tarjeta flex items-center gap-3 p-3.5">
+            <div class="min-w-0 flex-1" :class="{ 'text-ajustes-texto-2': !p.disponible }">
+              <h3 class="text-[16px] leading-snug font-bold">{{ p.nombre }}</h3>
+              <p class="text-[14px] leading-snug text-ajustes-texto-2">{{ resumenComponentes(p) }}</p>
+              <p class="mt-0.5 text-[15px] font-semibold tabular-nums">{{ moneda.format(p.precio) }}</p>
             </div>
-            <p class="text-[12.5px] leading-snug text-tinta/60">{{ resumenComponentes(p) }}</p>
-            <div class="mt-auto pt-1">
-              <span v-if="!p.disponible" class="text-[11px] font-bold tracking-wide text-alerta uppercase">Agotada</span>
-              <div v-else-if="cantidadDe(p.id) > 0" class="inline-flex items-center gap-1 rounded-full border border-marca/15 p-0.5">
-                <button
-                  @click="quitar(p.id)" :aria-label="`Quitar una ${p.nombre}`"
-                  class="grid size-11 cursor-pointer place-items-center rounded-full text-lg font-semibold text-alerta hover:bg-marca-suave"
-                >−</button>
-                <span class="min-w-6 text-center text-sm font-bold">{{ cantidadDe(p.id) }}</span>
-                <button
-                  @click="agregar(p)" :aria-label="`Agregar otra ${p.nombre}`"
-                  class="grid size-11 cursor-pointer place-items-center rounded-full text-lg font-semibold text-marca hover:bg-marca-suave"
-                >+</button>
-              </div>
-              <button
-                v-else @click="agregar(p)"
-                class="min-h-11 cursor-pointer rounded-full bg-marca px-4 text-[12px] font-bold tracking-[0.04em] text-lienzo uppercase"
-              >Agregar</button>
+            <span v-if="!p.disponible" class="shrink-0 text-[14px] font-bold text-alerta">Agotada</span>
+            <div v-else-if="cantidadDe(p.id) > 0" class="cantidad">
+              <button @click="quitar(p.id)" :aria-label="`Quitar una ${p.nombre}`">−</button>
+              <span aria-live="polite">{{ cantidadDe(p.id) }}</span>
+              <button @click="agregar(p)" :aria-label="`Agregar otra ${p.nombre}`">+</button>
             </div>
+            <button v-else @click="agregar(p)" :aria-label="`Agregar ${p.nombre}`" class="aj-boton-suave shrink-0 px-4">Agregar</button>
           </article>
         </div>
       </section>
 
       <!-- Menú -->
-      <section v-for="cat in categorias" :key="cat.id" class="mt-7">
-        <h2
-          :id="`mp-cat-${cat.id}`"
-          class="mb-4 scroll-mt-32 font-display text-3xl font-light text-marca"
-        >{{ cat.nombre }}</h2>
+      <section v-for="cat in categorias" :key="cat.id" class="mt-6">
+        <h2 :id="`mp-cat-${cat.id}`" class="in-titulo mb-2.5 scroll-mt-36 px-1">{{ cat.nombre }}</h2>
 
-        <div class="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-          <article
-            v-for="p in platosPorCategoria.get(cat.id)" :key="p.id"
-            class="flex gap-3.5 rounded-2xl border border-marca/10 bg-white p-3.5"
-            :class="{ 'opacity-55': !p.disponible }"
-          >
+        <div class="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+          <article v-for="p in platosPorCategoria.get(cat.id)" :key="p.id" class="in-tarjeta flex items-center gap-3 p-2.5 pr-3.5">
             <img
-              v-if="p.foto" :src="p.foto" :alt="p.nombre"
-              class="size-20 shrink-0 rounded-xl object-cover"
+              v-if="p.foto" :src="p.foto" alt="" loading="lazy"
+              class="size-16 shrink-0 rounded-xl object-cover" :class="{ 'opacity-60': !p.disponible }"
             />
-            <div v-else class="grid size-20 shrink-0 place-items-center rounded-xl bg-marca-suave font-display text-2xl text-marca">
+            <div v-else class="grid size-16 shrink-0 place-items-center rounded-xl bg-ajustes-suave text-[24px] font-bold text-panel-marca" aria-hidden="true">
               {{ p.nombre.charAt(0) }}
             </div>
-
-            <div class="flex min-w-0 flex-1 flex-col">
-              <p class="text-[14px] leading-tight font-semibold">{{ p.nombre }}</p>
-              <p class="mt-0.5 text-[13px] font-medium text-marca">{{ moneda.format(p.precio) }}</p>
-
-              <div class="mt-auto pt-2">
-                <span v-if="!p.disponible" class="text-[11px] font-bold tracking-wide text-alerta uppercase">
-                  Agotado hoy
-                </span>
-
-                <div v-else-if="cantidadDe(p.id) > 0" class="inline-flex items-center gap-1 rounded-full border border-marca/15 p-0.5">
-                  <button
-                    @click="quitar(p.id)"
-                    class="grid size-8 cursor-pointer place-items-center rounded-full text-lg font-semibold text-[#8A3B18] hover:bg-marca-suave"
-                  >−</button>
-                  <span class="min-w-6 text-center text-sm font-bold">{{ cantidadDe(p.id) }}</span>
-                  <button
-                    @click="agregar(p)"
-                    class="grid size-8 cursor-pointer place-items-center rounded-full text-lg font-semibold text-marca hover:bg-marca-suave"
-                  >+</button>
-                </div>
-
-                <button
-                  v-else
-                  @click="agregar(p)"
-                  class="cursor-pointer rounded-full bg-marca px-4 py-2 text-[12px] font-bold tracking-[0.04em] text-lienzo uppercase transition-transform hover:scale-105"
-                >Agregar</button>
-              </div>
+            <div class="min-w-0 flex-1" :class="{ 'text-ajustes-texto-2': !p.disponible }">
+              <h3 class="line-clamp-2 text-[16px] leading-snug font-bold">{{ p.nombre }}</h3>
+              <p class="mt-0.5 text-[15px] tabular-nums text-ajustes-texto-2">{{ moneda.format(p.precio) }}</p>
             </div>
+            <span v-if="!p.disponible" class="shrink-0 text-[14px] font-bold text-alerta">Agotado</span>
+            <div v-else-if="cantidadDe(p.id) > 0" class="cantidad">
+              <button @click="quitar(p.id)" :aria-label="`Quitar uno de ${p.nombre}`">−</button>
+              <span aria-live="polite">{{ cantidadDe(p.id) }}</span>
+              <button @click="agregar(p)" :aria-label="`Agregar otro de ${p.nombre}`">+</button>
+            </div>
+            <button v-else @click="agregar(p)" :aria-label="`Agregar ${p.nombre}`" class="aj-pulsa grid size-12 shrink-0 place-items-center rounded-xl bg-ajustes-suave text-panel-marca">
+              <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
           </article>
         </div>
       </section>
+      <!-- Que la barra flotante no tape el último plato -->
+      <div v-if="totalUnidades > 0" class="h-20" aria-hidden="true"></div>
 
-      <!-- Barra inferior -->
-      <Transition
-        enter-from-class="translate-y-6 opacity-0" leave-to-class="translate-y-6 opacity-0"
-        enter-active-class="transition duration-300" leave-active-class="transition duration-300"
-      >
+      <!-- Barra inferior: a lo ancho en el teléfono, donde está el pulgar -->
+      <Transition name="barra">
         <button
           v-if="totalUnidades > 0 && !panelAbierto && !pedidoCreado"
           @click="panelAbierto = true"
-          class="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 cursor-pointer items-center gap-3 rounded-full bg-marca px-7 py-4 text-[13px] font-semibold tracking-[0.08em] text-lienzo uppercase"
+          class="aj-pulsa fixed inset-x-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto flex min-h-[60px] max-w-md items-center gap-3 rounded-[18px] bg-panel-marca px-5 text-[17px] font-extrabold text-white shadow-[0_10px_30px_rgb(0_0_0/0.28)]"
         >
+          <span class="grid h-7 min-w-7 place-items-center rounded-full bg-white px-2 text-[15px] text-panel-marca tabular-nums">{{ totalUnidades }}</span>
           Revisar pedido
-          <span class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-acento px-1.5 text-xs font-bold text-tinta">
-            {{ totalUnidades }}
-          </span>
-          <span class="font-bold normal-case">{{ moneda.format(totalPrecio) }}</span>
+          <span class="ml-auto tabular-nums">{{ moneda.format(totalPrecio) }}</span>
         </button>
       </Transition>
 
       <!-- Panel de revisión -->
-      <div
-        v-if="panelAbierto && !pedidoCreado"
-        class="fixed inset-0 z-50 flex items-end justify-center bg-tinta/55 backdrop-blur-sm sm:items-center"
-        @click.self="panelAbierto = false"
+      <HojaInterna
+        :abierta="panelAbierto && !pedidoCreado" titulo="Revisar pedido" ancho="sm:max-w-[640px]"
+        @cerrar="panelAbierto = false"
       >
-        <div class="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[26px] bg-lienzo sm:max-w-[680px] sm:rounded-[26px]">
-          <header class="flex shrink-0 items-center justify-between border-b border-marca/15 px-6 pt-5 pb-4">
-            <h2 class="font-display text-[28px] font-light text-marca">Revisar pedido</h2>
-            <button
-              @click="panelAbierto = false" aria-label="Cerrar"
-              class="grid size-11 cursor-pointer place-items-center rounded-full border border-marca/15 text-marca hover:bg-marca hover:text-lienzo"
-            >✕</button>
-          </header>
+        <template #detalle>
+          <template v-if="nombreMesa">{{ nombreMesa }}<template v-if="nombreCliente"> · {{ nombreCliente }}</template></template>
+          <template v-else>Falta decir de qué mesa es.</template>
+        </template>
 
-          <div class="flex-1 overflow-y-auto overscroll-contain px-6 py-3">
-            <p class="mb-2 text-[12px] font-semibold text-marca/70">
-              {{ mesas.find((m) => m.codigo === mesaElegida)?.nombre || "⚠ Sin mesa elegida" }}
-              <span v-if="nombreCliente"> · {{ nombreCliente }}</span>
-            </p>
-
-            <ul>
-              <li
-                v-for="it in items" :key="it.plato.id"
-                class="border-b border-marca/10 py-4 last:border-b-0"
-              >
-                <div class="flex items-center justify-between gap-3">
-                  <strong class="text-[15px] font-medium">{{ it.cantidad }}× {{ it.plato.nombre }}</strong>
-                  <span class="font-medium text-marca">{{ moneda.format(it.plato.precio * it.cantidad) }}</span>
-                </div>
-
-                <div class="mt-2.5 flex flex-wrap gap-1.5">
-                  <button
-                    v-for="obs in (it.plato.observaciones ?? observacionesRapidas)" :key="obs.id"
-                    @click="alternarObservacion(it.plato.id, obs.texto)"
-                    class="cursor-pointer rounded-full border px-3 py-1.5 text-[11px] font-semibold tracking-[0.04em] uppercase transition-colors"
-                    :class="it.observaciones.includes(obs.texto)
-                      ? 'border-marca bg-marca text-lienzo'
-                      : 'border-marca/15 text-marca hover:border-marca'"
-                  >{{ obs.texto }}</button>
-                </div>
-
-                <input
-                  v-model="it.nota" type="text" maxlength="80"
-                  placeholder="Otra indicación…"
-                  class="mt-2 w-full border-b border-marca/15 bg-transparent py-1.5 text-sm outline-none placeholder:text-marca/40 focus:border-marca"
-                />
-              </li>
-            </ul>
-          </div>
-
-          <footer class="shrink-0 border-t border-marca/15 bg-lienzo px-6 pt-4 pb-5">
-            <div class="mb-3.5 flex items-baseline justify-between">
-              <span class="text-xs font-semibold tracking-[0.14em] text-marca/65 uppercase">Total</span>
-              <b class="text-2xl font-medium text-marca">{{ moneda.format(totalPrecio) }}</b>
-            </div>
-            <!-- "Cobrar al finalizar" (SPEC-004): el atajo de mostrador.
-                 Solo aparece si este usuario tiene habilitado cobrar — y el
-                 servidor lo rechaza igual si lo fuerza. -->
-            <template v-if="puedeCobrar">
-              <label class="mb-3 flex cursor-pointer items-center gap-2.5 text-[14px] font-semibold text-marca">
-                <span class="-m-2.5 grid min-h-11 min-w-11 place-items-center p-2.5"><input type="checkbox" v-model="cobrarAlFinalizar" class="size-4 cursor-pointer" /></span>
-                Cobrar al finalizar
-              </label>
-
-              <div v-if="cobrarAlFinalizar" class="mb-3.5 grid grid-cols-2 gap-2">
-                <button
-                  v-for="c in cajas" :key="c.id"
-                  @click="medioPagoElegido = c.id"
-                  class="min-h-11 cursor-pointer rounded-xl border-2 text-[13px] font-semibold transition-colors"
-                  :class="medioPagoElegido === c.id
-                    ? 'border-marca bg-marca text-lienzo'
-                    : 'border-marca/20 text-marca'"
-                >{{ c.nombre }}</button>
-              </div>
-            </template>
-
-             <p v-if="agotadosEnPedido.length" class="mb-2.5 rounded-xl bg-alerta/10 px-3 py-2 text-[13px] font-semibold text-alerta">
-               {{ agotadosEnPedido.map((item) => item.plato.nombre).join(", ") }} se agotó. Retíralo antes de enviar.
-             </p>
-             <p v-if="error" class="mb-2.5 text-[13px] font-semibold text-alerta">{{ error }}</p>
-            <button
-              @click="enviar" :disabled="enviando || !mesaElegida"
-              class="min-h-13.5 w-full cursor-pointer rounded-full bg-marca text-sm font-semibold tracking-[0.10em] text-lienzo uppercase transition-transform active:scale-[0.985] disabled:opacity-40"
-            >
-              {{ enviando ? "Enviando…" : cobrarAlFinalizar ? "Enviar y cobrar" : "Enviar a cocina" }}
-            </button>
-          </footer>
+        <!-- Sin mesa el botón de enviar no servía y había que cerrar, subir,
+             elegirla y volver a abrir: se elige aquí mismo. -->
+        <div v-if="!route.query.mesa || !nombreMesa" class="mb-2">
+          <label for="mp-mesa-hoja" class="in-etiqueta">Mesa</label>
+          <select id="mp-mesa-hoja" v-model="mesaElegida" class="aj-campo min-h-12 font-bold" @change="error = null">
+            <option value="">Elija la mesa…</option>
+            <option v-for="m in mesas" :key="m.codigo" :value="m.codigo">{{ m.nombre }}</option>
+          </select>
         </div>
-      </div>
+
+        <ul class="divide-y divide-ajustes-separador">
+          <li v-for="it in items" :key="it.plato.id" class="py-3.5">
+            <div class="flex items-center gap-3">
+              <div class="min-w-0 flex-1">
+                <strong class="block text-[16px] leading-snug font-bold">{{ it.plato.nombre }}</strong>
+                <span class="text-[15px] text-ajustes-texto-2 tabular-nums">{{ moneda.format(it.plato.precio * it.cantidad) }}</span>
+              </div>
+              <div class="cantidad">
+                <button @click="quitar(it.plato.id)" :aria-label="`Quitar uno de ${it.plato.nombre}`">−</button>
+                <span aria-live="polite">{{ it.cantidad }}</span>
+                <button @click="agregar(it.plato)" :aria-label="`Agregar otro de ${it.plato.nombre}`">+</button>
+              </div>
+            </div>
+
+            <div class="mt-2.5 flex flex-wrap gap-1.5">
+              <button
+                v-for="obs in (it.plato.observaciones ?? observacionesRapidas)" :key="obs.id"
+                @click="alternarObservacion(it.plato.id, obs.texto)"
+                :aria-pressed="it.observaciones.includes(obs.texto)" class="aj-chip"
+              >{{ obs.texto }}</button>
+            </div>
+
+            <input
+              v-model="it.nota" type="text" maxlength="80" :aria-label="`Otra indicación para ${it.plato.nombre}`"
+              placeholder="Otra indicación" class="aj-campo mt-2"
+            />
+          </li>
+          <li v-if="!items.length" class="py-6 text-center text-[16px] text-ajustes-texto-2">El pedido quedó vacío. Agregue platos del menú.</li>
+        </ul>
+
+        <template #pie>
+          <!-- "Cobrar al finalizar" (SPEC-004): el atajo de mostrador.
+               Solo aparece si este usuario tiene habilitado cobrar — y el
+               servidor lo rechaza igual si lo fuerza. -->
+          <template v-if="puedeCobrar">
+            <label class="mb-1.5 flex min-h-11 cursor-pointer items-center gap-2.5 text-[16px] font-semibold">
+              <input type="checkbox" v-model="cobrarAlFinalizar" class="size-5 cursor-pointer accent-panel-marca" />
+              Cobrar de una vez
+            </label>
+            <div v-if="cobrarAlFinalizar" class="mb-3 grid grid-cols-3 gap-1.5" role="group" aria-label="Medio de pago">
+              <button
+                v-for="c in cajas" :key="c.id"
+                @click="medioPagoElegido = c.id" :aria-pressed="medioPagoElegido === c.id"
+                class="aj-pulsa min-h-11 rounded-xl px-1 text-[15px] leading-tight font-bold"
+                :class="medioPagoElegido === c.id ? 'bg-panel-marca text-white' : 'bg-ajustes-chip'"
+              >{{ c.nombre }}</button>
+            </div>
+          </template>
+
+          <p v-if="agotadosEnPedido.length" role="alert" class="in-aviso in-aviso--mal mb-3">
+            {{ agotadosEnPedido.map((item) => item.plato.nombre).join(", ") }} se agotó. Quítelo antes de enviar.
+          </p>
+          <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-3">{{ error }}</p>
+          <div class="mb-2.5 flex items-baseline justify-between">
+            <span class="text-[16px] font-semibold text-ajustes-texto-2">Total</span>
+            <b class="text-[26px] leading-none font-extrabold tracking-[-0.02em] tabular-nums">{{ moneda.format(totalPrecio) }}</b>
+          </div>
+          <button
+            @click="enviar" :disabled="enviando || !mesaElegida || !items.length"
+            class="aj-boton min-h-14 w-full text-[17px]"
+          >{{ enviando ? "Enviando…" : !mesaElegida ? "Falta la mesa" : cobrarAlFinalizar ? "Enviar y cobrar" : "Enviar a cocina" }}</button>
+        </template>
+      </HojaInterna>
 
       <!-- Confirmado -->
-      <div
-        v-if="pedidoCreado"
-        class="fixed inset-0 z-50 grid place-items-center bg-tinta/55 backdrop-blur-sm px-4"
+      <HojaInterna
+        :abierta="!!pedidoCreado" :titulo="`Pedido #${pedidoCreado?.pedido_id} enviado a cocina`" ancho="sm:max-w-sm"
+        @cerrar="nuevoPedido"
       >
-        <div class="w-full max-w-sm rounded-3xl bg-lienzo p-8 text-center">
-          <span class="mx-auto mb-4 grid size-16 place-items-center rounded-full bg-marca-suave text-marca">
-            <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.2">
-              <path d="M20 6L9 17l-5-5" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </span>
-          <p class="font-display text-2xl font-light text-marca">
-            Pedido #{{ pedidoCreado.pedido_id }} enviado a cocina
-          </p>
+        <p v-if="pedidoCreado.cobrada" class="in-aviso in-aviso--bien">Quedó cobrado.</p>
 
-          <p v-if="pedidoCreado.cobrada" class="mt-3 inline-block rounded-full bg-emerald-600 px-4 py-1.5 text-[12px] font-bold tracking-[0.08em] text-white uppercase">
-            Cobrado
-          </p>
+        <!-- El cobro va fuera de la transacción del pedido a propósito: si
+             falla, el pedido YA está en cocina y debe quedarse ahí. Se avisa
+             y se cobra después desde Cuentas. -->
+        <p v-else-if="pedidoCreado.aviso_cobro" role="alert" class="rounded-xl bg-amber-100 px-3.5 py-3 text-[15px] leading-snug font-semibold text-amber-950">
+          El pedido entró a cocina, pero no se pudo cobrar:
+          {{ pedidoCreado.aviso_cobro }} Cóbrelo desde Cuentas.
+        </p>
 
-          <!-- El cobro va fuera de la transacción del pedido a propósito: si
-               falla, el pedido YA está en cocina y debe quedarse ahí. Se avisa
-               y se cobra después desde Cuentas. -->
-          <p v-else-if="pedidoCreado.aviso_cobro" class="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-[13px] font-semibold text-amber-900">
-            El pedido entró a cocina, pero no se pudo cobrar:
-            {{ pedidoCreado.aviso_cobro }} Cóbralo desde Cuentas.
-          </p>
-
-          <button
-            @click="nuevoPedido"
-            class="mt-6 w-full cursor-pointer rounded-full bg-marca py-3.5 text-sm font-semibold tracking-[0.08em] text-lienzo uppercase"
-          >Crear otro pedido</button>
-          <RouterLink
-            :to="{ name: 'mesero-escaner' }"
-            class="mt-3 block text-[13px] font-semibold text-marca underline-offset-2 hover:underline"
-          >Volver al escáner</RouterLink>
-        </div>
-      </div>
+        <RouterLink v-if="auth.puede('servicio.salon')" :to="{ name: 'mesero-salon' }" class="aj-boton mt-3 min-h-[52px] w-full">Volver al salón</RouterLink>
+        <button @click="nuevoPedido" class="aj-boton-suave mt-2 min-h-[52px] w-full">Crear otro pedido</button>
+        <RouterLink :to="{ name: 'mesero-escaner' }" class="aj-boton-claro mt-1 min-h-12 w-full">Recibir un pedido por QR</RouterLink>
+      </HojaInterna>
     </template>
   </MarcoInterno>
 </template>
+
+<style scoped>
+.cantidad {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  border-radius: 12px;
+  background: rgb(0 0 0 / 0.05);
+}
+.cantidad > button {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 12px;
+  font-size: 1.3125rem;
+  font-weight: 700;
+  color: var(--color-panel-marca);
+  cursor: pointer;
+  transition: transform 100ms ease-out;
+}
+.cantidad > button:active { transform: scale(0.92); }
+.cantidad > span {
+  min-width: 1.75rem;
+  text-align: center;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.barra-enter-active { transition: transform 380ms var(--ease-resorte), opacity 160ms ease-out; }
+.barra-leave-active { transition: transform 200ms ease-in, opacity 200ms ease-in; }
+.barra-enter-from,
+.barra-leave-to { transform: translateY(24px); opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .barra-enter-from,
+  .barra-leave-to { transform: none; }
+}
+</style>

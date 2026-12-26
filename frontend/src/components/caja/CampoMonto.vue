@@ -33,7 +33,7 @@ function alEscribir(e) {
     class="flex min-h-13 max-w-80 items-center gap-2 rounded-2xl border-2 bg-white px-3.5 focus-within:border-marca"
     :class="invalido ? 'border-alerta' : 'border-marca/25'"
   >
-    <span aria-hidden="true" class="font-bold text-tinta/55">$</span>
+    <span aria-hidden="true" class="font-bold text-ajustes-texto-2">$</span>
     <input
       :id="id" :value="texto" @input="alEscribir"
       type="text" inputmode="numeric" autocomplete="off" placeholder="0"

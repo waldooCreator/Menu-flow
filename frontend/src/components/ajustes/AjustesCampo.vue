@@ -81,7 +81,7 @@ function elegirArchivo(evento) {
       v-if="imagen" :src="imagen" alt=""
       class="h-14 w-20 shrink-0 rounded-[10px] bg-ajustes-chip object-cover shadow-[0_0_0_1px_rgb(0_0_0/0.06)]"
     />
-    <div v-else class="grid h-14 w-20 shrink-0 place-items-center rounded-[10px] bg-ajustes-chip text-[12px] font-semibold text-ajustes-texto-3">Sin imagen</div>
+    <div v-else class="grid h-14 w-20 shrink-0 place-items-center rounded-[10px] bg-ajustes-chip text-[13px] font-semibold text-ajustes-texto-3">Vacía</div>
     <div class="min-w-0 flex-1">
       <label class="aj-boton-suave relative overflow-hidden px-4 focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-panel-marca/45">
         {{ imagen ? "Cambiar imagen…" : "Elegir imagen…" }}
@@ -91,9 +91,7 @@ function elegirArchivo(evento) {
           @change="elegirArchivo"
         />
       </label>
-      <p v-if="archivoPendiente" class="mt-1 truncate text-[13px] font-semibold text-ajustes-pendiente">
-        {{ archivoPendiente.name }} — se sube al guardar
-      </p>
+      <p v-if="archivoPendiente" class="mt-1 text-[13px] leading-snug font-semibold text-[#7A5000]">Se sube al guardar.</p>
     </div>
   </div>
 

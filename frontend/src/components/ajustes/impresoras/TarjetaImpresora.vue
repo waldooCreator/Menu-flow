@@ -41,8 +41,8 @@ const conexion = computed(() => (
         <span class="text-[15px] font-bold">Encendida</span>
         <AjustesInterruptor :model-value="impresora.activa" :etiqueta="`${impresora.nombre}: encendida`" @update:model-value="emit('encender', $event)" />
       </div>
-      <div class="mt-2 flex flex-wrap gap-2">
-        <button type="button" class="aj-boton-suave flex-1 px-3" :disabled="ocupada || !impresora.activa" @click="emit('probar')">Imprimir prueba</button>
+      <div class="mt-2 flex items-center gap-1.5">
+        <button type="button" class="aj-boton-suave min-w-0 flex-1 px-3" :disabled="ocupada || !impresora.activa" @click="emit('probar')">Imprimir prueba</button>
         <button type="button" class="aj-boton-claro px-3" @click="emit('editar')">Cambiar</button>
         <button
           type="button" :aria-label="`Borrar la impresora ${impresora.nombre}`" @click="emit('borrar')"

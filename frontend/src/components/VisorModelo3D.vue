@@ -199,7 +199,7 @@ defineExpose({ elemento: visor });
         slot="ar-button"
         type="button"
         :aria-busy="preparando"
-        class="absolute bottom-3 left-1/2 flex min-h-12 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 cursor-pointer items-center justify-center gap-2 rounded-full bg-marca px-6 py-2 text-center text-[13px] leading-tight font-semibold tracking-[0.08em] text-balance text-lienzo uppercase shadow-lg aria-busy:opacity-85"
+        class="absolute bottom-3 left-1/2 flex min-h-12 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 cursor-pointer items-center justify-center gap-2 rounded-full bg-marca px-6 py-2 text-center text-[15px] leading-tight font-semibold text-balance text-lienzo shadow-lg aria-busy:opacity-85"
         @click.stop.prevent="abrirAR"
       >
         <!-- El plato sobre la mesa: un cubo sobre un plano. -->
@@ -216,7 +216,7 @@ defineExpose({ elemento: visor });
       <button
         slot="exit-webxr-ar-button"
         type="button"
-        class="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 min-h-11 cursor-pointer rounded-full bg-lienzo px-5 text-[13px] font-semibold tracking-[0.08em] text-marca uppercase shadow-lg"
+        class="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 min-h-11 cursor-pointer rounded-full bg-lienzo px-5 text-[15px] font-semibold text-marca shadow-lg"
       >{{ textos.salir }}</button>
 
       <!-- Para la vista previa del panel: las cotas de la caja medida (etapa 7). -->

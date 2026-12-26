@@ -3,10 +3,11 @@
  * Un gráfico de Chart.js envuelto para este proyecto (SPEC-018).
  *
  * Existe para que las pantallas de reportes no repitan la misma configuración,
- * y sobre todo para que **los colores salgan del tema del restaurante**: la
- * misma instalación en otro restaurante debe verse con SUS colores, que es la
- * regla de parametrización del proyecto. Se leen de las variables CSS en
- * tiempo de ejecución, no se escriben aquí.
+ * y sobre todo para que **los colores salgan del tema**: se leen de las
+ * variables CSS en tiempo de ejecución, no se escriben aquí. Se leen del
+ * contenedor y no de la raíz, para que el gráfico use los mismos que la
+ * pantalla donde está (las del personal llevan los fijos, que se leen con
+ * cualquier marca).
  *
  * El gráfico se **reconfigura según el ancho disponible**, no solo se encoge.
  * En un teléfono no caben 24 etiquetas de hora ni cifras de siete dígitos en
@@ -37,7 +38,7 @@ const hayDatos = computed(() => props.valores.some((v) => v > 0));
 
 /** Lee un color del tema; si aún no resolvió, cae a un gris neutro. */
 function color(nombre, alfa = 1) {
-  const valor = getComputedStyle(document.documentElement)
+  const valor = getComputedStyle(contenedor.value ?? document.documentElement)
     .getPropertyValue(nombre).trim();
   if (!valor) return `rgba(120,120,120,${alfa})`;
   if (alfa === 1) return valor;
@@ -72,19 +73,21 @@ function construir() {
   if (!lienzo.value || !hayDatos.value) return;
 
   const estrecho = angosto.value;
-  const tinta = color("--c-ink");
-  const marca = color("--c-brand");
+  // El lienzo no hereda la letra de la página: hay que dársela.
+  Chart.defaults.font.family = getComputedStyle(contenedor.value).fontFamily;
+  const tinta = color("--color-tinta");
+  const marca = color("--color-marca");
   const esLinea = props.tipo === "line";
 
   // Cuántas marcas caben en el eje de categorías sin encimarse.
-  const topeMarcas = estrecho ? 6 : 12;
+  const topeMarcas = estrecho ? 5 : 12;
 
   const ejeCategorias = {
     grid: { display: false },
     border: { display: false },
     ticks: {
-      color: color("--c-ink", 0.55),
-      font: { size: estrecho ? 10 : 11 },
+      color: color("--color-tinta", 0.7),
+      font: { size: estrecho ? 12 : 13 },
       // Sin rotación: el texto en diagonal es lo que hacía ilegible el eje.
       maxRotation: 0,
       minRotation: 0,
@@ -98,12 +101,12 @@ function construir() {
   };
 
   const ejeValores = {
-    grid: { color: color("--c-ink", 0.06) },
+    grid: { color: color("--color-tinta", 0.06) },
     border: { display: false },
     beginAtZero: true,
     ticks: {
-      color: color("--c-ink", 0.55),
-      font: { size: estrecho ? 10 : 11 },
+      color: color("--color-tinta", 0.7),
+      font: { size: estrecho ? 12 : 13 },
       maxRotation: 0,
       maxTicksLimit: estrecho ? 4 : 6,
       callback: (v) => formatoEje(v),
@@ -116,7 +119,7 @@ function construir() {
       labels: props.etiquetas,
       datasets: [{
         data: props.valores,
-        backgroundColor: esLinea ? color("--c-brand", 0.12) : color("--c-brand", 0.85),
+        backgroundColor: esLinea ? color("--color-marca", 0.12) : color("--color-marca", 0.85),
         borderColor: marca,
         borderWidth: esLinea ? 2.5 : 0,
         borderRadius: esLinea ? 0 : 6,
@@ -140,8 +143,8 @@ function construir() {
         tooltip: {
           backgroundColor: tinta,
           padding: 10,
-          titleFont: { size: 12 },
-          bodyFont: { size: 13 },
+          titleFont: { size: 13 },
+          bodyFont: { size: 15 },
           displayColors: false,
           callbacks: {
             // El título del tooltip trae el nombre COMPLETO, aunque el eje lo
@@ -184,10 +187,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="contenedor" :style="{ height: `${alto}px` }" class="relative w-full min-w-0">
+  <div ref="contenedor" :style="{ height: hayDatos ? `${alto}px` : '6rem' }" class="relative w-full min-w-0">
     <p
       v-if="!hayDatos"
-      class="absolute inset-0 grid place-items-center text-center text-[13px] text-tinta/40"
+      class="absolute inset-0 grid place-items-center text-center text-[14px] text-ajustes-texto-2"
     >Sin datos en este rango</p>
     <!-- `!max-w-full`: Chart.js escribe width en linea (300px por defecto) y
          sin esto el lienzo empuja la seccion mas alla del contenedor (SPEC-022 A4) -->

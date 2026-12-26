@@ -19,20 +19,24 @@ const props = defineProps({
   ayuda: { type: String, default: "" },
   para: { type: String, default: "" },
   error: { type: String, default: "" },
+  // Algo que conviene saber pero no impide guardar (un color que no se lee).
+  aviso: { type: String, default: "" },
   enLinea: { type: Boolean, default: false },
 });
 
 const base = useId();
 const idAyuda = `${base}-ayuda`;
 const idError = `${base}-error`;
+const idAviso = `${base}-aviso`;
 const describe = computed(() => [
   props.ayuda ? idAyuda : null,
   props.error ? idError : null,
+  props.aviso ? idAviso : null,
 ].filter(Boolean).join(" ") || undefined);
 </script>
 
 <template>
-  <div class="@container min-h-14 px-4 py-3 sm:px-5">
+  <div data-fila class="@container min-h-14 px-4 py-3 sm:px-5">
     <div
       class="gap-x-8 gap-y-2"
       :class="enLinea
@@ -55,5 +59,6 @@ const describe = computed(() => [
       <svg class="mt-px size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 8v5M12 16.5h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" /></svg>
       <span>No se guardó: {{ error }}</span>
     </p>
+    <p v-if="aviso" :id="idAviso" class="mt-2 rounded-[10px] bg-[#FFF1D6] px-3 py-2 text-[13px] leading-snug font-semibold text-[#6B4600]">{{ aviso }}</p>
   </div>
 </template>

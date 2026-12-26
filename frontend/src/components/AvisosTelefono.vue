@@ -144,36 +144,30 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", alVolver)
 </script>
 
 <template>
-  <section class="avisos rounded-2xl bg-white p-4 text-panel-tinta shadow-[0_1px_2px_rgb(0_0_0/0.06)] sm:p-5" aria-labelledby="avisos-titulo">
+  <!-- El título lo pone la hoja que la contiene: aquí va solo lo que cambia. -->
+  <section class="rounded-2xl bg-ajustes-lista p-4 text-panel-tinta sm:p-5" aria-label="Avisos en este teléfono">
     <header class="flex items-center gap-3">
-      <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-panel-marca/10 text-panel-marca" aria-hidden="true">
+      <span class="grid size-11 shrink-0 place-items-center rounded-xl bg-panel-marca/10 text-panel-marca" aria-hidden="true">
         <!-- Campana -->
-        <svg viewBox="0 0 24 24" class="size-5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
           <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
         </svg>
       </span>
-      <div class="min-w-0 flex-1">
-        <h2 id="avisos-titulo" class="text-[17px] leading-tight font-semibold tracking-[-0.02em]">Avisos en este teléfono</h2>
-        <p class="mt-0.5 text-[13px] text-panel-tinta/60">Cuando una mesa lo llame, aunque la pantalla esté apagada.</p>
-      </div>
       <!-- El estado en texto y color, nunca solo color. -->
-      <span
-        class="shrink-0 rounded-full px-2.5 py-1 text-[12px] font-semibold"
-        :class="estadoBueno ? 'bg-panel-marca/10 text-panel-marca' : 'bg-panel-alt text-panel-tinta/70'"
-      >
-        <span v-if="estadoBueno" aria-hidden="true">● </span>{{ etiquetaEstado }}
-      </span>
+      <p class="min-w-0 flex-1 text-[17px] leading-tight font-bold" :class="{ 'text-panel-marca': estadoBueno }">
+        <span class="sr-only">Estado: </span>{{ etiquetaEstado }}
+      </p>
     </header>
 
     <div class="mt-4" aria-live="polite">
       <!-- Revisando -->
-      <p v-if="fase === 'cargando'" class="text-[15px] text-panel-tinta/60">Revisando este teléfono…</p>
+      <p v-if="fase === 'cargando'" class="text-[15px] text-ajustes-texto-2">Revisando este teléfono…</p>
 
       <!-- iPhone o iPad sin instalar -->
       <template v-else-if="fase === 'ios-sin-instalar'">
         <p class="text-[15px] leading-snug">En iPhone los avisos solo llegan si agrega MenúFlow a la pantalla de inicio. Son tres pasos:</p>
-        <ol class="mt-3 divide-y divide-panel-borde/70 overflow-hidden rounded-xl bg-panel">
+        <ol class="mt-3 divide-y divide-panel-borde/70 overflow-hidden rounded-xl bg-white">
           <li class="flex min-h-13 items-center gap-3 px-3 py-2.5">
             <span class="paso">1</span>
             <span class="flex-1 text-[15px] leading-snug">Toque <strong class="font-semibold">Compartir</strong> en la barra de Safari.</span>
@@ -206,9 +200,9 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", alVolver)
       </p>
 
       <!-- Servidor sin llaves -->
-      <div v-else-if="fase === 'sin-llaves'" class="rounded-xl bg-panel p-3 text-[15px] leading-snug">
+      <div v-else-if="fase === 'sin-llaves'" class="rounded-xl bg-white p-3 text-[15px] leading-snug">
         <p>Los avisos aún no están encendidos en el servidor.</p>
-        <p class="mt-1 text-[13px] text-panel-tinta/70">
+        <p class="mt-1 text-[13px] text-ajustes-texto-2">
           Para el administrador: genere las llaves con <code>manage.py generar_llaves_push</code>, póngalas en el
           <code>.env</code> del servidor y reinícielo.
         </p>
@@ -217,7 +211,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", alVolver)
       <!-- Permiso negado -->
       <template v-else-if="fase === 'denegado'">
         <p class="text-[15px] leading-snug">Este teléfono tiene bloqueados los avisos de MenúFlow. Para volver a permitirlos:</p>
-        <ol class="mt-3 divide-y divide-panel-borde/70 overflow-hidden rounded-xl bg-panel">
+        <ol class="mt-3 divide-y divide-panel-borde/70 overflow-hidden rounded-xl bg-white">
           <li v-for="(texto, i) in pasosPermiso" :key="i" class="flex min-h-13 items-center gap-3 px-3 py-2.5">
             <span class="paso">{{ i + 1 }}</span>
             <span class="flex-1 text-[15px] leading-snug">{{ texto }}</span>
@@ -272,7 +266,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", alVolver)
   border-radius: 9999px;
   background: var(--color-panel-marca);
   color: #fff;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -280,18 +274,14 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", alVolver)
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 44px;
+  min-height: 48px;
   padding: 0 1.25rem;
   border-radius: 0.75rem;
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
-  outline: none;
   /* Respuesta inmediata al presionar (SPEC-027 §7). */
   transition: transform 100ms ease-out;
-}
-.boton:focus-visible {
-  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--color-panel-marca);
 }
 .boton:active:not(:disabled) {
   transform: scale(0.97);
@@ -305,7 +295,8 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", alVolver)
   color: #fff;
 }
 .boton-secundario {
-  background: var(--color-panel-alt);
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.1);
   color: var(--color-panel-tinta);
 }
 

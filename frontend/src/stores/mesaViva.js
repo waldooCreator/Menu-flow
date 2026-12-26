@@ -16,7 +16,8 @@ import { useCarritoStore } from "./carrito";
 const CADA_LLAMADO_MS = { pendiente: 4000, en_camino: 6000 };
 
 /** Esperando a que habiliten la mesa hay prisa; después basta con vigilar. */
-function esperaDirecto({ activo, habilitado }) {
+function esperaDirecto({ activo, habilitado, sabido }) {
+  if (!sabido) return 4000; // no se alcanzó a preguntar: el carrito lo espera
   if (!activo) return 60_000; // por si encienden el modo con el cliente sentado
   return habilitado ? 15_000 : 4000;
 }
@@ -36,6 +37,8 @@ export const useMesaVivaStore = defineStore("mesaViva", {
     // `sabido`: ya respondió alguna vez. Distingue «se acaba de habilitar» de
     // «ya estaba habilitada cuando entró».
     directo: { activo: false, habilitado: false, sabido: false },
+    // Se preguntó y no hubo respuesta: el carrito deja de esperarla.
+    directoSinRespuesta: false,
   }),
 
   getters: {
@@ -74,6 +77,7 @@ export const useMesaVivaStore = defineStore("mesaViva", {
       this.llamado = null;
       this.errorLlamado = "";
       this.directo = { activo: false, habilitado: false, sabido: false };
+      this.directoSinRespuesta = false;
       this.consultarLlamado();
       this.consultarDirecto();
     },
@@ -106,7 +110,7 @@ export const useMesaVivaStore = defineStore("mesaViva", {
           const s = e.response.data?.reintentar_en;
           this.errorLlamado = `Ya avisamos hace un momento. Si nadie ha venido, inténtelo de nuevo en ${s ? `${s} segundos` : "unos segundos"}.`;
         } else if (status === 404) {
-          this.errorLlamado = "No pudimos avisar desde esta mesa. Hágale una seña a cualquier persona del personal.";
+          this.errorLlamado = "No pudimos avisar desde esta mesa. Hágale una seña a alguien del equipo.";
         } else {
           this.errorLlamado = "No pudimos avisar. Revise su conexión e inténtelo de nuevo.";
         }
@@ -150,6 +154,7 @@ export const useMesaVivaStore = defineStore("mesaViva", {
         if (useCarritoStore().mesaCodigo !== mesaCodigo) return;
         // 404: la mesa ya no existe. Con la red caída se conserva lo sabido.
         if (e.response?.status === 404) this.directo = { activo: false, habilitado: false, sabido: true };
+        else this.directoSinRespuesta = true;
       }
       clearTimeout(relojDirecto);
       if (encendido) relojDirecto = setTimeout(() => this.consultarDirecto(), esperaDirecto(this.directo));

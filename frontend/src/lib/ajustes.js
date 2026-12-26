@@ -11,6 +11,7 @@ import { onBeforeRouteLeave } from "vue-router";
 import {
   actualizarParametro, listarParametros, subirImagenParametro,
 } from "../api/configuracion";
+import { useAuthStore } from "../stores/auth";
 import { aplicarTemaCliente } from "./tema";
 import { PERMISOS_AJUSTES, cumple } from "./permisos";
 
@@ -197,23 +198,39 @@ export function bloquesDe(seccion, parametros) {
  * reescriben aquí venían en jerga («umbral», «locale») o sin tildes.
  */
 export const PISTAS = {
-  "propina-porcentaje": { sufijo: "%", teclado: "decimal", corto: true },
-  "impuesto-porcentaje": { sufijo: "%", teclado: "decimal", corto: true },
+  "propina-porcentaje": { sufijo: "%", teclado: "decimal", corto: true, ayuda: "Se sugiere en la cuenta. Es voluntaria: el cliente siempre puede decir que no." },
+  "impuesto-porcentaje": { sufijo: "%", teclado: "decimal", corto: true, ayuda: "Si queda en 0, no aparece en la cuenta." },
   "qr-vigencia-horas": { sufijo: "horas", teclado: "numeric", corto: true, etiqueta: "Vigencia del QR de un pedido", ayuda: "Pasado este tiempo, el cliente tiene que generar un QR nuevo." },
   "umbral-cronometro-amarillo": { sufijo: "min", teclado: "numeric", corto: true, etiqueta: "Comanda en amarillo después de", ayuda: "Minutos desde que llega la comanda a la estación." },
   "umbral-cronometro-rojo": { sufijo: "min", teclado: "numeric", corto: true, etiqueta: "Comanda en rojo después de", ayuda: "Minutos desde que llega la comanda: ya va tarde." },
   "pedido-directo-en-mesa": { etiqueta: "Pedido directo desde la mesa", ayuda: "El mesero habilita la mesa y el cliente envía a cocina sin mostrar un código." },
   moneda: { corto: true, mayusculas: true, ayuda: "Código de tres letras: COP, USD, MXN…" },
   locale: { corto: true, etiqueta: "Formato regional", ayuda: "Cómo se escriben números y fechas: es-CO (Colombia), es-MX (México), en-US…" },
-  "mapa-latitud": { teclado: "decimal", corto: true },
-  "mapa-longitud": { teclado: "decimal", corto: true, etiqueta: "Longitud de la sede" },
-  "numero-whatsapp": { teclado: "numeric", tipo: "tel" },
+  "mapa-latitud": { teclado: "text", corto: true, etiqueta: "Latitud", ayuda: "El primer número que muestra Google Maps." },
+  "mapa-longitud": { teclado: "text", corto: true, etiqueta: "Longitud", ayuda: "El segundo número. En Colombia empieza con un menos." },
+  "numero-whatsapp": { teclado: "numeric", tipo: "tel", ayuda: "Con el indicativo del país adelante y sin espacios, por ejemplo 573001234567." },
   telefono: { tipo: "tel" },
   correo: { tipo: "email" },
-  "whatsapp-mensaje": { largo: true },
+  "whatsapp-mensaje": { largo: true, etiqueta: "Mensaje que llega por WhatsApp", ayuda: "Donde diga {nombre} y {direccion} sale lo que escribió el cliente. Déjelos tal cual, con las llaves." },
   "hero-subtitulo": { largo: true },
   "mensaje-pie-tiquete": { largo: true },
   "texto-pie-sitio": { largo: true },
+  "color-bg": { ayuda: "El color de fondo de toda la página. Uno claro cansa menos la vista." },
+  "color-bg-alt": { ayuda: "El de los recuadros, detrás de las fotos de los platos." },
+  "color-ink": { ayuda: "El de las letras. Mientras más contraste con el fondo, mejor se lee." },
+  "color-primario": { ayuda: "El de los títulos, los precios y los botones." },
+  "color-primario-suave": { ayuda: "Para adornos y platos sin foto." },
+  "color-acento": { ayuda: "Para lo que debe saltar a la vista: el botón de la portada, las promociones y el de agregar un plato." },
+  "fuente-titulos": { etiqueta: "Letra de los títulos", ayuda: "" },
+  "fuente-cuerpo": { etiqueta: "Letra del resto del texto", ayuda: "" },
+  "estaciones-unificadas": { ayuda: "Encendido, todo llega a la estación por defecto, también las bebidas. Apagado, cada plato va a la estación de su categoría." },
+  "realidad-aumentada-activa": { ayuda: "Encendido, los platos que tienen modelo muestran el botón 3D. Apagado, ningún cliente lo ve." },
+  "etiqueta-encuentranos": { etiqueta: "Título de la ubicación", ayuda: "" },
+  "etiqueta-visitanos": { etiqueta: "Texto sobre la ubicación", ayuda: "Va en letra pequeña, encima del título." },
+  "etiqueta-direccion": { etiqueta: "Título de la dirección", ayuda: "" },
+  "etiqueta-horario": { etiqueta: "Título del horario", ayuda: "" },
+  "etiqueta-contacto": { etiqueta: "Título del contacto", ayuda: "" },
+  "etiqueta-como-llegar": { etiqueta: "Título del mapa", ayuda: "" },
   "formato-tiquete": { opciones: [["rollo", "Rollo térmico (80 mm)"], ["carta", "Hoja carta"]], ayuda: "El tamaño de papel en que se imprime el comprobante." },
 };
 
@@ -254,6 +271,66 @@ export function useParametros() {
 const VALORES_SI = ["1", "true", "si", "sí"];
 export const esSi = (valor) => VALORES_SI.includes(String(valor ?? "").trim().toLowerCase());
 
+/* --- Colores que no se leen -------------------------------------------- */
+
+/** Luminancia de un #rrggbb (WCAG), o null si está a medio escribir. */
+function luminancia(hex) {
+  const partes = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex ?? "").trim());
+  if (!partes) return null;
+  const [r, g, b] = partes.slice(1).map((p) => {
+    const x = parseInt(p, 16) / 255;
+    return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** ¿Se lee uno sobre el otro (AA, 4,5:1)? A medio escribir no se opina. */
+export function seLee(a, b) {
+  const [x, y] = [luminancia(a), luminancia(b)];
+  if (x === null || y === null) return true;
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) >= 4.5;
+}
+
+/**
+ * Los colores del borrador que no se van a leer: { clave → qué pasa }.
+ *
+ * La página del cliente corrige sola lo ilegible (`lib/contraste.js`), así que
+ * no es un error y se puede guardar. Pero el dueño escogió un color y va a ver
+ * otro: es mejor que lo sepa aquí, antes de guardarlo, que extrañarse después.
+ */
+export function avisosDeColor(valor) {
+  const avisos = {};
+  const fondo = valor("color-bg");
+  const tono = (luminancia(fondo) ?? 1) > 0.18 ? "oscuro" : "claro";
+  const arreglo = `La página lo pondrá más ${tono} para que se lea; si lo quiere exacto, escoja usted uno más ${tono}.`;
+  if (!seLee(valor("color-primario"), fondo)) {
+    avisos["color-primario"] = `Los títulos y los precios casi no se leen con este color sobre el fondo. ${arreglo}`;
+  }
+  if (!seLee(valor("color-ink"), fondo)) {
+    avisos["color-ink"] = `Las letras casi no se leen sobre el fondo. ${arreglo}`;
+  }
+  return avisos;
+}
+
+/* --- Avisos breves ---------------------------------------------------- */
+
+/**
+ * El aviso que sale abajo y se va solo (lo pinta `AjustesAviso`). El reloj del
+ * anterior se cancela: sin eso, dos cambios seguidos borraban el segundo aviso
+ * antes de que alguien alcanzara a leerlo. Un error se queda más tiempo.
+ */
+export function useAviso() {
+  const mensaje = ref(null);
+  let reloj = null;
+  function avisar(texto, error = false) {
+    clearTimeout(reloj);
+    mensaje.value = { texto, error };
+    reloj = setTimeout(() => (mensaje.value = null), error ? 6000 : 3500);
+  }
+  onBeforeUnmount(() => clearTimeout(reloj));
+  return { mensaje, avisar };
+}
+
 /* --- Cambios sin guardar ---------------------------------------------- */
 
 /** Cuántos cambios sin guardar tiene cada sección (el punto de la lista). */
@@ -284,8 +361,18 @@ export const textoCambios = (n) => `${plural(n, "cambio", "cambios")} sin guarda
  * Pregunta antes de salir de una sección con cambios: al cambiar de
  * sección o de pantalla (guardia del enrutador) y al cerrar o recargar la
  * pestaña (`beforeunload`, el único aviso que el navegador permite ahí).
+ *
+ * «Salir» cierra la sesión y luego navega, así que al llegar aquí ya no hay
+ * sesión: quien contestaba «Seguir editando» se quedaba en la pantalla sin
+ * poder guardar nada. Mientras se pregunta se le devuelve, y se vuelve a
+ * cerrar solo si de verdad sale.
  */
 export function useAvisoAlSalir(seccion, cantidad) {
+  const auth = useAuthStore();
+  let sesion = null; // la última que hubo abierta
+  watchEffect(() => {
+    if (auth.token) sesion = { token: auth.token, perfil: auth.perfil };
+  }, { flush: "sync" });
   function alDescargar(evento) {
     if (!cantidad.value) return;
     evento.preventDefault();
@@ -297,11 +384,18 @@ export function useAvisoAlSalir(seccion, cantidad) {
   onBeforeRouteLeave(async () => {
     const n = cantidad.value;
     if (!n) return true;
-    return preguntar({
-      titulo: "¿Salir sin guardar?",
+    const cerrando = !auth.autenticado && !!sesion;
+    if (cerrando) {
+      auth.guardarToken(sesion.token);
+      auth.guardarPerfil(sesion.perfil);
+    }
+    const sale = await preguntar({
+      titulo: cerrando ? "¿Cerrar sesión sin guardar?" : "¿Salir sin guardar?",
       texto: `Tiene ${textoCambios(n)} en «${SECCIONES[seccion]?.nombre ?? "esta sección"}». Si sale ahora, se pierden.`,
-      aceptar: "Salir sin guardar",
+      aceptar: cerrando ? "Cerrar sesión" : "Salir sin guardar",
     });
+    if (sale && cerrando) auth.cerrarSesion();
+    return sale;
   });
 }
 
@@ -407,10 +501,13 @@ export function useBorrador(seccion, lista) {
     guardando.value = true;
     resultado.value = null;
     const lote = cambiados.value;
-    const tareas = lote.map((p) => () => (
-      archivos[p.id]
-        ? subirImagenParametro(p.id, archivos[p.id].archivo)
-        : actualizarParametro(p.id, { valor: valores[p.id] })
+    // Lo que se manda, congelado: si alguien sigue escribiendo mientras se
+    // guarda, lo nuevo queda pendiente en vez de perderse.
+    const enviado = lote.map((p) => archivos[p.id] ?? valores[p.id]);
+    const tareas = lote.map((p, i) => () => (
+      p.tipo === "imagen"
+        ? subirImagenParametro(p.id, enviado[i].archivo)
+        : actualizarParametro(p.id, { valor: enviado[i] })
     ));
     const respuestas = await enTandas(tareas);
     let guardados = 0;
@@ -421,8 +518,8 @@ export function useBorrador(seccion, lista) {
         // Se actualiza la copia compartida: las demás secciones y la vista
         // previa ven el valor nuevo sin volver a pedir la lista.
         Object.assign(p, r.valor);
-        delete valores[p.id];
-        if (archivos[p.id]) {
+        if (valores[p.id] === enviado[i]) delete valores[p.id];
+        if (archivos[p.id] && archivos[p.id] === enviado[i]) {
           URL.revokeObjectURL(archivos[p.id].url);
           delete archivos[p.id];
         }

@@ -3,6 +3,11 @@
  * Una estación y por dónde le llegan los pedidos (SPEC-028, decisión 3):
  * pantalla y papel, solo papel o solo pantalla, y en cuál impresora.
  *
+ * Una línea por lugar, con listas y no con tres botones: el mismo selector
+ * repetido para cocina, bar, postres… llenaba la pantalla de un teléfono, y
+ * lo que se quiere es ver de un vistazo cómo quedó cada uno. Con una sola
+ * impresora no se pregunta cuál.
+ *
  * La API no guarda el modo: sale de `impresora` y `usa_pantalla`. Por eso
  * «papel» sin impresora escogida no se puede guardar todavía; se queda aquí
  * esperando a que la escojan, y la estación sigue como estaba.
@@ -30,6 +35,9 @@ const guardado = computed(() => {
 });
 const modo = computed(() => enEspera.value ?? guardado.value);
 const elegida = computed(() => props.impresoras.find((i) => i.id === props.estacion.impresora) ?? null);
+// Con varias impresoras la segunda lista tiene su puesto aunque ese lugar no la
+// use: así las primeras quedan una debajo de la otra.
+const dosListas = computed(() => props.impresoras.length > 1 || !!enEspera.value);
 
 function cambiarModo(nuevo) {
   if (nuevo === "pantalla") {
@@ -59,31 +67,29 @@ watch(() => props.estacion.impresora, () => (enEspera.value = null));
 </script>
 
 <template>
-  <div class="@container px-4 py-4 sm:px-5">
-    <div class="grid items-start gap-x-6 gap-y-3 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,2.2fr)]">
-      <h4 :id="`${base}-nombre`" class="min-w-0 text-[16px] leading-snug font-extrabold break-words @2xl:pt-2.5">{{ estacion.nombre }}</h4>
-      <div class="grid min-w-0 gap-2.5 @lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <div role="radiogroup" :aria-labelledby="`${base}-nombre`" class="grid grid-cols-3 gap-1 rounded-control bg-ajustes-chip p-1">
-          <label
-            v-for="m in MODOS" :key="m.v"
-            class="aj-pulsa grid min-h-11 cursor-pointer place-items-center rounded-[9px] px-1 text-center text-[13px] leading-tight font-bold has-focus-visible:outline-3 has-focus-visible:outline-panel-marca/45"
-            :class="modo === m.v ? 'bg-white text-panel-marca shadow-[0_1px_4px_rgb(0_0_0/0.16)]' : 'text-ajustes-texto-2'"
-          >
-            <input type="radio" class="sr-only" :name="`${base}-modo`" :checked="modo === m.v" @change="cambiarModo(m.v)" />
-            {{ m.n }}
-          </label>
-        </div>
+  <div class="@container px-4 py-3 sm:px-5">
+    <div class="grid items-center gap-x-6 gap-y-2" :class="dosListas ? '@xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : 'grid-cols-[minmax(0,1fr)_minmax(0,11.5rem)]'">
+      <h4 class="min-w-0 text-[16px] leading-snug font-extrabold break-words">{{ estacion.nombre }}</h4>
+      <div class="grid min-w-0 gap-2" :class="{ 'grid-cols-2': dosListas }">
         <select
-          v-if="modo !== 'pantalla'"
-          :value="estacion.impresora ?? ''" :aria-label="`Impresora de ${estacion.nombre}`" class="aj-campo min-h-[3.25rem]! font-semibold"
+          :value="modo" :aria-label="`Por dónde le llegan los pedidos a ${estacion.nombre}`"
+          class="aj-campo min-w-0 px-2.5 text-[15px]! font-semibold" @change="cambiarModo($event.target.value)"
+        >
+          <option v-for="m in MODOS" :key="m.v" :value="m.v">{{ m.n }}</option>
+        </select>
+        <select
+          v-if="dosListas && modo !== 'pantalla'"
+          :value="estacion.impresora ?? ''" :aria-label="`Impresora de ${estacion.nombre}`"
+          :aria-describedby="enEspera ? `${base}-falta` : undefined"
+          class="aj-campo min-w-0 px-2.5 text-[15px]! font-semibold" :class="{ 'border-ajustes-pendiente!': enEspera }"
           @change="cambiarImpresora"
         >
-          <option value="" disabled>Escoja la impresora…</option>
+          <option value="" disabled>¿Cuál impresora?</option>
           <option v-for="i in impresoras" :key="i.id" :value="i.id">{{ i.nombre }}{{ i.activa ? "" : " (apagada)" }}</option>
         </select>
       </div>
     </div>
-    <p v-if="enEspera" role="status" class="mt-2 text-[13px] font-semibold text-[#7A5000]">Escoja la impresora para guardar este cambio.</p>
+    <p v-if="enEspera" :id="`${base}-falta`" role="status" class="mt-2 text-[13px] font-semibold text-[#7A5000]">Escoja la impresora para guardar este cambio.</p>
     <p v-else-if="elegida && !elegida.activa" class="mt-2 text-[13px] font-semibold text-alerta">
       «{{ elegida.nombre }}» está apagada: por ahora los pedidos salen en la pantalla.
     </p>

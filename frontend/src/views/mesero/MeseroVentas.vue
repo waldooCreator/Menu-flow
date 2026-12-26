@@ -18,6 +18,7 @@ import {
 } from "../../api/cuentas";
 import { listarCajas } from "../../api/caja";
 import { imprimir } from "../../api/impresion";
+import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
 import { formatearMoneda } from "../../lib/tema";
@@ -145,13 +146,21 @@ function filtrosActuales() {
   };
 }
 
+// Con dos filtros cambiados seguidos solo cuenta la última consulta.
+let consulta = 0;
 async function cargar() {
+  const mia = ++consulta;
   error.value = null;
   try {
     const r = await listarVentas(filtrosActuales());
+    if (mia !== consulta) return;
     ventas.value = r.ventas ?? [];
     totales.value = r.totales;
     porMedioPago.value = r.por_medio_pago ?? [];
+    // Lo marcado que ya no está a la vista se suelta: «Ver tiquetes» no puede
+    // imprimir ventas que nadie ve seleccionadas.
+    const visibles = new Set(ventas.value.map((v) => v.id));
+    seleccionadas.value = new Set([...seleccionadas.value].filter((id) => visibles.has(id)));
     opciones.value = r.opciones ?? { mesas: [], cobradores: [] };
   } catch (e) {
     error.value = e.response?.data?.detalle || "No se pudieron cargar las ventas.";
@@ -242,14 +251,19 @@ function descargarTiquetes() {
   URL.revokeObjectURL(enlace.href);
 }
 
+/** Lo que escribió un cliente va a un archivo HTML: como texto, no como código. */
+function limpio(texto) {
+  return String(texto ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+}
+
 function plantillaTiquete(tiquete) {
   const c = tiquete.configuracion || {};
   const items = (tiquete.items || []).map((item) =>
-    `<div class="fila"><span>${item.cantidad} × ${item.nombre}</span><span>${moneda.format(item.precio * item.cantidad)}</span></div>${item.observacion ? `<small>${item.observacion}</small>` : ""}`
+    `<div class="fila"><span>${item.cantidad} × ${limpio(item.nombre)}</span><span>${moneda.format(item.precio * item.cantidad)}</span></div>${item.observacion ? `<small>${limpio(item.observacion)}</small>` : ""}`
   ).join("");
   const vuelto = tiquete.vuelto_efectivo
     ? `<div class="fila"><span>Recibió ${moneda.format(tiquete.recibido_efectivo)} · vuelto</span><b>${moneda.format(tiquete.vuelto_efectivo)}</b></div>` : "";
-  return `<article class="tiquete"><h1>${c.nombre || "Restaurante"}</h1><p>${c.nit ? `NIT ${c.nit}<br>` : ""}${c.direccion || ""}<br>${c.telefono || ""}</p><p><strong>${tiquete.numero || "Sin número"}</strong><br>${hora(tiquete.fecha)} · ${tiquete.mesa || tiquete.destino}</p>${items}<hr><div class="fila">Subtotal <b>${moneda.format(tiquete.subtotal)}</b></div>${tiquete.impuesto ? `<div class="fila">Impuesto <b>${moneda.format(tiquete.impuesto)}</b></div>` : ""}${tiquete.propina ? `<div class="fila">Propina <b>${moneda.format(tiquete.propina)}</b></div>` : ""}${tiquete.envio ? `<div class="fila">Envío <b>${moneda.format(tiquete.envio)}</b></div>` : ""}<div class="fila"><strong>Total</strong><strong>${moneda.format(tiquete.total)}</strong></div><p>${tiquete.medio_pago || ""}</p>${vuelto}<p>${c.mensaje || ""}</p></article>`;
+  return `<article class="tiquete"><h1>${limpio(c.nombre || "Restaurante")}</h1><p>${c.nit ? `NIT ${limpio(c.nit)}<br>` : ""}${limpio(c.direccion)}<br>${limpio(c.telefono)}</p><p><strong>${tiquete.numero || "Sin número"}</strong><br>${hora(tiquete.fecha)} · ${limpio(tiquete.mesa || tiquete.destino)}</p>${items}<hr><div class="fila">Subtotal <b>${moneda.format(tiquete.subtotal)}</b></div>${tiquete.impuesto ? `<div class="fila">Impuesto <b>${moneda.format(tiquete.impuesto)}</b></div>` : ""}${tiquete.propina ? `<div class="fila">Propina <b>${moneda.format(tiquete.propina)}</b></div>` : ""}${tiquete.envio ? `<div class="fila">Envío <b>${moneda.format(tiquete.envio)}</b></div>` : ""}<div class="fila"><strong>Total</strong><strong>${moneda.format(tiquete.total)}</strong></div><p>${limpio(tiquete.medio_pago)}</p>${vuelto}<p>${limpio(c.mensaje)}</p></article>`;
 }
 
 async function cargarConsolidado() {
@@ -263,7 +277,9 @@ async function cargarConsolidado() {
   }
 }
 
+const descargando = ref(false);
 async function descargarExcel() {
+  descargando.value = true;
   try {
     const respuesta = await exportarVentas(filtrosActuales());
     const enlace = document.createElement("a");
@@ -272,7 +288,9 @@ async function descargarExcel() {
     enlace.click();
     URL.revokeObjectURL(enlace.href);
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo descargar Excel.";
+    error.value = e.response?.data?.detalle || "No se pudo descargar el archivo de Excel. Revise la conexión e intente de nuevo.";
+  } finally {
+    descargando.value = false;
   }
 }
 
@@ -281,12 +299,19 @@ async function abrirDetalle(venta) {
   detalle.value = { ...venta, pedidos: null };
   try {
     const completo = await obtenerCuenta(venta.id);
-    detalle.value = { ...venta, pedidos: completo.pedidos ?? [] };
+    // Si ya la cerraron, o abrieron otra, esta respuesta no la trae de vuelta.
+    if (detalle.value?.id === venta.id) detalle.value = { ...venta, pedidos: completo.pedidos ?? [] };
   } catch {
-    detalle.value = { ...venta, pedidos: [] };
+    if (detalle.value?.id === venta.id) detalle.value = { ...venta, pedidos: [] };
   } finally {
     cargandoDetalle.value = false;
   }
+}
+
+/** «sábado, 26 de diciembre»: el mediodía evita que la zona horaria lo corra. */
+function nombreDia(fecha) {
+  const f = new Date(`${fecha}T12:00:00`);
+  return Number.isNaN(f.getTime()) ? fecha : f.toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long" });
 }
 
 function hora(iso_) {
@@ -297,110 +322,108 @@ function hora(iso_) {
 
 onMounted(async () => {
   aplicarAtajo("hoy");
-  cajas.value = await listarCajas();
+  // Sin las cajas solo se pierde el filtro por medio de pago.
+  cajas.value = await listarCajas().catch(() => []);
 });
 </script>
 
 <template>
-  <MarcoInterno titulo="Ventas" ancho="max-w-4xl">
+  <MarcoInterno titulo="Ventas" ancho="max-w-5xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <p v-if="error" class="mb-4 rounded-xl bg-alerta/10 px-3.5 py-2.5 text-[13px] font-semibold text-alerta">
+    <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-4">
       {{ error }}
     </p>
 
     <!-- ===== Los números del rango ===== -->
     <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-      <div class="rounded-2xl border border-marca/12 bg-white p-4">
-        <p class="text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Vendido</p>
-        <p class="mt-1.5 font-display text-[22px] leading-none font-light text-marca">
+      <div class="in-tarjeta p-4">
+        <p class="text-[13px] font-semibold text-ajustes-texto-2">Vendido</p>
+        <p class="mt-1.5 text-[22px] leading-none font-extrabold text-marca tracking-[-0.02em]">
           {{ moneda.format(totales.vendido) }}
         </p>
-        <p class="mt-1 text-[11px] text-tinta/45">sin propina</p>
+        <p class="mt-1 text-[13px] text-ajustes-texto-2">sin propina</p>
       </div>
-      <div class="rounded-2xl border border-marca/12 bg-white p-4">
-        <p class="text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Propinas</p>
-        <p class="mt-1.5 font-display text-[22px] leading-none font-light text-amber-700">
+      <div class="in-tarjeta p-4">
+        <p class="text-[13px] font-semibold text-ajustes-texto-2">Propinas</p>
+        <p class="mt-1.5 text-[22px] leading-none font-extrabold text-amber-800 tracking-[-0.02em]">
           {{ moneda.format(totales.propinas) }}
         </p>
-        <p class="mt-1 text-[11px] text-tinta/45">de los meseros</p>
+        <p class="mt-1 text-[13px] text-ajustes-texto-2">de los meseros</p>
       </div>
-      <div class="rounded-2xl border border-marca/12 bg-white p-4">
-        <p class="text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Entró a caja</p>
-        <p class="mt-1.5 font-display text-[22px] leading-none font-light text-emerald-700">
+      <div class="in-tarjeta p-4">
+        <p class="text-[13px] font-semibold text-ajustes-texto-2">Entró a caja</p>
+        <p class="mt-1.5 text-[22px] leading-none font-extrabold text-emerald-700 tracking-[-0.02em]">
           {{ moneda.format(totales.cobrado) }}
         </p>
-        <p class="mt-1 text-[11px] text-tinta/45">todo incluido</p>
+        <p class="mt-1 text-[13px] text-ajustes-texto-2">todo incluido</p>
       </div>
-      <div class="rounded-2xl border border-marca/12 bg-white p-4">
-        <p class="text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Ventas</p>
-        <p class="mt-1.5 font-display text-[22px] leading-none font-light text-marca">
+      <div class="in-tarjeta p-4">
+        <p class="text-[13px] font-semibold text-ajustes-texto-2">Ventas</p>
+        <p class="mt-1.5 text-[22px] leading-none font-extrabold text-marca tracking-[-0.02em]">
           {{ totales.cantidad }}
         </p>
-        <p v-if="totales.anuladas" class="mt-1 text-[11px] font-semibold text-alerta">
+        <p v-if="totales.anuladas" class="mt-1 text-[13px] font-semibold text-alerta">
           {{ totales.anuladas }} {{ totales.anuladas === 1 ? "anulada" : "anuladas" }}
         </p>
-        <p v-else class="mt-1 text-[11px] text-tinta/45">ninguna anulada</p>
+        <p v-else class="mt-1 text-[13px] text-ajustes-texto-2">ninguna anulada</p>
       </div>
     </div>
 
     <!-- ===== Por medio de pago: la línea que se compara contra el banco ===== -->
-    <div v-if="porMedioPago.length" class="mt-3 rounded-2xl border border-marca/12 bg-white p-4">
-      <p class="mb-2.5 text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">
+    <div v-if="porMedioPago.length" class="in-tarjeta mt-3 p-4">
+      <p class="mb-2.5 text-[13px] font-semibold text-ajustes-texto-2">
         Entró por cada medio
       </p>
       <ul class="flex flex-wrap gap-x-6 gap-y-2">
-        <li v-for="m in porMedioPago" :key="m.medio_pago" class="text-[14px]">
-          <span class="text-tinta/60">{{ m.medio_pago }}</span>
+        <li v-for="m in porMedioPago" :key="m.medio_pago" class="text-[15px]">
+          <span class="text-ajustes-texto-2">{{ m.medio_pago }}</span>
           <span class="ml-2 font-semibold tabular-nums">{{ moneda.format(m.cobrado) }}</span>
-          <span class="ml-1 text-[12px] text-tinta/40">({{ m.cantidad }})</span>
+          <span class="ml-1 text-[13px] text-ajustes-texto-2">({{ m.cantidad }})</span>
         </li>
       </ul>
     </div>
 
     <!-- ===== Filtros ===== -->
-    <div class="mt-3 rounded-2xl border border-marca/12 bg-white p-4">
-      <div class="mb-3 flex flex-wrap gap-1.5">
+    <div class="in-tarjeta mt-3 p-4">
+      <div class="-mx-4 mb-2.5 flex gap-1.5 overflow-x-auto px-4 py-0.5 [scrollbar-width:none] sm:mx-0 sm:px-0.5 [&::-webkit-scrollbar]:hidden">
         <button
           v-for="(_, clave) in ATAJOS" :key="clave"
           @click="aplicarAtajo(clave)"
-          class="min-h-11 cursor-pointer rounded-full border px-4 text-[12.5px] font-semibold capitalize transition-colors"
-          :class="atajoActivo === clave
-            ? 'border-marca bg-marca text-lienzo'
-            : 'border-marca/20 text-marca hover:border-marca'"
-        >{{ clave === 'semana' ? 'Esta semana' : clave === 'mes' ? 'Este mes' : clave }}</button>
+          :aria-pressed="atajoActivo === clave" class="aj-chip shrink-0 text-[15px] font-bold"
+        >{{ { hoy: 'Hoy', ayer: 'Ayer', semana: 'Esta semana', mes: 'Este mes' }[clave] }}</button>
       </div>
 
-      <div class="flex flex-wrap items-end gap-2.5">
+      <div class="grid grid-cols-2 items-end gap-2.5 sm:flex sm:flex-wrap">
         <div>
-          <label for="v-desde" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Desde</label>
+          <label for="v-desde" class="in-etiqueta">Desde</label>
           <input
             id="v-desde" v-model="desde" type="date" @change="fechaManual"
-            class="min-h-11 rounded-xl border border-marca/20 px-3 text-[13.5px] outline-none focus:border-marca"
+            class="aj-campo"
           />
         </div>
         <div>
-          <label for="v-hasta" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Hasta</label>
+          <label for="v-hasta" class="in-etiqueta">Hasta</label>
           <input
             id="v-hasta" v-model="hasta" type="date" @change="fechaManual"
-            class="min-h-11 rounded-xl border border-marca/20 px-3 text-[13.5px] outline-none focus:border-marca"
+            class="aj-campo"
           />
         </div>
         <div>
-          <label for="v-medio" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Medio</label>
+          <label for="v-medio" class="in-etiqueta">Medio</label>
           <select
             id="v-medio" v-model="medioPago" @change="cargar"
-            class="min-h-11 cursor-pointer rounded-xl border border-marca/20 bg-white px-3 text-[13.5px]"
+            class="aj-campo"
           >
             <option value="">Todos</option>
             <option v-for="c in cajas" :key="c.id" :value="c.id">{{ c.nombre }}</option>
           </select>
         </div>
         <div>
-          <label for="v-tipo" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Tipo</label>
+          <label for="v-tipo" class="in-etiqueta">Tipo</label>
           <select
             id="v-tipo" v-model="tipo" @change="cargar"
-            class="min-h-11 cursor-pointer rounded-xl border border-marca/20 bg-white px-3 text-[13.5px]"
+            class="aj-campo"
           >
             <option value="">Todo</option>
             <option value="mesa">Mesa</option>
@@ -408,20 +431,18 @@ onMounted(async () => {
           </select>
         </div>
 
-        <label class="flex min-h-11 cursor-pointer items-center gap-2 text-[12.5px] font-semibold text-marca">
+        <label class="flex min-h-11 cursor-pointer items-center gap-2 text-[15px] font-semibold">
           <span class="-m-2.5 grid min-h-11 min-w-11 place-items-center p-2.5"><input
             v-model="verAnuladas" type="checkbox" @change="cargar"
-            class="size-4 cursor-pointer accent-marca"
+            class="size-5 cursor-pointer accent-marca"
           /></span>
           Ver anuladas
         </label>
 
         <button
           @click="filtrosAbiertos = !filtrosAbiertos"
-          class="ml-auto min-h-11 cursor-pointer rounded-full border px-4 text-[12.5px] font-semibold transition-colors"
-          :class="filtrosPuestos
-            ? 'border-marca bg-marca text-lienzo'
-            : 'border-marca/20 text-marca hover:border-marca'"
+          :aria-expanded="filtrosAbiertos"
+          class="px-4 sm:ml-auto" :class="filtrosPuestos ? 'aj-boton' : 'aj-boton-suave'"
         >
           Más filtros<template v-if="filtrosPuestos"> · {{ filtrosPuestos }}</template>
         </button>
@@ -431,12 +452,12 @@ onMounted(async () => {
            usa la fecha. Abiertos de entrada, la pantalla sería un formulario
            antes de dejar ver una sola venta. -->
       <div v-if="filtrosAbiertos" class="mt-4 border-t border-marca/12 pt-4">
-        <div class="flex flex-wrap items-end gap-2.5">
+        <div class="grid grid-cols-2 items-end gap-2.5 sm:flex sm:flex-wrap">
           <div>
-            <label for="v-mesa" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Mesa</label>
+            <label for="v-mesa" class="in-etiqueta">Mesa</label>
             <select
               id="v-mesa" v-model="mesa" @change="cargar"
-              class="min-h-11 cursor-pointer rounded-xl border border-marca/20 bg-white px-3 text-[13.5px]"
+              class="aj-campo"
             >
               <option value="">Todas</option>
               <option v-for="m in opciones.mesas" :key="m.id" :value="m.id">{{ m.nombre }}</option>
@@ -444,10 +465,10 @@ onMounted(async () => {
           </div>
 
           <div>
-            <label for="v-cobrador" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Cobró</label>
+            <label for="v-cobrador" class="in-etiqueta">Cobró</label>
             <select
               id="v-cobrador" v-model="cobradoPor" @change="cargar"
-              class="min-h-11 cursor-pointer rounded-xl border border-marca/20 bg-white px-3 text-[13.5px]"
+              class="aj-campo"
             >
               <option value="">Cualquiera</option>
               <option v-for="c in opciones.cobradores" :key="c.id" :value="c.id">{{ c.username }}</option>
@@ -455,37 +476,37 @@ onMounted(async () => {
           </div>
 
           <div>
-            <label for="v-min" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Desde $</label>
+            <label for="v-min" class="in-etiqueta">Desde $</label>
             <input
               id="v-min" v-model="montoMin" type="number" min="0" inputmode="numeric" placeholder="0"
               @change="cargar"
-              class="min-h-11 w-28 rounded-xl border border-marca/20 px-3 text-right text-[13.5px] tabular-nums outline-none focus:border-marca"
+              class="aj-campo text-right tabular-nums sm:w-32"
             />
           </div>
           <div>
-            <label for="v-max" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Hasta $</label>
+            <label for="v-max" class="in-etiqueta">Hasta $</label>
             <input
               id="v-max" v-model="montoMax" type="number" min="0" inputmode="numeric" placeholder="sin tope"
               @change="cargar"
-              class="min-h-11 w-28 rounded-xl border border-marca/20 px-3 text-right text-[13.5px] tabular-nums outline-none focus:border-marca"
+              class="aj-campo text-right tabular-nums sm:w-32"
             />
           </div>
 
           <div>
-            <label for="v-hd" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Entre las</label>
+            <label for="v-hd" class="in-etiqueta">Entre las</label>
             <select
               id="v-hd" v-model="horaDesde" @change="cargar"
-              class="min-h-11 cursor-pointer rounded-xl border border-marca/20 bg-white px-3 text-[13.5px]"
+              class="aj-campo"
             >
               <option value="">—</option>
               <option v-for="h in 24" :key="h" :value="h - 1">{{ String(h - 1).padStart(2, '0') }}:00</option>
             </select>
           </div>
           <div>
-            <label for="v-hh" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Y las</label>
+            <label for="v-hh" class="in-etiqueta">Y las</label>
             <select
               id="v-hh" v-model="horaHasta" @change="cargar"
-              class="min-h-11 cursor-pointer rounded-xl border border-marca/20 bg-white px-3 text-[13.5px]"
+              class="aj-campo"
             >
               <option value="">—</option>
               <option v-for="h in 24" :key="h" :value="h - 1">{{ String(h - 1).padStart(2, '0') }}:59</option>
@@ -493,10 +514,10 @@ onMounted(async () => {
           </div>
 
           <div>
-            <label for="v-orden" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Ordenar</label>
+            <label for="v-orden" class="in-etiqueta">Ordenar</label>
             <select
               id="v-orden" v-model="orden" @change="cargar"
-              class="min-h-11 cursor-pointer rounded-xl border border-marca/20 bg-white px-3 text-[13.5px]"
+              class="aj-campo"
             >
               <option value="fecha">Más reciente primero</option>
               <option value="fecha_asc">Más antigua primero</option>
@@ -507,11 +528,11 @@ onMounted(async () => {
 
           <button
             v-if="filtrosPuestos" @click="limpiarDetalle"
-            class="min-h-11 cursor-pointer rounded-full px-3 text-[12.5px] font-semibold text-tinta/50 hover:text-marca"
+            class="aj-boton-claro px-3"
           >Quitar estos filtros</button>
         </div>
 
-        <p class="mt-3 text-[11.5px] leading-snug text-tinta/45">
+        <p class="mt-3 text-[13px] leading-snug text-ajustes-texto-2">
           La franja horaria puede cruzar la medianoche: de 22:00 a 02:59 trae la
           noche completa.
         </p>
@@ -519,61 +540,60 @@ onMounted(async () => {
     </div>
 
     <!-- ===== Acciones de SPEC-016 sobre el filtro actual ===== -->
-    <div class="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-marca/12 bg-white p-3">
-      <label class="flex cursor-pointer items-center gap-2 text-[12.5px] font-semibold text-marca">
-        <span class="-m-2.5 grid min-h-11 min-w-11 place-items-center p-2.5"><input
+    <div class="in-tarjeta mt-3 flex flex-wrap items-center gap-2 p-3">
+      <label class="flex min-h-11 cursor-pointer items-center gap-2 text-[15px] font-semibold">
+        <input
           type="checkbox" :checked="todasSeleccionadas" @change="alternarTodas"
-          class="size-4 cursor-pointer accent-marca"
-        /></span>
+          class="size-5 cursor-pointer accent-marca"
+        />
         Seleccionar ventas visibles
       </label>
-      <span v-if="cantidadSeleccionadas" class="text-[12px] text-tinta/50">
+      <span v-if="cantidadSeleccionadas" class="text-[13px] text-ajustes-texto-2">
         {{ cantidadSeleccionadas }} seleccionada{{ cantidadSeleccionadas === 1 ? '' : 's' }}
       </span>
       <button
         v-if="cantidadSeleccionadas" @click="abrirTiquetes([...seleccionadas])"
-        class="min-h-11 cursor-pointer rounded-full bg-marca px-4 text-[12px] font-semibold text-lienzo"
+        class="aj-boton"
       >Ver tiquetes</button>
       <button
-        @click="cargarConsolidado"
-        class="min-h-11 cursor-pointer rounded-full border border-marca/20 px-4 text-[12px] font-semibold text-marca hover:border-marca"
+        @click="cargarConsolidado" :disabled="cargandoConsolidado"
+        class="aj-boton-suave px-4"
       >Consolidado</button>
       <button
-        @click="descargarExcel"
-        class="min-h-11 cursor-pointer rounded-full border border-marca/20 px-4 text-[12px] font-semibold text-marca hover:border-marca"
-      >Excel</button>
+        @click="descargarExcel" :disabled="descargando"
+        class="aj-boton-suave px-4"
+      >{{ descargando ? "Preparando…" : "Descargar en Excel" }}</button>
     </div>
 
     <!-- ===== La lista ===== -->
-    <p v-if="cargando" class="py-14 text-center text-tinta/50">Cargando…</p>
+    <p v-if="cargando" class="py-14 text-center text-ajustes-texto-2">Cargando…</p>
 
     <template v-else>
-      <p v-if="!hayVentas" class="py-14 text-center text-[14px] text-tinta/50">
-        No hay ventas en este rango.
-      </p>
+      <p v-if="!hayVentas" class="in-vacio mt-4">No hay ventas con estas fechas y filtros.</p>
 
-      <ul v-else class="mt-4 overflow-hidden rounded-2xl border border-marca/12 bg-white">
+      <ul v-else class="in-tarjeta mt-4 overflow-hidden">
         <li
           v-for="v in ventas" :key="v.id"
-           @click="abrirDetalle(v)"
-           class="flex cursor-pointer items-center gap-3 border-b border-marca/8 px-4 py-3.5 transition-colors last:border-b-0 hover:bg-marca/4"
-           :class="{ 'opacity-55': v.estado === 'anulada', 'bg-marca/5': seleccionadas.has(v.id) }"
-         >
-           <!-- Area de toque de 44px sin agrandar el dibujo (SPEC-022 C). El
-                `@click.stop` en el label evita abrir la venta al marcarla. -->
-           <label class="-m-2.5 grid min-h-11 min-w-11 shrink-0 cursor-pointer place-items-center p-2.5" @click.stop>
+          class="flex items-center border-b border-ajustes-separador last:border-b-0"
+          :class="{ 'bg-ajustes-suave': seleccionadas.has(v.id) }"
+        >
+          
+           <!-- Area de toque de 44px sin agrandar el dibujo (SPEC-022 C). La
+                casilla va al lado del botón y no adentro: marcarla no abre la venta. -->
+           <label class="grid min-h-14 w-12 shrink-0 cursor-pointer place-items-center self-stretch">
              <input
-               type="checkbox" :checked="seleccionadas.has(v.id)"
+               type="checkbox" :aria-label="`Seleccionar la venta de ${v.destino}, ${moneda.format(v.total)}`" :checked="seleccionadas.has(v.id)"
                @change="alternarSeleccion(v.id)"
-               class="size-4 cursor-pointer accent-marca"
+               class="size-5 cursor-pointer accent-marca"
              />
            </label>
+          <button @click="abrirDetalle(v)" class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-3 pr-4 text-left active:bg-ajustes-chip">
            <div class="min-w-0 flex-1">
-            <p class="truncate text-[14px] font-semibold text-tinta"
+            <p class="truncate text-[15px] font-semibold text-tinta"
                :class="{ 'line-through': v.estado === 'anulada' }">
               {{ v.destino }}
             </p>
-            <p class="truncate text-[12px] text-tinta/50">
+            <p class="truncate text-[13px] text-ajustes-texto-2">
               <template v-if="v.numero_tiquete"><span class="font-mono">{{ v.numero_tiquete }}</span> · </template>
               {{ hora(v.cerrada_en) }}
               <template v-if="v.cerrada_por"> · {{ v.cerrada_por }}</template>
@@ -584,203 +604,170 @@ onMounted(async () => {
           </div>
 
           <span v-if="v.medio_pago"
-                class="hidden shrink-0 rounded-full bg-marca/6 px-3 py-1 text-[11.5px] font-semibold text-marca sm:inline">
+                class="hidden shrink-0 rounded-full bg-marca/6 px-3 py-1 text-[13px] font-semibold text-marca sm:inline">
             {{ v.medio_pago }}
           </span>
 
           <span class="shrink-0 text-[15px] font-semibold tabular-nums"
-                :class="v.estado === 'anulada' ? 'text-tinta/40 line-through' : 'text-marca'">
+                :class="v.estado === 'anulada' ? 'text-ajustes-texto-3 line-through' : 'text-marca'">
             {{ moneda.format(v.total) }}
           </span>
+          </button>
         </li>
       </ul>
 
-      <p v-if="ventas.length >= 300" class="mt-4 text-center text-[12.5px] text-tinta/50">
-        Se muestran las 300 más recientes. Los totales de arriba son del rango completo —
-        filtra por fechas para ver el resto.
+      <p v-if="ventas.length >= 300" class="mt-4 text-center text-[13px] text-ajustes-texto-2">
+        Se muestran las 300 más recientes. Los totales de arriba son del rango completo:
+        filtre por fechas para ver el resto.
       </p>
     </template>
 
     <!-- ===== Detalle de una venta ===== -->
-    <div
-      v-if="detalle"
-      class="fixed inset-0 z-50 flex items-end justify-center bg-tinta/45 backdrop-blur-sm sm:items-center sm:p-4"
-      @click.self="detalle = null"
-    >
-      <div class="max-h-[88dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-6 sm:max-w-md sm:rounded-3xl">
-         <div class="flex items-start justify-between gap-3">
-          <div>
-            <h3 class="font-display text-[24px] leading-none font-light text-marca">
-              {{ detalle.destino }}
-            </h3>
-            <p class="mt-1.5 text-[12.5px] text-tinta/55">
-              {{ hora(detalle.cerrada_en) }}
-              <template v-if="detalle.cerrada_por"> · cobró {{ detalle.cerrada_por }}</template>
-            </p>
-          </div>
-           <button
-            @click="detalle = null" aria-label="Cerrar"
-            class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border border-marca/15 text-marca"
-           >×</button>
-         </div>
+    <HojaInterna :abierta="!!detalle" :titulo="detalle?.destino ?? ''" @cerrar="detalle = null">
+      <template #detalle>
+        {{ hora(detalle.cerrada_en) }}<template v-if="detalle.cerrada_por"> · cobró {{ detalle.cerrada_por }}</template>
+      </template>
 
-         <button
-           @click="abrirTiquetes([detalle.id])"
-           class="mt-4 min-h-11 w-full cursor-pointer rounded-xl bg-marca px-4 text-[13px] font-semibold text-lienzo"
-         >Abrir tiquete de venta</button>
-
-        <p v-if="detalle.estado === 'anulada'"
-           class="mt-3 rounded-xl bg-alerta/10 px-3.5 py-2.5 text-[13px] font-semibold text-alerta">
+        <p v-if="detalle.estado === 'anulada'" class="in-aviso in-aviso--mal">
           Anulada por {{ detalle.anulada_por }}: {{ detalle.motivo_anulacion }}
         </p>
 
-        <p v-if="cargandoDetalle" class="py-8 text-center text-[13px] text-tinta/50">Cargando…</p>
+        <p v-if="cargandoDetalle" role="status" class="py-8 text-center text-[15px] text-ajustes-texto-2">Cargando…</p>
 
         <template v-else>
           <!-- Los platos, con el precio al que se vendieron -->
           <ul v-if="detalle.pedidos?.length" class="mt-5 border-t border-marca/12 pt-4">
             <template v-for="p in detalle.pedidos" :key="p.id">
-              <li v-for="(d, i) in p.detalles" :key="`${p.id}-${i}`" class="flex gap-3 py-1.5 text-[14px]">
-                <span class="shrink-0 text-tinta/45 tabular-nums">{{ d.cantidad }}×</span>
+              <li v-for="(d, i) in p.detalles" :key="`${p.id}-${i}`" class="flex gap-3 py-1.5 text-[15px]">
+                <span class="shrink-0 text-ajustes-texto-2 tabular-nums">{{ d.cantidad }}×</span>
                 <span class="min-w-0 flex-1">
                   {{ d.nombre }}
-                  <span v-if="d.observacion" class="block text-[12px] text-tinta/50">{{ d.observacion }}</span>
+                  <span v-if="d.observacion" class="block text-[13px] text-ajustes-texto-2">{{ d.observacion }}</span>
                 </span>
                 <span class="shrink-0 tabular-nums">{{ moneda.format(d.precio * d.cantidad) }}</span>
               </li>
             </template>
           </ul>
 
-          <ul class="mt-4 border-t border-marca/12 pt-4 text-[14px]">
+          <ul class="mt-4 border-t border-marca/12 pt-4 text-[15px]">
             <li class="flex justify-between py-1">
-              <span class="text-tinta/60">Subtotal</span>
+              <span class="text-ajustes-texto-2">Subtotal</span>
               <span class="tabular-nums">{{ moneda.format(detalle.subtotal) }}</span>
             </li>
             <li v-if="detalle.impuesto" class="flex justify-between py-1">
-              <span class="text-tinta/60">Impuesto</span>
+              <span class="text-ajustes-texto-2">Impuesto</span>
               <span class="tabular-nums">{{ moneda.format(detalle.impuesto) }}</span>
             </li>
             <li v-if="detalle.propina" class="flex justify-between py-1">
-              <span class="text-tinta/60">Propina</span>
-              <span class="tabular-nums text-amber-700">{{ moneda.format(detalle.propina) }}</span>
+              <span class="text-ajustes-texto-2">Propina</span>
+              <span class="tabular-nums text-amber-800">{{ moneda.format(detalle.propina) }}</span>
             </li>
             <li v-if="detalle.envio" class="flex justify-between py-1">
-              <span class="text-tinta/60">Envío</span>
+              <span class="text-ajustes-texto-2">Envío</span>
               <span class="tabular-nums">{{ moneda.format(detalle.envio) }}</span>
             </li>
             <li class="mt-1.5 flex justify-between border-t border-marca/12 pt-2.5">
-              <span class="text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">Total</span>
+              <span class="text-[13px] font-semibold text-ajustes-texto-2">Total</span>
               <b class="text-[17px] tabular-nums text-marca">{{ moneda.format(detalle.total) }}</b>
             </li>
             <li v-if="detalle.medio_pago" class="flex justify-between pt-1.5">
-              <span class="text-[12.5px] text-tinta/50">Pagado con</span>
-              <span class="text-[12.5px] font-semibold text-tinta/70">{{ detalle.medio_pago }}</span>
+              <span class="text-[13px] text-ajustes-texto-2">Pagado con</span>
+              <span class="text-[13px] font-semibold text-ajustes-texto-2">{{ detalle.medio_pago }}</span>
             </li>
             <!-- Vuelto (SPEC-025): solo aparece si se cobró en efectivo con vuelto -->
             <li v-if="detalle.vuelto_efectivo" class="flex justify-between pt-1">
-              <span class="text-[12.5px] text-tinta/50">Recibió {{ moneda.format(detalle.recibido_efectivo) }} · vuelto</span>
-              <span class="text-[12.5px] font-semibold text-tinta/70">{{ moneda.format(detalle.vuelto_efectivo) }}</span>
+              <span class="text-[13px] text-ajustes-texto-2">Recibió {{ moneda.format(detalle.recibido_efectivo) }} · vuelto</span>
+              <span class="text-[13px] font-semibold text-ajustes-texto-2">{{ moneda.format(detalle.vuelto_efectivo) }}</span>
             </li>
           </ul>
         </template>
-      </div>
-    </div>
+
+      <template #pie>
+        <button @click="abrirTiquetes([detalle.id])" class="aj-boton min-h-[52px] w-full">Ver el tiquete</button>
+      </template>
+    </HojaInterna>
 
     <!-- ===== Vista imprimible del tiquete ===== -->
-    <div
-      v-if="tiqueteAbierto"
-      class="ticket-modal fixed inset-0 z-[60] flex items-end justify-center bg-tinta/45 backdrop-blur-sm sm:items-center sm:p-4"
-      @click.self="tiqueteAbierto = false"
+    <HojaInterna
+      class="ticket-modal" :abierta="tiqueteAbierto" ancho="sm:max-w-lg"
+      :titulo="idsTiquetes.length > 1 ? `${idsTiquetes.length} tiquetes de venta` : 'Tiquete de venta'"
+      @cerrar="tiqueteAbierto = false"
     >
-      <div class="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 sm:max-w-lg sm:rounded-3xl">
-        <div class="no-imprimir mb-4 flex items-center justify-between gap-3">
-          <h3 class="font-display text-[24px] font-light text-marca">Tiquete de venta</h3>
-          <button @click="tiqueteAbierto = false" class="grid size-11 cursor-pointer place-items-center rounded-full border border-marca/15 text-marca">×</button>
-        </div>
-        <p v-if="cargandoTiquete" class="py-10 text-center text-[13px] text-tinta/50">Preparando…</p>
+        <p v-if="cargandoTiquete" role="status" class="py-10 text-center text-[15px] text-ajustes-texto-2">Preparando…</p>
         <div v-else class="ticket-reveal space-y-5">
           <article v-for="t in tiquetes" :key="t.numero || t.fecha" class="ticket-paper border-b border-dashed border-tinta/25 pb-5 last:border-b-0" :class="{ 'ticket-carta': t.configuracion?.formato === 'carta' }">
             <div class="text-center">
               <img v-if="t.configuracion?.logo" :src="t.configuracion.logo" alt="" class="mx-auto mb-2 h-12 max-w-32 object-contain" />
-              <h4 class="font-display text-2xl font-light text-marca">{{ t.configuracion?.nombre || "Restaurante" }}</h4>
-              <p class="text-[12px] text-tinta/60">
+              <h4 class="text-2xl font-extrabold text-marca tracking-[-0.02em]">{{ t.configuracion?.nombre || "Restaurante" }}</h4>
+              <p class="text-[13px] text-ajustes-texto-2">
                 <template v-if="t.configuracion?.nit">NIT {{ t.configuracion.nit }}<br /></template>
                 {{ t.configuracion?.direccion }}<template v-if="t.configuracion?.telefono"><br />{{ t.configuracion.telefono }}</template>
               </p>
-              <p class="mt-3 font-mono text-[13px] font-bold">{{ t.numero || "Sin número" }}</p>
-              <p class="text-[12px] text-tinta/55">{{ hora(t.fecha) }} · {{ t.mesa || t.destino }}</p>
+              <p class="mt-3 font-mono text-[14px] font-bold">{{ t.numero || "Sin número" }}</p>
+              <p class="text-[13px] text-ajustes-texto-2">{{ hora(t.fecha) }} · {{ t.mesa || t.destino }}</p>
             </div>
-            <ul class="mt-4 border-t border-marca/12 pt-3 text-[13px]">
+            <ul class="mt-4 border-t border-marca/12 pt-3 text-[14px]">
               <li v-for="(item, i) in t.items" :key="i" class="flex gap-3 py-1">
                 <span class="shrink-0 tabular-nums">{{ item.cantidad }}×</span>
-                <span class="min-w-0 flex-1">{{ item.nombre }}<small v-if="item.observacion" class="block text-[11px] text-tinta/50">{{ item.observacion }}</small></span>
+                <span class="min-w-0 flex-1">{{ item.nombre }}<small v-if="item.observacion" class="block text-[13px] text-ajustes-texto-2">{{ item.observacion }}</small></span>
                 <span class="shrink-0 tabular-nums">{{ moneda.format(item.precio * item.cantidad) }}</span>
               </li>
             </ul>
-            <ul class="mt-3 border-t border-marca/12 pt-3 text-[13px]">
+            <ul class="mt-3 border-t border-marca/12 pt-3 text-[14px]">
               <li class="flex justify-between"><span>Subtotal</span><b>{{ moneda.format(t.subtotal) }}</b></li>
               <li v-if="t.impuesto" class="flex justify-between"><span>Impuesto</span><b>{{ moneda.format(t.impuesto) }}</b></li>
               <li v-if="t.propina" class="flex justify-between"><span>Propina</span><b>{{ moneda.format(t.propina) }}</b></li>
               <li v-if="t.envio" class="flex justify-between"><span>Envío</span><b>{{ moneda.format(t.envio) }}</b></li>
               <li class="mt-2 flex justify-between border-t border-marca/12 pt-2 text-[16px] text-marca"><strong>Total</strong><strong>{{ moneda.format(t.total) }}</strong></li>
-              <li class="mt-1 flex justify-between text-[12px] text-tinta/55"><span>Medio de pago</span><span>{{ t.medio_pago }}</span></li>
-              <li v-if="t.vuelto_efectivo" class="mt-1 flex justify-between text-[12px] text-tinta/55"><span>Recibió {{ moneda.format(t.recibido_efectivo) }} · vuelto</span><span>{{ moneda.format(t.vuelto_efectivo) }}</span></li>
+              <li class="mt-1 flex justify-between text-[13px] text-ajustes-texto-2"><span>Medio de pago</span><span>{{ t.medio_pago }}</span></li>
+              <li v-if="t.vuelto_efectivo" class="mt-1 flex justify-between text-[13px] text-ajustes-texto-2"><span>Recibió {{ moneda.format(t.recibido_efectivo) }} · vuelto</span><span>{{ moneda.format(t.vuelto_efectivo) }}</span></li>
             </ul>
-            <p class="mt-4 text-center text-[12px] text-tinta/55">{{ t.configuracion?.mensaje }}</p>
-            <p v-if="t.estado === 'anulada'" class="mt-2 rounded-lg bg-alerta/10 px-3 py-2 text-center text-[12px] font-semibold text-alerta">ANULADO: {{ t.motivo_anulacion }}</p>
+            <p class="mt-4 text-center text-[13px] text-ajustes-texto-2">{{ t.configuracion?.mensaje }}</p>
+            <p v-if="t.estado === 'anulada'" class="mt-2 rounded-lg bg-alerta/10 px-3 py-2 text-center text-[13px] font-semibold text-alerta">ANULADO: {{ t.motivo_anulacion }}</p>
           </article>
         </div>
         <div class="no-imprimir" role="status">
           <p
-            v-if="avisoImpresion" class="mt-4 rounded-xl px-3.5 py-2.5 text-[13px] font-semibold"
+            v-if="avisoImpresion" class="mt-4 rounded-xl px-3.5 py-2.5 text-[14px] font-semibold"
             :class="avisoImpresion.error ? 'bg-alerta/10 text-alerta' : 'bg-emerald-50 text-emerald-800'"
           >{{ avisoImpresion.texto }}</p>
           <!-- Se envió, pero la impresora puede estar apagada: queda la otra salida. -->
           <button
             v-if="avisoImpresion" type="button" @click="imprimirAqui"
-            class="mt-1 min-h-11 cursor-pointer px-1 text-[13px] font-semibold text-marca underline"
+            class="mt-1 min-h-11 cursor-pointer px-1 text-[14px] font-semibold text-marca underline"
           >¿No salió? Imprimir desde este equipo</button>
         </div>
-        <div v-if="!cargandoTiquete" class="no-imprimir mt-4 flex gap-2">
-          <button @click="imprimirTiquetes" :disabled="imprimiendo" class="min-h-11 flex-1 cursor-pointer rounded-xl bg-marca px-4 text-[13px] font-semibold text-lienzo disabled:opacity-60">{{ imprimiendo ? "Enviando…" : "Imprimir" }}</button>
-          <button @click="descargarTiquetes" class="min-h-11 flex-1 cursor-pointer rounded-xl border border-marca/20 px-4 text-[13px] font-semibold text-marca">Descargar</button>
-        </div>
-      </div>
-    </div>
+        <template v-if="!cargandoTiquete" #pie>
+          <div class="flex gap-2">
+            <button @click="descargarTiquetes" class="aj-boton-suave flex-1">Descargar</button>
+            <button @click="imprimirTiquetes" :disabled="imprimiendo" class="aj-boton flex-1">{{ imprimiendo ? "Enviando…" : "Imprimir" }}</button>
+          </div>
+        </template>
+    </HojaInterna>
 
     <!-- ===== Consolidado ===== -->
-    <div
-      v-if="consolidado"
-      class="fixed inset-0 z-[60] flex items-end justify-center bg-tinta/45 backdrop-blur-sm sm:items-center sm:p-4"
-      @click.self="consolidado = null"
-    >
-      <div class="max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-6 sm:max-w-2xl sm:rounded-3xl">
-        <div class="flex items-center justify-between gap-3">
-          <h3 class="font-display text-[24px] font-light text-marca">Consolidado del periodo</h3>
-          <button @click="consolidado = null" class="grid size-11 cursor-pointer place-items-center rounded-full border border-marca/15 text-marca">×</button>
-        </div>
-        <div class="mt-4 flex flex-wrap items-center gap-2">
-          <label class="text-[12px] font-semibold text-tinta/60">Agrupar por</label>
-          <select v-model="agrupacion" @change="cargarConsolidado" class="min-h-11 rounded-xl border border-marca/20 px-3 text-[12px]">
+    <HojaInterna :abierta="!!consolidado" titulo="Consolidado del periodo" ancho="sm:max-w-2xl" @cerrar="consolidado = null">
+        <div>
+          <label for="v-agrupar" class="in-etiqueta">Agrupar por</label>
+          <select id="v-agrupar" v-model="agrupacion" @change="cargarConsolidado" class="aj-campo">
             <option value="medio_pago">Medio de pago</option>
             <option value="mesa">Mesa</option>
             <option value="cobrador">Mesero</option>
           </select>
         </div>
-        <p v-if="cargandoConsolidado" class="py-8 text-center text-[13px] text-tinta/50">Calculando…</p>
+        <p v-if="cargandoConsolidado" class="py-8 text-center text-[14px] text-ajustes-texto-2">Calculando…</p>
         <template v-else>
           <section v-for="dia in consolidado.dias" :key="dia.dia" class="mt-5 rounded-xl border border-marca/12 p-3">
-            <h4 class="mb-2 text-[13px] font-bold text-marca">{{ dia.dia }}</h4>
-            <div v-for="grupo in dia.grupos" :key="grupo.grupo" class="flex flex-wrap justify-between gap-2 border-t border-marca/8 py-2 text-[12.5px]">
-              <span>{{ grupo.grupo }} <small class="text-tinta/45">({{ grupo.cantidad }})</small></span>
+            <h4 class="mb-2 text-[14px] font-bold text-marca">{{ nombreDia(dia.dia) }}</h4>
+            <div v-for="grupo in dia.grupos" :key="grupo.grupo" class="flex flex-wrap justify-between gap-2 border-t border-marca/8 py-2 text-[13px]">
+              <span>{{ grupo.grupo }} <span class="text-ajustes-texto-2">({{ grupo.cantidad }})</span></span>
               <b class="tabular-nums">{{ moneda.format(grupo.total) }}</b>
             </div>
-            <div class="mt-2 flex justify-between border-t border-marca/15 pt-2 text-[13px] font-bold"><span>Total del día</span><span>{{ moneda.format(dia.total.total) }}</span></div>
+            <div class="mt-2 flex justify-between border-t border-marca/15 pt-2 text-[14px] font-bold"><span>Total del día</span><span>{{ moneda.format(dia.total.total) }}</span></div>
           </section>
-          <div class="mt-5 flex justify-between rounded-xl bg-marca px-4 py-3 text-[14px] font-bold text-lienzo"><span>Total del periodo</span><span>{{ moneda.format(consolidado.total.total) }}</span></div>
+          <div class="mt-5 flex justify-between rounded-xl bg-marca px-4 py-3 text-[15px] font-bold text-lienzo"><span>Total del periodo</span><span>{{ moneda.format(consolidado.total.total) }}</span></div>
         </template>
-      </div>
-    </div>
+    </HojaInterna>
   </MarcoInterno>
 </template>
 
@@ -799,13 +786,19 @@ onMounted(async () => {
 }
 
 @media print {
-  body * { visibility: hidden !important; }
-  .ticket-modal, .ticket-modal * { visibility: visible !important; }
-  .ticket-modal { position: absolute !important; inset: 0 !important; background: white !important; }
-  .ticket-modal > div { max-height: none !important; max-width: 210mm !important; margin: 0 auto !important; overflow: visible !important; border-radius: 0 !important; }
+  /* Lo demás no se imprime ni ocupa sitio: solo escondido seguía midiendo lo
+     mismo, y en el rollo de 80 mm salían una o dos hojas en blanco de más. */
+  body:has(.ticket-modal) * { visibility: hidden !important; }
+  .marco-interno:has(.ticket-modal) { min-height: 0 !important; }
+  .marco-interno:has(.ticket-modal) :is(aside, header),
+  .marco-interno main:has(.ticket-modal) > :not(.ticket-modal) { display: none !important; }
+  body .ticket-modal, body .ticket-modal * { visibility: visible !important; }
+  .ticket-modal { display: block !important; position: absolute !important; inset: 0 !important; background: white !important; }
+  .ticket-modal > div, .ticket-modal > div > div { display: block !important; max-height: none !important; max-width: 210mm !important; margin: 0 auto !important; overflow: visible !important; border-radius: 0 !important; box-shadow: none !important; }
+  .ticket-modal header, .ticket-modal footer { display: none !important; }
   .ticket-paper { max-width: 80mm; margin: 0 auto; }
   .ticket-paper.ticket-carta { max-width: 190mm; }
   .no-imprimir { display: none !important; }
-  .ticket-paper { break-after: page; }
+  .ticket-paper:not(:last-child) { break-after: page; }
 }
 </style>

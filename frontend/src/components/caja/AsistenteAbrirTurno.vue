@@ -127,12 +127,12 @@ function reiniciar() {
 
 <template>
   <section aria-labelledby="t-abrir">
-    <h2 id="t-abrir" class="font-display text-[26px] leading-none text-tinta">Abrir turno</h2>
+    <h2 id="t-abrir" class="sr-only">Abrir turno</h2>
 
     <!-- Sin nadie a quién abrirle: una sola salida -->
     <div v-if="!usuarios.length" class="mt-5 rounded-2xl border-2 border-dashed border-marca/25 px-5 py-7 text-center">
       <p class="text-[18px] font-bold">Todavía no hay meseros ni cajeros</p>
-      <p class="mt-1 text-tinta/65">Para abrir un turno, primero cree a la persona que va a trabajar.</p>
+      <p class="mt-1 text-ajustes-texto-2">Para abrir un turno, primero cree a la persona que va a trabajar.</p>
       <RouterLink
         v-if="auth.puede('admin.personal')"
         to="/admin/usuarios"
@@ -150,7 +150,7 @@ function reiniciar() {
       </div>
       <button
         type="button" @click="reiniciar"
-        class="mt-5 min-h-12 cursor-pointer rounded-2xl bg-marca px-5 font-bold text-white"
+        class="aj-boton mt-5 min-h-12"
       >Abrir otro turno</button>
     </div>
 
@@ -160,18 +160,18 @@ function reiniciar() {
       <!-- Paso 1: la persona -->
       <fieldset v-if="paso === 1" class="min-w-0">
         <legend ref="titulo" tabindex="-1" class="text-[21px] font-extrabold outline-none">¿A quién le abre el turno?</legend>
-        <p class="mt-1 mb-4 text-tinta/65">El dinero que esta persona cobre queda a su cargo hasta que cierre.</p>
-        <label v-if="usuarios.length > 5" for="buscar-persona" class="mb-1.5 block text-[14px] font-semibold">Buscar persona</label>
+        <p class="mt-1 mb-4 text-ajustes-texto-2">El dinero que esta persona cobre queda a su cargo hasta que cierre.</p>
+        <label v-if="usuarios.length > 5" for="buscar-persona" class="mb-1.5 block text-[15px] font-semibold">Buscar persona</label>
         <input
           v-if="usuarios.length > 5"
           id="buscar-persona" v-model="busqueda" type="search" autocomplete="off" placeholder="Escriba un nombre"
-          class="mb-3.5 min-h-12 w-full rounded-2xl border border-marca/30 bg-white px-3.5 outline-none focus:border-marca"
+          class="aj-campo mb-3.5 min-h-12 w-full"
         />
         <div class="flex flex-col gap-2.5">
           <label
             v-for="u in personas" :key="u.id"
             class="flex min-h-16 items-center gap-3.5 rounded-2xl px-4 py-3"
-            :class="u.con_turno ? 'cursor-not-allowed border border-dashed border-tinta/20 bg-lienzo/60 opacity-75'
+            :class="u.con_turno ? 'cursor-not-allowed border border-dashed border-tinta/20 bg-lienzo/60'
               : personaId === u.id ? 'cursor-pointer border-2 border-marca bg-marca-suave/40'
               : 'cursor-pointer border border-tinta/15 bg-white hover:border-marca/50'"
           >
@@ -181,13 +181,13 @@ function reiniciar() {
             />
             <span class="flex min-w-0 flex-1 flex-col">
               <span class="truncate text-[17px] font-bold">{{ u.nombre }}</span>
-              <span class="text-[14px] text-tinta/65">{{ rolVisible(u) }}</span>
+              <span class="text-[15px] text-ajustes-texto-2">{{ rolVisible(u) }}</span>
             </span>
-            <span v-if="u.con_turno" class="shrink-0 rounded-full bg-amber-100 px-2.5 py-1 text-[12px] font-bold text-amber-900">
+            <span v-if="u.con_turno" class="shrink-0 rounded-full bg-amber-100 px-2.5 py-1 text-[13px] font-bold text-amber-900">
               Ya tiene turno
             </span>
           </label>
-          <p v-if="!personas.length" class="text-tinta/65">Nadie se llama así. Revise cómo lo escribió.</p>
+          <p v-if="!personas.length" class="text-ajustes-texto-2">Nadie se llama así. Revise cómo lo escribió.</p>
         </div>
       </fieldset>
 
@@ -195,9 +195,9 @@ function reiniciar() {
       <fieldset v-else-if="paso === 2" class="min-w-0">
         <legend ref="titulo" tabindex="-1" class="text-[21px] font-extrabold outline-none">Efectivo para empezar</legend>
         <div class="mt-2 mb-4 rounded-2xl bg-lienzo-alt px-4.5 py-4">
-          <p class="text-[14px] font-semibold text-tinta/75">En el cajón hay ahora</p>
+          <p class="text-[15px] font-semibold text-ajustes-texto-2">En el cajón hay ahora</p>
           <p class="text-[30px] font-extrabold tabular-nums">{{ formatearMoneda(saldoCajon) }}</p>
-          <p class="text-[14px] text-tinta/70">{{ origenCajon }}</p>
+          <p class="text-[15px] text-ajustes-texto-2">{{ origenCajon }}</p>
         </div>
         <p class="mb-3 font-semibold">
           {{ saldoCajon > 0 ? `¿Va a meter más efectivo al cajón para ${nombreCorto}?` : "El cajón está vacío. ¿Le pone efectivo para dar vueltos?" }}
@@ -210,7 +210,7 @@ function reiniciar() {
             <input type="radio" name="agrega" :checked="agrega === false" @change="agrega = false; error = ''" class="size-5.5 shrink-0 accent-[var(--color-marca)]" />
             <span>
               <span class="block font-bold">{{ saldoCajon > 0 ? "No, arranca con lo que hay" : "No, arranca sin efectivo" }}</span>
-              <span class="block text-[14px] text-tinta/65">No se anota ningún movimiento.</span>
+              <span class="block text-[15px] text-ajustes-texto-2">No se anota ningún movimiento.</span>
             </span>
           </label>
           <label
@@ -220,17 +220,17 @@ function reiniciar() {
             <input type="radio" name="agrega" :checked="agrega === true" @change="agrega = true; error = ''" class="size-5.5 shrink-0 accent-[var(--color-marca)]" />
             <span>
               <span class="block font-bold">Sí, meto más efectivo al cajón</span>
-              <span class="block text-[14px] text-tinta/65">Escriba solo lo que agrega, no lo que ya había.</span>
+              <span class="block text-[15px] text-ajustes-texto-2">Escriba solo lo que agrega, no lo que ya había.</span>
             </span>
           </label>
         </div>
         <div v-if="agrega" class="mt-4">
-          <label for="monto-agrega" class="mb-1.5 block text-[14px] font-semibold">¿Cuánto agrega?</label>
+          <label for="monto-agrega" class="mb-1.5 block text-[15px] font-semibold">¿Cuánto agrega?</label>
           <CampoMonto
             id="monto-agrega" v-model="monto" describe="monto-agrega-ayuda"
             :invalido="!!error && !(monto > 0)" @update:model-value="error = ''"
           />
-          <p id="monto-agrega-ayuda" class="mt-2 text-[14px] text-tinta/65">
+          <p id="monto-agrega-ayuda" class="mt-2 text-[15px] text-ajustes-texto-2">
             {{ monto > 0 ? `El cajón quedará en ${formatearMoneda(cajonQueda)}.` : "Por ejemplo: 20.000 si mete dos billetes de 10.000." }}
           </p>
         </div>
@@ -240,10 +240,10 @@ function reiniciar() {
             class="min-h-11 cursor-pointer px-1 font-semibold text-marca"
           >+ Agregar una nota (opcional)</button>
           <template v-else>
-            <label for="nota-apertura" class="mb-1.5 block text-[14px] font-semibold">Nota (opcional)</label>
+            <label for="nota-apertura" class="mb-1.5 block text-[15px] font-semibold">Nota (opcional)</label>
             <input
               id="nota-apertura" v-model="nota" type="text" maxlength="200" placeholder="Por ejemplo: cubre el turno de otra persona"
-              class="min-h-12 w-full rounded-2xl border border-marca/30 bg-white px-3.5 outline-none focus:border-marca"
+              class="aj-campo min-h-12 w-full"
             />
           </template>
         </div>
@@ -252,37 +252,37 @@ function reiniciar() {
       <!-- Paso 3: revisar -->
       <div v-else>
         <h3 ref="titulo" tabindex="-1" class="text-[21px] font-extrabold outline-none">Revise antes de abrir</h3>
-        <p class="mt-1 mb-4 text-tinta/65">Si algo no está bien, cámbielo aquí mismo.</p>
+        <p class="mt-1 mb-4 text-ajustes-texto-2">Si algo no está bien, cámbielo aquí mismo.</p>
         <dl class="overflow-hidden rounded-2xl border border-tinta/12">
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4.5 py-3">
-            <dt class="w-36 font-semibold text-tinta/65">Turno para</dt>
-            <dd class="min-w-0 flex-1 basis-48 font-bold">{{ persona?.nombre }} ({{ rolVisible(persona).replace(" · usted", "") }})</dd>
+          <div class="flex flex-wrap items-center gap-x-4 px-4.5 py-3">
+            <dt class="w-full sm:w-36 font-semibold text-ajustes-texto-2">Turno para</dt>
+            <dd class="min-w-0 flex-1 basis-0 font-bold sm:basis-48">{{ persona?.nombre }} ({{ rolVisible(persona).replace(" · usted", "") }})</dd>
             <button type="button" @click="irA(1)" aria-label="Cambiar la persona" class="min-h-11 cursor-pointer px-2 font-semibold text-marca underline">Cambiar</button>
           </div>
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-tinta/8 px-4.5 py-3">
-            <dt class="w-36 font-semibold text-tinta/65">Efectivo</dt>
-            <dd class="min-w-0 flex-1 basis-48 font-bold">{{ resumenEfectivo }}</dd>
+          <div class="flex flex-wrap items-center gap-x-4 border-t border-tinta/8 px-4.5 py-3">
+            <dt class="w-full sm:w-36 font-semibold text-ajustes-texto-2">Efectivo</dt>
+            <dd class="min-w-0 flex-1 basis-0 font-bold sm:basis-48">{{ resumenEfectivo }}</dd>
             <button type="button" @click="irA(2)" aria-label="Cambiar el efectivo" class="min-h-11 cursor-pointer px-2 font-semibold text-marca underline">Cambiar</button>
           </div>
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-tinta/8 px-4.5 py-3">
-            <dt class="w-36 font-semibold text-tinta/65">Nota</dt>
-            <dd class="min-w-0 flex-1 basis-48 font-bold break-words">{{ nota.trim() || "Sin nota" }}</dd>
+          <div class="flex flex-wrap items-center gap-x-4 border-t border-tinta/8 px-4.5 py-3">
+            <dt class="w-full sm:w-36 font-semibold text-ajustes-texto-2">Nota</dt>
+            <dd class="min-w-0 flex-1 basis-0 font-bold sm:basis-48 break-words">{{ nota.trim() || "Sin nota" }}</dd>
             <button type="button" @click="verNota = true; irA(2)" aria-label="Cambiar la nota" class="min-h-11 cursor-pointer px-2 font-semibold text-marca underline">Cambiar</button>
           </div>
         </dl>
       </div>
 
-      <p v-if="error" role="alert" class="mt-4 rounded-xl bg-alerta/10 px-3.5 py-3 font-semibold text-alerta">{{ error }}</p>
+      <p v-if="error" role="alert" class="in-aviso in-aviso--mal mt-4">{{ error }}</p>
 
-      <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-tinta/8 pt-4.5">
+      <div class="mt-6 flex items-center justify-between gap-3 max-sm:has-[span]:flex-wrap border-t border-tinta/8 pt-4.5">
         <button
           v-if="paso > 1" type="button" @click="irA(paso - 1)"
-          class="min-h-12 cursor-pointer rounded-2xl border border-marca/30 bg-white px-4.5 font-semibold text-marca"
-        >← Atrás</button>
-        <span v-else class="text-[14px] text-tinta/65">Al elegir a la persona pasa solo al siguiente paso.</span>
+          class="aj-boton-suave min-h-12"
+        >Atrás</button>
+        <span v-else class="text-[15px] text-ajustes-texto-2">Al elegir a la persona pasa solo al siguiente paso.</span>
         <button
           type="button" @click="continuar" :disabled="abriendo"
-          class="ml-auto min-h-13 cursor-pointer rounded-2xl bg-marca px-6 text-[17px] font-extrabold text-white transition-transform active:scale-[0.98] disabled:opacity-50"
+          class="aj-boton ml-auto min-h-[52px] flex-1 px-4 py-2 text-[17px] leading-tight whitespace-normal sm:flex-none sm:px-6"
         >{{ abriendo ? "Abriendo…" : paso === 3 ? `Abrir turno de ${nombreCorto}` : "Continuar" }}</button>
       </div>
     </div>

@@ -83,14 +83,14 @@ watch(enLista, (ahora, antes) => {
       <!-- ===== Columna de secciones ===== -->
       <nav
         aria-label="Secciones de ajustes"
-        class="w-full shrink-0 px-4 pt-7 pb-10 md:sticky md:top-[var(--aj-cabecera)] md:block md:h-[calc(100dvh-var(--aj-cabecera))] md:w-[16.5rem] md:self-start md:overflow-y-auto md:border-r md:border-ajustes-borde md:bg-ajustes-lista md:px-3 xl:w-[19rem] xl:px-4"
+        class="w-full shrink-0 px-4 pt-7 pb-10 md:sticky md:top-[var(--aj-cabecera)] md:block md:h-[calc(100dvh-var(--aj-cabecera))] md:w-[15.5rem] md:self-start md:overflow-y-auto md:border-r md:border-ajustes-borde md:bg-ajustes-lista md:px-3 xl:w-[16.5rem]"
         :class="[enLista ? 'block' : 'hidden', { 'aj-regresa': regresando }]"
       >
         <h1 class="mx-2.5 mb-5 text-[34px] leading-[1.05] font-extrabold tracking-[-0.02em]">Ajustes</h1>
 
         <div class="flex flex-col gap-6">
           <section v-for="g in grupos" :key="g.nombre" :aria-label="g.nombre">
-            <h2 class="mx-2.5 mb-1.5 text-[12px] font-bold tracking-[0.06em] text-ajustes-texto-3 uppercase">{{ g.nombre }}</h2>
+            <h2 class="mx-2.5 mb-1.5 text-[13px] font-bold text-ajustes-texto-3">{{ g.nombre }}</h2>
             <!-- En el celular cada grupo es una tarjeta con separadores,
                  como Ajustes del iPhone; en PC, filas sueltas. -->
             <ul class="flex flex-col max-md:divide-y max-md:divide-ajustes-separador max-md:overflow-hidden max-md:rounded-grupo max-md:bg-white max-md:shadow-grupo md:gap-0.5">
@@ -127,10 +127,10 @@ watch(enLista, (ahora, antes) => {
 
       <!-- ===== Sección abierta ===== -->
       <div
-        class="min-w-0 flex-1 px-4 pt-4 pb-10 sm:px-[clamp(1rem,4vw,3.5rem)] md:pt-7"
+        class="min-w-0 flex-1 px-4 pt-4 pb-10 sm:px-[clamp(1rem,3vw,2.75rem)] md:pt-7"
         :class="enLista ? 'hidden md:block' : 'block'"
       >
-        <div v-if="seccion" :key="seccion.id" class="aj-entra aj-entra--celular max-w-[1180px]">
+        <div v-if="seccion" :key="seccion.id" class="aj-entra aj-entra--celular max-w-[1240px]">
           <RouterLink
             :to="{ name: 'admin-configuracion' }"
             class="aj-pulsa -ml-1 mb-1 inline-flex min-h-11 items-center gap-1 pr-2 text-[16px] font-bold text-panel-marca md:hidden"
@@ -139,7 +139,7 @@ watch(enLista, (ahora, antes) => {
             Ajustes
           </RouterLink>
           <h2 class="text-[clamp(1.75rem,3.2vw,2.5rem)] leading-[1.05] font-extrabold tracking-[-0.02em]">{{ seccion.nombre }}</h2>
-          <p class="mt-2 mb-7 max-w-[40rem] text-[16px] leading-normal text-ajustes-texto-2">{{ seccion.resumen }}</p>
+          <p class="mt-2 mb-7 max-w-[44rem] text-pretty text-[16px] leading-normal text-ajustes-texto-2">{{ seccion.resumen }}</p>
 
           <RouterView v-slot="{ Component }">
             <component :is="Component" :key="route.name" />

@@ -13,11 +13,14 @@
  * impresora falla se avisa junto al botón, y se cobra igual.
  */
 import { computed, onMounted, onUnmounted, ref } from "vue";
+import { useRoute } from "vue-router";
 import { listarCuentas, obtenerCuenta, cerrarCuenta, anularCuenta } from "../../api/cuentas";
 import { listarCajas } from "../../api/caja";
 import BotonImprimir from "../../components/BotonImprimir.vue";
+import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
 import NotificacionesBurbuja from "../../components/NotificacionesBurbuja.vue";
+import { emitir } from "../../lib/llamados";
 import { formatearMoneda } from "../../lib/tema";
 import { useAuthStore } from "../../stores/auth";
 
@@ -29,6 +32,8 @@ const puedeCobrar = computed(() => auth.puede("caja.cobrar"));
 const cuentas = ref([]);
 const mediosPago = ref([]);
 const cargando = ref(true);
+const sinConexion = ref(false);
+const abriendo = ref(null);     // id de la cuenta que se está trayendo
 const abierta = ref(null);      // cuenta con detalle
 const error = ref(null);
 const cobrando = ref(false);
@@ -61,20 +66,56 @@ const totalPorCobrar = computed(() =>
   cuentas.value.reduce((t, c) => t + c.total, 0)
 );
 
+/**
+ * Con cuánto suele pagar la gente esta cuenta: el total subido al siguiente
+ * billete. Con 118.800 los billetes sueltos no alcanzaban y no salía ninguno.
+ */
+const sugerencias = computed(() => {
+  const total = totalCuenta.value;
+  if (!(total > 0)) return [];
+  const montos = [10000, 20000, 50000, 100000].map((b) => Math.ceil(total / b) * b);
+  return [...new Set(montos)].filter((m) => m > total).sort((a, b) => a - b);
+});
+
 async function cargar() {
   try {
     cuentas.value = await listarCuentas("abierta");
+    sinConexion.value = false;
+  } catch {
+    // Un fallo no puede verse como «no hay cuentas»: alguien se iría sin pagar.
+    sinConexion.value = true;
   } finally {
     cargando.value = false;
   }
 }
 
+async function cargarMedios() {
+  if (!puedeCobrar.value || mediosPago.value.length) return;
+  try {
+    mediosPago.value = await listarCajas();
+  } catch {
+    // Se vuelve a pedir al abrir una cuenta.
+  }
+}
+
 async function abrir(cuenta) {
+  if (abriendo.value) return;
   error.value = null;
   motivo.value = "";
   anulando.value = false;
   aviso.value = null;
-  abierta.value = await obtenerCuenta(cuenta.id);
+  abriendo.value = cuenta.id;
+  try {
+    const [detalle] = await Promise.all([obtenerCuenta(cuenta.id), cargarMedios()]);
+    abierta.value = detalle;
+  } catch (e) {
+    emitir("menuflow:aviso", {
+      texto: e.response?.data?.detalle || "No se pudo abrir la cuenta. Revise la conexión e intente de nuevo.", tipo: "mal",
+    });
+    return;
+  } finally {
+    abriendo.value = null;
+  }
   aplicaPropina.value = abierta.value.aplica_propina;
   anticipado.value = false;
   recibido.value = "";
@@ -82,8 +123,9 @@ async function abrir(cuenta) {
 }
 
 async function cobrar() {
+  if (cobrando.value) return;
   if (!medioElegido.value) {
-    error.value = "Elige con qué medio de pago se cobró.";
+    error.value = "Elija con qué medio de pago se cobró.";
     return;
   }
   if (esEfectivo.value && vuelto.value !== null && vuelto.value < 0) {
@@ -116,28 +158,40 @@ async function cobrar() {
     clearTimeout(quitarAviso);
     quitarAviso = setTimeout(() => (aviso.value = null), 60000);
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo cobrar la cuenta.";
+    error.value = e.response?.data?.detalle || "No se pudo cobrar la cuenta. Revise la conexión e intente de nuevo.";
   } finally {
     cobrando.value = false;
   }
 }
 
 async function confirmarAnulacion() {
+  if (cobrando.value) return;
   error.value = null;
+  if (!motivo.value.trim()) {
+    error.value = "Escriba por qué se anula la cuenta.";
+    return;
+  }
+  cobrando.value = true;
   try {
     await anularCuenta(abierta.value.id, motivo.value);
     abierta.value = null;
     await cargar();
   } catch (e) {
-    error.value = e.response?.data?.detalle || "No se pudo anular.";
+    error.value = e.response?.data?.detalle || "No se pudo anular. Revise la conexión e intente de nuevo.";
+  } finally {
+    cobrando.value = false;
   }
 }
 
 let temporizador = null;
+let pidiendoDesde = Number(useRoute().query.cuenta) || null;
 onMounted(async () => {
-  await cargar();
-  if (puedeCobrar.value) mediosPago.value = await listarCajas();
   temporizador = setInterval(cargar, 10000);
+  await Promise.all([cargar(), cargarMedios()]);
+  // Desde el Salón se viene a cobrar UNA mesa: se abre de una vez.
+  const pedida = cuentas.value.find((c) => c.id === pidiendoDesde);
+  pidiendoDesde = null;
+  if (pedida) abrir(pedida);
 });
 onUnmounted(() => {
   clearInterval(temporizador);
@@ -146,246 +200,230 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <MarcoInterno titulo="Cuentas por cobrar" ancho="max-w-3xl">
-    <div v-if="aviso" class="mb-4 flex items-start gap-2 rounded-xl bg-emerald-50 py-2.5 pr-1.5 pl-3.5 text-emerald-800">
-      <div class="min-w-0 flex-1">
-        <p role="status" class="text-[14px] font-semibold">{{ aviso.texto }}</p>
-        <p class="mt-1.5 mb-2 text-[13px] text-tinta/70">Si el recibo no salió solo, imprímalo aquí.</p>
-        <BotonImprimir
-          papel="recibo" :id="aviso.cuentaId"
-          class="min-h-11 rounded-xl border border-marca/25 bg-white px-4 text-[14px] font-semibold text-marca"
-        >Imprimir recibo</BotonImprimir>
-      </div>
-      <button type="button" aria-label="Quitar el aviso" @click="aviso = null" class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-[18px] text-marca">×</button>
-    </div>
+  <MarcoInterno titulo="Cuentas por cobrar" ancho="max-w-6xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <div v-if="!cargando && cuentas.length" class="mb-6 rounded-2xl border border-marca/12 bg-white px-5 py-4">
-      <p class="text-[11px] font-semibold tracking-[0.14em] text-marca/60 uppercase">Sin cobrar</p>
-      <p class="mt-1 font-display text-[30px] leading-none font-light text-marca">
-        {{ moneda.format(totalPorCobrar) }}
-      </p>
-      <p class="mt-1 text-[12px] text-tinta/45">
-        {{ cuentas.length }} {{ cuentas.length === 1 ? "cuenta abierta" : "cuentas abiertas" }}
-      </p>
-    </div>
-
-    <p v-if="cargando" class="py-14 text-center text-tinta/50">Cargando cuentas…</p>
-
-    <p
-      v-else-if="cuentas.length === 0"
-      class="rounded-3xl border-2 border-dashed border-tinta/10 py-14 text-center text-[14px] font-medium text-tinta/40"
-    >
-      No hay cuentas por cobrar.
-    </p>
-
-    <div v-else class="grid gap-3">
-      <button
-        v-for="c in cuentas" :key="c.id"
-        @click="abrir(c)"
-        class="cursor-pointer rounded-2xl border border-marca/12 bg-white p-5 text-left transition-transform active:scale-[0.99]"
-      >
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <strong class="font-display text-[22px] leading-none font-light text-marca">
-              {{ c.destino }}
-            </strong>
-            <p class="mt-1.5 text-[12px] font-semibold text-tinta/45">Cuenta #{{ c.id }}</p>
-          </div>
-          <span class="shrink-0 text-[17px] font-semibold text-marca">{{ moneda.format(c.total) }}</span>
-        </div>
+    <div v-if="aviso" class="in-aviso in-aviso--bien mb-4 flex items-start gap-2 pr-1.5">
+      <div class="min-w-0 flex-1">
+        <p role="status" class="text-[17px] leading-snug font-bold">{{ aviso.texto }}</p>
+        <p class="mt-1 mb-2.5 text-[14px] font-medium">Si el recibo no salió solo, imprímalo aquí.</p>
+        <BotonImprimir
+          papel="recibo" :id="aviso.cuentaId"
+          class="aj-pulsa min-h-11 rounded-xl bg-white px-4 text-[15px] font-bold text-panel-marca"
+        >Imprimir recibo</BotonImprimir>
+      </div>
+      <button type="button" aria-label="Quitar el aviso" @click="aviso = null" class="aj-pulsa grid size-11 shrink-0 place-items-center rounded-full">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
       </button>
     </div>
 
-    <!-- ===== Panel de cobro ===== -->
-    <div
-      v-if="abierta"
-      class="fixed inset-0 z-50 flex items-end justify-center bg-tinta/55 backdrop-blur-sm sm:items-center"
-      @click.self="abierta = null"
-    >
-      <div class="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[26px] bg-lienzo sm:max-w-md sm:rounded-[26px]">
-        <header class="shrink-0 border-b border-marca/15 px-5 py-5">
-          <p class="text-[11px] font-semibold tracking-[0.16em] text-marca/60 uppercase">
-            Cuenta #{{ abierta.id }}
-          </p>
-          <h2 class="font-display text-[28px] leading-none font-light text-marca">{{ abierta.destino }}</h2>
-        </header>
+    <p v-if="sinConexion && cuentas.length" role="alert" class="in-aviso in-aviso--mal mb-4">
+      Sin conexión: esta lista puede no estar al día. Se vuelve a intentar sola.
+    </p>
 
-        <div class="flex-1 overflow-y-auto overscroll-contain px-5 py-4">
-          <p v-if="error" class="mb-3.5 rounded-xl bg-alerta/10 px-3.5 py-2.5 text-[13px] font-semibold text-alerta">
-            {{ error }}
-          </p>
+    <p v-if="cargando" role="status" class="py-14 text-center text-ajustes-texto-2">Cargando cuentas…</p>
 
-          <!-- Consumo, agrupado por pedido: es como se fue pidiendo -->
-          <template v-for="p in abierta.pedidos" :key="p.id">
-            <ul class="mb-2.5">
-              <li v-for="(d, i) in p.detalles" :key="i" class="flex justify-between gap-3 py-1 text-[15px]">
-                <span>
-                  {{ d.cantidad }}× {{ d.nombre }}
-                  <span v-if="d.observacion" class="text-[13px] font-semibold text-amber-700">
-                    — {{ d.observacion }}
-                  </span>
-                </span>
-                <span class="shrink-0 font-medium text-marca">{{ moneda.format(d.precio * d.cantidad) }}</span>
-              </li>
-            </ul>
-          </template>
-
-          <div class="mt-4 border-t border-marca/15 pt-4 text-[15px]">
-            <div class="flex justify-between py-1">
-              <span class="text-tinta/60">Subtotal</span>
-              <span class="font-medium">{{ moneda.format(abierta.subtotal) }}</span>
-            </div>
-
-            <!-- La propina es VOLUNTARIA: tiene que poder quitarse -->
-            <label class="flex cursor-pointer items-center justify-between gap-3 py-1">
-              <span class="flex items-center gap-2 text-tinta/60">
-                <span class="-m-2.5 grid min-h-11 min-w-11 place-items-center p-2.5"><input type="checkbox" v-model="aplicaPropina" class="size-4 cursor-pointer" /></span>
-                Propina (voluntaria)
-              </span>
-              <span class="font-medium">
-                {{ moneda.format(aplicaPropina ? abierta.propina : 0) }}
-              </span>
-            </label>
-
-            <div v-if="abierta.impuesto > 0" class="flex justify-between py-1">
-              <span class="text-tinta/60">Impuesto</span>
-              <span class="font-medium">{{ moneda.format(abierta.impuesto) }}</span>
-            </div>
-
-            <!-- Costo de envío del domicilio (SPEC-013/025): fijo, no cambia aquí -->
-            <div v-if="abierta.envio > 0" class="flex justify-between py-1">
-              <span class="text-tinta/60">Envío</span>
-              <span class="font-medium">{{ moneda.format(abierta.envio) }}</span>
-            </div>
-
-            <div class="mt-2 flex items-baseline justify-between border-t border-marca/15 pt-3">
-              <span class="text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">Total</span>
-              <b class="text-[26px] font-medium text-marca">{{ moneda.format(totalCuenta) }}</b>
-            </div>
-          </div>
-
-          <template v-if="!anulando">
-            <!-- La cuenta en papel, para que el cliente la revise antes de pagar -->
-            <BotonImprimir
-              papel="cuenta" :id="abierta.id"
-              :extra="{ propina: aplicaPropina ? abierta.propina : 0 }"
-              class="mt-4 min-h-12 w-full rounded-xl border border-marca/25 bg-white text-[14px] font-semibold text-marca"
-            >Imprimir la cuenta</BotonImprimir>
-
-            <template v-if="puedeCobrar">
-            <h3 class="mt-6 mb-2.5 text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">
-              ¿Con qué pagó?
-            </h3>
-            <div class="grid grid-cols-2 gap-2">
-              <button
-                v-for="m in mediosPago" :key="m.id"
-                @click="medioElegido = m.id"
-                class="min-h-12 cursor-pointer rounded-xl border-2 text-[14px] font-semibold transition-colors"
-                :class="medioElegido === m.id
-                  ? 'border-marca bg-marca text-lienzo'
-                  : 'border-marca/20 text-marca'"
-              >{{ m.nombre }}</button>
-            </div>
-
-            <!-- Vuelto (SPEC-025): solo en efectivo, opcional -->
-            <div v-if="esEfectivo" class="mt-4">
-              <h3 class="mb-2 text-[11px] font-semibold tracking-[0.14em] text-marca/65 uppercase">
-                ¿Con cuánto pagó? (opcional)
-              </h3>
-              <div class="flex flex-wrap gap-1.5">
-                <button
-                  v-for="billete in [10000, 20000, 50000, 100000]" :key="billete"
-                  v-show="billete >= totalCuenta"
-                  @click="recibido = String(billete)"
-                  class="min-h-11 cursor-pointer rounded-full border border-marca/20 px-3.5 text-[13px] font-semibold text-marca hover:border-marca"
-                >{{ moneda.format(billete) }}</button>
-                <button
-                  @click="recibido = String(totalCuenta)"
-                  class="min-h-11 cursor-pointer rounded-full border border-marca/20 px-3.5 text-[13px] font-semibold text-marca hover:border-marca"
-                >Exacto</button>
-              </div>
-              <input
-                v-model="recibido" type="number" min="0" step="1000" inputmode="numeric"
-                placeholder="Cuánto entregó el cliente"
-                class="mt-2 min-h-12 w-full rounded-xl border border-marca/20 px-3.5 text-[15px] outline-none focus:border-marca"
-              />
-              <p
-                v-if="vuelto !== null"
-                class="mt-2 rounded-xl px-3.5 py-2.5 text-[14px] font-bold"
-                :class="vuelto < 0 ? 'bg-alerta/10 text-alerta' : 'bg-emerald-50 text-emerald-800'"
-              >{{ vuelto < 0 ? `Faltan ${moneda.format(-vuelto)}` : `Vuelto: ${moneda.format(vuelto)}` }}</p>
-            </div>
-
-            <!-- Qué significa cobrar (SPEC-013, revisado 2026-09-16) -->
-            <template v-if="abierta.mesa_codigo">
-              <p
-                class="mt-5 rounded-xl px-3.5 py-3 text-[13px] leading-snug"
-                :class="anticipado ? 'bg-amber-50 text-amber-900' : 'bg-marca-suave/60 text-tinta/75'"
-              >
-                <template v-if="!anticipado">
-                  <strong>Cobra cuando el cliente esté pagando para irse.</strong>
-                  Al cobrar, {{ abierta.destino }} queda libre y la cuenta se cierra: ya no se le puede agregar nada.
-                </template>
-                <template v-else>
-                  <strong>Pago anticipado:</strong> el cliente paga y sigue en la mesa, que queda ocupada.
-                  Si luego pide algo más, será un pedido nuevo con otra cuenta.
-                </template>
-              </p>
-              <label class="mt-2 flex cursor-pointer items-center gap-2 text-[13px] font-semibold text-tinta/70">
-                <span class="-m-2.5 grid min-h-11 min-w-11 place-items-center p-2.5"><input v-model="anticipado" type="checkbox" class="size-4 cursor-pointer" /></span>
-                Pago anticipado (el cliente sigue en la mesa)
-              </label>
-            </template>
-
-            <button
-              @click="cobrar" :disabled="cobrando || (vuelto !== null && vuelto < 0)"
-              class="mt-4 min-h-14 w-full cursor-pointer rounded-2xl bg-marca text-[15px] font-bold text-lienzo transition-transform active:scale-[0.98] disabled:opacity-50"
-            >{{ cobrando ? "Cobrando…" : abierta.mesa_codigo && !anticipado ? `Cobrar y liberar ${abierta.destino}` : "Cobrar y cerrar cuenta" }}</button>
-            </template>
-            <p v-else class="mt-6 rounded-xl bg-marca-suave/60 px-3.5 py-3 text-[13px] leading-snug text-tinta/75">
-              <strong>Su rol no cobra cuentas.</strong> Pídale a quien tenga la caja que la cobre.
-            </p>
-
-            <button
-              @click="anulando = true"
-              class="mt-2 min-h-12 w-full cursor-pointer text-[13px] font-semibold text-alerta"
-            >Anular esta cuenta</button>
-          </template>
-
-          <!-- Anular exige motivo, siempre -->
-          <template v-else>
-            <h3 class="mt-6 mb-2 text-[11px] font-semibold tracking-[0.14em] text-alerta uppercase">
-              Anular la cuenta
-            </h3>
-            <p class="mb-3 text-[13px] leading-snug text-tinta/60">
-              Queda registrado con tu nombre y no se puede deshacer. El motivo es obligatorio.
-            </p>
-            <input
-              v-model="motivo" type="text" maxlength="200"
-              placeholder="¿Por qué se anula?"
-              class="w-full rounded-xl border border-marca/20 bg-white px-3.5 py-3 text-[14px] outline-none focus:border-alerta"
-            />
-            <div class="mt-3 flex gap-2">
-              <button
-                @click="anulando = false"
-                class="min-h-12 flex-1 cursor-pointer rounded-xl border border-marca/20 text-[14px] font-semibold text-marca"
-              >Volver</button>
-              <button
-                @click="confirmarAnulacion"
-                class="min-h-12 flex-1 cursor-pointer rounded-xl bg-alerta text-[14px] font-semibold text-white"
-              >Anular</button>
-            </div>
-          </template>
-
-          <button
-            v-if="!anulando"
-            @click="abierta = null"
-            class="mt-1 min-h-12 w-full cursor-pointer text-[14px] font-semibold text-tinta/50"
-          >Cerrar</button>
-        </div>
-      </div>
+    <div v-else-if="sinConexion && !cuentas.length" role="alert" class="in-vacio">
+      <p class="text-[17px] font-bold text-panel-tinta">No se pudieron cargar las cuentas</p>
+      <p class="mt-1">Revise la conexión e intente de nuevo.</p>
+      <button @click="cargar" class="aj-boton mt-4">Intentar de nuevo</button>
     </div>
 
+    <div v-else-if="cuentas.length === 0" class="in-vacio">
+      <p class="text-[17px] font-bold text-panel-tinta">No hay cuentas por cobrar</p>
+      <p class="mt-1">Aparecen aquí apenas una mesa hace su primer pedido.</p>
+    </div>
+
+    <template v-else>
+      <p class="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 px-1 text-[15px] text-ajustes-texto-2">
+        <span>{{ cuentas.length }} {{ cuentas.length === 1 ? "cuenta abierta" : "cuentas abiertas" }}</span>
+        <span>Sin cobrar <strong class="ml-1 text-[19px] font-extrabold text-panel-tinta tabular-nums">{{ moneda.format(totalPorCobrar) }}</strong></span>
+      </p>
+
+      <ul class="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+        <li v-for="c in cuentas" :key="c.id">
+          <button
+            @click="abrir(c)" :aria-busy="abriendo === c.id"
+            class="in-tarjeta aj-pulsa flex min-h-[76px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
+            :class="{ 'opacity-60': abriendo === c.id }"
+          >
+            <span class="min-w-0">
+              <strong class="block text-[20px] leading-tight font-extrabold tracking-[-0.015em] break-words">{{ c.destino }}</strong>
+              <span class="mt-0.5 block text-[14px] text-ajustes-texto-2">Cuenta #{{ c.id }}</span>
+            </span>
+            <span class="flex shrink-0 items-center gap-2 text-[18px] font-bold text-panel-marca tabular-nums">
+              {{ moneda.format(c.total) }}
+              <svg class="size-4 text-ajustes-texto-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </span>
+          </button>
+        </li>
+      </ul>
+    </template>
+
+    <!-- ===== Panel de cobro =====
+         El total y el botón van en el pie, siempre a la vista: antes había que
+         bajar toda la cuenta para llegar a «Cobrar», y un error salía arriba,
+         donde ya nadie estaba mirando. -->
+    <HojaInterna
+      :abierta="!!abierta" :titulo="anulando ? `Anular la cuenta de ${abierta?.destino}` : abierta?.destino ?? ''"
+      :detalle="`Cuenta #${abierta?.id}`" ancho="sm:max-w-lg"
+      @cerrar="abierta = null"
+    >
+      <template v-if="!anulando">
+        <!-- Consumo, agrupado por pedido: es como se fue pidiendo -->
+        <template v-for="p in abierta.pedidos" :key="p.id">
+          <ul class="mb-2">
+            <li v-for="(d, i) in p.detalles" :key="i" class="flex justify-between gap-3 py-1.5 text-[16px] leading-snug">
+              <span class="min-w-0">
+                <span class="font-bold tabular-nums">{{ d.cantidad }}×</span> {{ d.nombre }}
+                <span v-if="d.observacion" class="block text-[14px] font-semibold text-amber-800">{{ d.observacion }}</span>
+              </span>
+              <span class="shrink-0 tabular-nums">{{ moneda.format(d.precio * d.cantidad) }}</span>
+            </li>
+          </ul>
+        </template>
+
+        <div class="mt-3 border-t border-ajustes-borde pt-3 text-[16px]">
+          <div class="flex justify-between py-1">
+            <span class="text-ajustes-texto-2">Subtotal</span>
+            <span class="tabular-nums">{{ moneda.format(abierta.subtotal) }}</span>
+          </div>
+
+          <!-- La propina es VOLUNTARIA: tiene que poder quitarse -->
+          <label class="flex min-h-11 cursor-pointer items-center justify-between gap-3">
+            <span class="flex items-center gap-2.5">
+              <input type="checkbox" v-model="aplicaPropina" class="size-5 cursor-pointer accent-panel-marca" />
+              Propina (voluntaria)
+            </span>
+            <span class="tabular-nums">{{ moneda.format(aplicaPropina ? abierta.propina : 0) }}</span>
+          </label>
+
+          <div v-if="abierta.impuesto > 0" class="flex justify-between py-1">
+            <span class="text-ajustes-texto-2">Impuesto</span>
+            <span class="tabular-nums">{{ moneda.format(abierta.impuesto) }}</span>
+          </div>
+
+          <!-- Costo de envío del domicilio (SPEC-013/025): fijo, no cambia aquí -->
+          <div v-if="abierta.envio > 0" class="flex justify-between py-1">
+            <span class="text-ajustes-texto-2">Envío</span>
+            <span class="tabular-nums">{{ moneda.format(abierta.envio) }}</span>
+          </div>
+        </div>
+
+        <!-- La cuenta en papel, para que el cliente la revise antes de pagar -->
+        <BotonImprimir
+          papel="cuenta" :id="abierta.id"
+          :extra="{ propina: aplicaPropina ? abierta.propina : 0 }"
+          class="aj-boton-suave mt-3 min-h-12 w-full"
+        >Imprimir la cuenta</BotonImprimir>
+
+        <template v-if="puedeCobrar">
+          <h3 id="medio-pago" class="in-titulo mt-6 mb-2.5">¿Con qué pagó?</h3>
+          <p v-if="!mediosPago.length" role="alert" class="in-aviso in-aviso--mal">
+            No se pudieron cargar los medios de pago. Cierre la cuenta y vuelva a abrirla.
+          </p>
+          <div class="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-labelledby="medio-pago">
+            <button
+              v-for="m in mediosPago" :key="m.id"
+              @click="medioElegido = m.id; error = null" :aria-pressed="medioElegido === m.id"
+              class="aj-pulsa min-h-[52px] rounded-xl px-2 text-[16px] leading-tight font-bold"
+              :class="medioElegido === m.id
+                ? 'bg-panel-marca text-white'
+                : 'bg-ajustes-chip text-panel-tinta'"
+            >{{ m.nombre }}</button>
+          </div>
+
+          <!-- Vuelto (SPEC-025): solo en efectivo, opcional -->
+          <div v-if="esEfectivo" class="mt-5">
+            <label for="recibido" class="in-titulo block">¿Con cuánto pagó? <span class="text-[15px] font-medium tracking-normal text-ajustes-texto-2">(opcional)</span></label>
+            <div class="mt-2.5 flex flex-wrap gap-2">
+              <button @click="recibido = String(totalCuenta)" class="aj-chip" :aria-pressed="Number(recibido) === totalCuenta">Exacto</button>
+              <button
+                v-for="monto in sugerencias" :key="monto"
+                @click="recibido = String(monto)" :aria-pressed="Number(recibido) === monto"
+                class="aj-chip tabular-nums"
+              >{{ moneda.format(monto) }}</button>
+            </div>
+            <input
+              id="recibido" v-model="recibido" type="number" min="0" step="any" inputmode="numeric"
+              placeholder="Otro valor" class="aj-campo mt-2 min-h-12"
+            />
+            <p
+              v-if="vuelto !== null" role="status"
+              class="mt-2 rounded-xl px-3.5 py-2.5 text-[20px] font-extrabold tabular-nums"
+              :class="vuelto < 0 ? 'bg-alerta/8 text-alerta' : 'bg-emerald-50 text-emerald-900'"
+            >{{ vuelto < 0 ? `Faltan ${moneda.format(-vuelto)}` : `Vuelto: ${moneda.format(vuelto)}` }}</p>
+          </div>
+
+          <!-- Qué significa cobrar (SPEC-013, revisado 2026-09-16) -->
+          <template v-if="abierta.mesa_codigo">
+            <label class="mt-5 flex min-h-12 cursor-pointer items-center gap-2.5 text-[16px] font-bold">
+              <input v-model="anticipado" type="checkbox" class="size-5 cursor-pointer accent-panel-marca" />
+              Pago anticipado: el cliente sigue en la mesa
+            </label>
+            <p
+              class="rounded-xl px-3.5 py-3 text-[14px] leading-snug"
+              :class="anticipado ? 'bg-amber-50 text-amber-900' : 'bg-ajustes-chip text-ajustes-texto-2'"
+            >
+              <template v-if="!anticipado">
+                Cobre cuando el cliente esté pagando para irse. {{ abierta.destino }} queda libre y a la cuenta ya no se le puede agregar nada.
+              </template>
+              <template v-else>
+                La mesa queda ocupada. Si luego piden algo más, será un pedido nuevo con otra cuenta.
+              </template>
+            </p>
+          </template>
+        </template>
+        <p v-else class="mt-5 rounded-xl bg-ajustes-chip px-3.5 py-3 text-[15px] leading-snug text-ajustes-texto-2">
+          <strong class="text-panel-tinta">Su rol no cobra cuentas.</strong> Pídale a quien tenga la caja que la cobre.
+        </p>
+
+        <button
+          @click="anulando = true; error = null"
+          class="aj-pulsa mt-4 min-h-12 w-full rounded-xl text-[15px] font-bold text-alerta"
+        >Anular esta cuenta</button>
+      </template>
+
+      <!-- Anular exige motivo, siempre -->
+      <template v-else>
+        <p class="mb-4 text-[15px] leading-snug text-ajustes-texto-2">
+          Queda registrado a su nombre y no se puede deshacer.
+        </p>
+        <label for="motivo-anular" class="in-etiqueta">¿Por qué se anula?</label>
+        <input
+          id="motivo-anular" v-model="motivo" type="text" maxlength="200" @input="error = null"
+          placeholder="Se tomó dos veces, el cliente se fue…" class="aj-campo min-h-12"
+          :aria-invalid="error ? 'true' : undefined"
+        />
+      </template>
+
+      <template v-if="puedeCobrar || anulando" #pie>
+        <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-3">{{ error }}</p>
+        <template v-if="!anulando">
+          <div class="mb-2.5 flex items-baseline justify-between">
+            <span class="text-[16px] font-semibold text-ajustes-texto-2">Total</span>
+            <b class="text-[28px] leading-none font-extrabold tracking-[-0.02em] tabular-nums">{{ moneda.format(totalCuenta) }}</b>
+          </div>
+          <button
+            @click="cobrar" :disabled="cobrando || (vuelto !== null && vuelto < 0)"
+            class="aj-boton min-h-14 w-full py-2 text-[17px] leading-tight whitespace-normal"
+          >{{ cobrando ? "Cobrando…" : abierta.mesa_codigo && !anticipado ? `Cobrar y liberar ${abierta.destino}` : "Cobrar y cerrar cuenta" }}</button>
+        </template>
+        <div v-else class="flex gap-2">
+          <button @click="anulando = false; error = null" class="aj-boton-suave min-h-[52px] flex-1">Volver</button>
+          <button
+            @click="confirmarAnulacion" :disabled="cobrando"
+            class="aj-boton min-h-[52px] flex-1 bg-alerta hover:bg-[#8E001A]"
+          >{{ cobrando ? "Anulando…" : "Anular cuenta" }}</button>
+        </div>
+      </template>
+      <template v-else #pie>
+        <div class="flex items-baseline justify-between">
+          <span class="text-[16px] font-semibold text-ajustes-texto-2">Total</span>
+          <b class="text-[28px] leading-none font-extrabold tracking-[-0.02em] tabular-nums">{{ moneda.format(totalCuenta) }}</b>
+        </div>
+        <p v-if="error" role="alert" class="in-aviso in-aviso--mal mt-3">{{ error }}</p>
+      </template>
+    </HojaInterna>
   </MarcoInterno>
 </template>

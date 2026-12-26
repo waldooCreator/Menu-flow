@@ -10,12 +10,18 @@
  * botón principal.
  */
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { seLee } from "../../lib/ajustes";
 import { formatearMoneda } from "../../lib/tema";
 
 const props = defineProps({
   // (clave) → valor actual con el borrador encima.
   valor: { type: Function, required: true },
+  avisos: { type: Number, default: 0 }, // colores que no se leen bien
+  sinTitulo: { type: Boolean, default: false }, // en una hoja ya lo lleva ella
 });
+
+/** Letra que se lea sobre un color, como la escoge la página del cliente. */
+const letraSobre = (fondo, opciones) => [...opciones, "#000000", "#FFFFFF"].find((c) => seLee(c, fondo));
 
 /** Un color inválido a medio escribir no debe dejar la miniatura en blanco. */
 function color(clave, respaldo) {
@@ -27,13 +33,17 @@ const familia = (clave, respaldo) => {
   return v ? `"${v}", ${respaldo}` : respaldo;
 };
 
-const t = computed(() => ({
+const colores = computed(() => ({
   fondo: color("color-bg", "#F4F3E7"),
   fondoAlt: color("color-bg-alt", "#EBE9DA"),
   tinta: color("color-ink", "#0E150E"),
   marca: color("color-primario", "#00473C"),
   marcaSuave: color("color-primario-suave", "#D8E5D6"),
   acento: color("color-acento", "#E6FF55"),
+}));
+const t = computed(() => ({
+  ...colores.value,
+  sobreAcento: letraSobre(colores.value.acento, [colores.value.tinta, colores.value.fondo]),
   titulos: familia("fuente-titulos", "Georgia, serif"),
   cuerpo: familia("fuente-cuerpo", "system-ui, sans-serif"),
   nombre: props.valor("nombre-restaurante") || "Su restaurante",
@@ -77,7 +87,11 @@ onBeforeUnmount(() => {
 
 <template>
   <section aria-label="Vista previa del sitio">
-    <p class="mb-2.5 px-1 text-[12px] font-bold tracking-[0.06em] text-ajustes-texto-3 uppercase">Vista previa · así lo ve el cliente</p>
+    <h3 v-if="!sinTitulo" class="mb-2.5 px-1 text-[18px] leading-tight font-extrabold tracking-[-0.01em]">Vista previa</h3>
+    <p v-if="avisos" role="status" class="mb-3 rounded-control bg-[#FFF1D6] px-3.5 py-3 text-[14px] leading-snug font-semibold text-[#6B4600]">
+      {{ avisos === 1 ? "Hay un color que no se lee bien." : `Hay ${avisos} colores que no se leen bien.` }}
+      Al lado de cada uno le decimos qué hacer.
+    </p>
     <div
       class="overflow-hidden rounded-[22px] shadow-[0_12px_40px_rgb(0_0_0/0.12),0_0_0_1px_rgb(0_0_0/0.06)] transition-colors duration-300"
       :style="{ background: t.fondo, color: t.tinta, fontFamily: t.cuerpo }"
@@ -96,7 +110,7 @@ onBeforeUnmount(() => {
       >
         <p class="text-[26px] leading-none break-words" :style="{ fontFamily: t.titulos }">{{ t.heroTitulo }}</p>
         <p v-if="t.heroSubtitulo" class="line-clamp-2 text-[13px] leading-snug opacity-90">{{ t.heroSubtitulo }}</p>
-        <span class="mt-1 rounded-full px-3.5 py-2 text-[13px] font-bold" :style="{ background: t.acento, color: t.tinta }">{{ t.heroBoton }}</span>
+        <span class="mt-1 rounded-full px-3.5 py-2 text-[13px] font-bold" :style="{ background: t.acento, color: t.sobreAcento }">{{ t.heroBoton }}</span>
       </div>
 
       <!-- Un pedazo del menú -->
@@ -110,9 +124,9 @@ onBeforeUnmount(() => {
             <span class="block truncate text-[14px] font-bold">{{ plato[0] }}</span>
             <span class="text-[13px] font-bold" :style="{ color: t.marca }">{{ formatearMoneda(plato[1]) }}</span>
           </span>
-          <span v-if="i === 0" class="rounded-full px-2 py-0.5 text-[11px] font-bold" :style="{ background: t.acento, color: t.tinta }">{{ t.insignia }}</span>
+          <span v-if="i === 0" class="rounded-full px-2 py-0.5 text-[13px] font-bold" :style="{ background: t.acento, color: t.sobreAcento }">{{ t.insignia }}</span>
         </div>
-        <span class="mt-1 block rounded-[14px] py-3 text-center text-[14px] font-bold text-white" :style="{ background: t.marca }">{{ t.agregar }}</span>
+        <span class="mt-1 block rounded-[14px] py-3 text-center text-[14px] font-bold" :style="{ background: t.marca, color: t.fondo }">{{ t.agregar }}</span>
       </div>
     </div>
   </section>

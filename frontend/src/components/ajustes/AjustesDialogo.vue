@@ -5,22 +5,39 @@
  *
  * Hoja que sube desde abajo en el celular (al alcance del pulgar) y
  * tarjeta centrada en el PC. El foco arranca en la opción que NO pierde
- * nada, Escape equivale a ella, y Tab no se escapa del diálogo.
+ * nada, Escape equivale a ella, y Tab no se escapa del diálogo. Al cerrar, el
+ * foco vuelve a donde estaba.
+ *
+ * Puede salir encima de una hoja: las teclas que atiende no siguen de largo,
+ * o un solo Escape cerraría las dos.
  */
 import { nextTick, ref, watch } from "vue";
 import { dialogo } from "../../lib/ajustes";
+import { bloquearScroll, liberarScroll } from "../../lib/bloqueoScroll";
 
 const hoja = ref(null);
 const seguro = ref(null);
 
-watch(dialogo, async (d) => {
-  if (!d) return;
+let volverA = null;
+
+watch(dialogo, async (d, antes) => {
+  if (d && !antes) {
+    volverA = document.activeElement;
+    bloquearScroll();
+  }
+  if (!d) {
+    if (antes) liberarScroll();
+    if (volverA?.isConnected) volverA.focus({ preventScroll: true });
+    volverA = null;
+    return;
+  }
   await nextTick();
   seguro.value?.focus();
 });
 
 function teclado(evento) {
   if (!dialogo.value) return;
+  if (evento.key === "Escape" || evento.key === "Tab") evento.stopPropagation();
   if (evento.key === "Escape") {
     evento.preventDefault();
     dialogo.value.responder(false);

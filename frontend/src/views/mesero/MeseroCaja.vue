@@ -98,9 +98,16 @@ const movDescripcion = ref("");
 const errorMov = ref(null);
 const avisoMov = ref(null);
 
+const guardandoMov = ref(false);
 async function guardarMovimiento() {
+  if (guardandoMov.value) return;
   errorMov.value = null;
   avisoMov.value = null;
+  if (!(Number(movMonto.value) > 0)) {
+    errorMov.value = "Escriba un monto mayor que cero.";
+    return;
+  }
+  guardandoMov.value = true;
   try {
     await registrarMovimiento(movCaja.value, movTipo.value, Number(movMonto.value), movDescripcion.value);
     avisoMov.value = `${movTipo.value === "ingreso" ? "Ingreso" : "Gasto"} de ${formatearMoneda(Number(movMonto.value))} registrado.`;
@@ -109,7 +116,9 @@ async function guardarMovimiento() {
     panelMovimiento.value = false;
     await cargar();
   } catch (e) {
-    errorMov.value = e.response?.data?.detalle || "No se pudo registrar el movimiento.";
+    errorMov.value = e.response?.data?.detalle || "No se pudo registrar el movimiento. Revise la conexión e intente de nuevo.";
+  } finally {
+    guardandoMov.value = false;
   }
 }
 
@@ -118,7 +127,7 @@ onMounted(cargar);
 </script>
 
 <template>
-  <MarcoInterno titulo="Caja" ancho="max-w-6xl">
+  <MarcoInterno titulo="Turno de caja" ancho="max-w-6xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
     <!-- Esqueleto de carga -->
@@ -129,7 +138,7 @@ onMounted(cargar);
 
     <div v-else-if="errorCarga" role="alert" class="rounded-2xl bg-alerta/10 px-5 py-4">
       <p class="font-semibold text-alerta">{{ errorCarga }}</p>
-      <button type="button" @click="cargando = true; cargar()" class="mt-3 min-h-11 cursor-pointer rounded-xl bg-marca px-4 font-bold text-white">Intentar de nuevo</button>
+      <button type="button" @click="cargando = true; cargar()" class="aj-boton mt-3">Intentar de nuevo</button>
     </div>
 
     <template v-else>
@@ -138,13 +147,13 @@ onMounted(cargar);
         <p class="font-bold text-amber-900">
           {{ turnosViejos.length === 1 ? "Hay un turno" : `Hay ${turnosViejos.length} turnos` }} sin cerrar de días anteriores
         </p>
-        <p class="mt-1 text-[14px] text-amber-900/80">Mientras siga abierto, esa persona no puede abrir el suyo de hoy.</p>
+        <p class="mt-1 text-[15px] text-amber-900/80">Mientras siga abierto, esa persona no puede abrir el suyo de hoy.</p>
         <ul class="mt-3 space-y-1.5">
-          <li v-for="t in turnosViejos" :key="t.id" class="flex flex-wrap items-center justify-between gap-2 text-[14px] text-amber-900">
+          <li v-for="t in turnosViejos" :key="t.id" class="flex flex-wrap items-center justify-between gap-2 text-[15px] text-amber-900">
             <span>Turno de <strong>{{ t.responsable }}</strong> · {{ horaDe(t.abierto_en).toLowerCase() }}</span>
             <button
               type="button" @click="pedirCierre(t)"
-              class="min-h-11 cursor-pointer rounded-full border border-amber-400 px-4 text-[13px] font-bold text-amber-900 hover:bg-amber-100"
+              class="aj-boton-suave bg-white px-4 text-amber-950 hover:bg-amber-100"
             >Cerrarlo</button>
           </li>
         </ul>
@@ -152,13 +161,12 @@ onMounted(cargar);
 
       <div class="flex flex-wrap items-start gap-6">
         <!-- Asistentes -->
-        <div class="min-w-0 flex-[999_1_560px] rounded-3xl bg-white p-5 shadow-sm sm:p-6">
-          <div role="group" aria-label="¿Qué va a hacer?" class="mb-5 grid grid-cols-2 gap-1.5 rounded-2xl bg-lienzo-alt/70 p-1.5">
+        <div class="min-w-0 flex-[999_1_560px] in-tarjeta p-5 sm:p-6">
+          <div role="group" aria-label="¿Qué va a hacer?" class="in-segmentos mb-5">
             <button
               v-for="a in [{ id: 'abrir', n: 'Abrir turno' }, { id: 'cerrar', n: 'Cerrar turno' }]" :key="a.id"
               type="button" :aria-pressed="apartado === a.id ? 'true' : 'false'" @click="irApartado(a.id)"
-              class="min-h-12 cursor-pointer rounded-xl text-[15px] font-bold transition-colors"
-              :class="apartado === a.id ? 'bg-white text-marca shadow-sm' : 'text-tinta/65 hover:text-tinta'"
+              class="min-h-12"
             >{{ a.n }}</button>
           </div>
 
@@ -177,9 +185,9 @@ onMounted(cargar);
 
         <!-- Lado: quién está cobrando ahora -->
         <aside class="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
-          <section aria-labelledby="t-abiertos" class="rounded-3xl bg-white p-5 shadow-sm">
-            <h2 id="t-abiertos" class="font-display text-[22px] leading-none">Turnos abiertos</h2>
-            <p class="mt-1.5 mb-3.5 text-[14px] text-tinta/65">
+          <section aria-labelledby="t-abiertos" class="in-tarjeta p-5">
+            <h2 id="t-abiertos" class="text-[22px] leading-none font-extrabold tracking-[-0.02em]">Turnos abiertos</h2>
+            <p class="mt-1.5 mb-3.5 text-[15px] text-ajustes-texto-2">
               {{ abiertos.length === 0 ? "Nadie tiene turno abierto ahora."
                 : abiertos.length === 1 ? "1 persona está cobrando ahora." : `${abiertos.length} personas están cobrando ahora.` }}
             </p>
@@ -187,52 +195,50 @@ onMounted(cargar);
               <li v-for="t in abiertos" :key="t.id" class="rounded-2xl border border-tinta/12 px-4 py-3">
                 <div class="flex items-baseline justify-between gap-2">
                   <span class="truncate text-[17px] font-bold">{{ t.responsable_nombre || t.responsable }}</span>
-                  <span v-if="t.responsable_id === yoId" class="shrink-0 rounded-full bg-marca-suave px-2.5 py-0.5 text-[12px] font-bold text-marca">Su turno</span>
+                  <span v-if="t.responsable_id === yoId" class="shrink-0 rounded-full bg-marca-suave px-2.5 py-0.5 text-[13px] font-bold text-marca">Su turno</span>
                 </div>
-                <p class="text-[14px] text-tinta/65">{{ horaDe(t.abierto_en) }}</p>
+                <p class="text-[15px] text-ajustes-texto-2">{{ horaDe(t.abierto_en) }}</p>
                 <button
                   type="button" @click="pedirCierre(t)"
-                  class="mt-2.5 min-h-11 cursor-pointer rounded-xl border border-marca/30 px-4 text-[14px] font-semibold text-marca hover:border-marca"
+                  class="aj-boton-suave mt-2.5"
                 >Cerrar turno</button>
               </li>
             </ul>
           </section>
 
           <!-- Ingresos y gastos: solo con turno propio abierto -->
-          <section v-if="turno" aria-labelledby="t-mov" class="rounded-3xl bg-white p-5 shadow-sm">
-            <h2 id="t-mov" class="font-display text-[20px] leading-none">Ingresos y gastos</h2>
-            <p class="mt-1.5 text-[14px] text-tinta/65">Plata que entra o sale de una caja durante su turno.</p>
+          <section v-if="turno" aria-labelledby="t-mov" class="in-tarjeta p-5">
+            <h2 id="t-mov" class="text-[20px] leading-none font-extrabold tracking-[-0.02em]">Ingresos y gastos</h2>
+            <p class="mt-1.5 text-[15px] text-ajustes-texto-2">Plata que entra o sale de una caja durante su turno.</p>
             <p v-if="avisoMov" role="status" class="mt-3 rounded-xl bg-emerald-50 px-3.5 py-2.5 font-semibold text-emerald-800">{{ avisoMov }}</p>
             <button
               type="button" :aria-expanded="panelMovimiento ? 'true' : 'false'" @click="panelMovimiento = !panelMovimiento"
-              class="mt-3 min-h-12 w-full cursor-pointer rounded-2xl border-2 border-marca font-bold text-marca"
+              class="aj-boton-suave mt-3 min-h-12 w-full"
             >{{ panelMovimiento ? "Cancelar" : "Registrar ingreso o gasto" }}</button>
 
             <div v-if="panelMovimiento" class="mt-3">
-              <div role="group" aria-label="Tipo de movimiento" class="grid grid-cols-2 gap-2">
+              <div role="group" aria-label="Tipo de movimiento" class="in-segmentos">
                 <button
                   v-for="t in [{ v: 'ingreso', n: 'Entra plata' }, { v: 'egreso', n: 'Sale plata' }]" :key="t.v"
                   type="button" :aria-pressed="movTipo === t.v ? 'true' : 'false'" @click="movTipo = t.v"
-                  class="min-h-12 cursor-pointer rounded-xl border-2 font-semibold"
-                  :class="movTipo === t.v ? 'border-marca bg-marca text-white' : 'border-marca/20 text-marca'"
                 >{{ t.n }}</button>
               </div>
-              <label for="mov-caja" class="mt-3 mb-1.5 block text-[14px] font-semibold">Caja</label>
-              <select id="mov-caja" v-model="movCaja" class="min-h-12 w-full cursor-pointer rounded-xl border border-marca/25 bg-white px-3">
+              <label for="mov-caja" class="mt-3 mb-1.5 block text-[15px] font-semibold">Caja</label>
+              <select id="mov-caja" v-model="movCaja" class="aj-campo min-h-12 w-full">
                 <option v-for="c in cajas" :key="c.id" :value="c.id">{{ c.nombre }}</option>
               </select>
-              <label for="mov-monto" class="mt-3 mb-1.5 block text-[14px] font-semibold">Monto</label>
+              <label for="mov-monto" class="mt-3 mb-1.5 block text-[15px] font-semibold">Monto</label>
               <input
                 id="mov-monto" v-model="movMonto" type="number" min="1" inputmode="numeric"
-                class="min-h-12 w-full rounded-xl border border-marca/25 bg-white px-3.5 outline-none focus:border-marca"
+                class="aj-campo min-h-12 w-full"
               />
-              <label for="mov-desc" class="mt-3 mb-1.5 block text-[14px] font-semibold">¿De qué se trata?</label>
+              <label for="mov-desc" class="mt-3 mb-1.5 block text-[15px] font-semibold">¿De qué se trata?</label>
               <input
                 id="mov-desc" v-model="movDescripcion" type="text" maxlength="200"
-                class="min-h-12 w-full rounded-xl border border-marca/25 bg-white px-3.5 outline-none focus:border-marca"
+                class="aj-campo min-h-12 w-full"
               />
               <p v-if="errorMov" role="alert" class="mt-3 rounded-xl bg-alerta/10 px-3.5 py-2.5 font-semibold text-alerta">{{ errorMov }}</p>
-              <button type="button" @click="guardarMovimiento" class="mt-3 min-h-12 w-full cursor-pointer rounded-xl bg-marca font-bold text-white">Registrar</button>
+              <button type="button" @click="guardarMovimiento" :disabled="guardandoMov" class="aj-boton mt-3 min-h-12 w-full">{{ guardandoMov ? "Guardando…" : movTipo === "ingreso" ? "Registrar ingreso" : "Registrar gasto" }}</button>
             </div>
           </section>
 
@@ -241,7 +247,7 @@ onMounted(cargar);
             <p class="font-bold">
               {{ fueraDeTurno.length === 1 ? "1 venta se cobró sin turno" : `${fueraDeTurno.length} ventas se cobraron sin turno` }}
             </p>
-            <p class="mt-1 text-[14px] text-tinta/75">
+            <p class="mt-1 text-[15px] text-ajustes-texto-2">
               Quedaron registradas, pero no están a cargo de nadie. Abra el turno antes de que la persona empiece a cobrar.
             </p>
           </section>

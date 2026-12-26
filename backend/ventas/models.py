@@ -298,6 +298,11 @@ class Turno(models.Model):
     # Cuánto se dejó en el cajón para el día siguiente (SPEC-020). El resto
     # sale como retiro, así el efectivo no crece indefinidamente en el libro.
     base_dejada = models.PositiveIntegerField(null=True, blank=True)
+    # Lo que faltó (−) o sobró (+) en el cajón al cerrarlo. Se guarda en ese
+    # instante porque después no se puede deducir de los movimientos: el
+    # retiro del cierre ya salió, y restándolo parecería plata que sobra.
+    # Vacío si al cerrar no se cerró el cajón.
+    diferencia_arqueo = models.IntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["-abierto_en"]

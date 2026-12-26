@@ -63,7 +63,14 @@ const ATAJOS = {
 
 const NOMBRES_ATAJO = { hoy: "Hoy", semana: "Esta semana", mes: "Este mes", anio: "Este año" };
 
+// Con dos rangos pedidos seguidos solo cuenta el último, llegue cuando llegue.
+let consulta = 0;
+let consultaProducto = 0;
+const actualizando = ref(false);
+
 async function cargar() {
+  const mia = ++consulta;
+  actualizando.value = true;
   error.value = null;
   const rango = { desde: desde.value, hasta: hasta.value };
 
@@ -73,6 +80,9 @@ async function cargar() {
     obtenerReportes({ ...rango, soloPromociones: soloPromociones.value }),
     clientesFrecuentes(rango),
   ]);
+
+  if (mia !== consulta) return;
+  actualizando.value = false;
 
   if (venta.status === "fulfilled") {
     datos.value = venta.value;
@@ -95,12 +105,15 @@ async function cargarProducto() {
     datosProducto.value = null;
     return;
   }
+  const mia = ++consultaProducto;
   cargandoProducto.value = true;
   try {
-    datosProducto.value = await obtenerReporteProducto({
+    const r = await obtenerReporteProducto({
       plato: productoId.value, desde: desde.value, hasta: hasta.value, agrupar: agrupar.value,
     });
+    if (mia === consultaProducto) datosProducto.value = r;
   } catch (e) {
+    if (mia !== consultaProducto) return;
     datosProducto.value = null;
     error.value = e.response?.data?.detalle || "No se pudo cargar el producto.";
   } finally {
@@ -172,79 +185,75 @@ onMounted(() => aplicarAtajo("mes"));
 </script>
 
 <template>
-  <MarcoInterno titulo="Reportes" ancho="max-w-5xl">
+  <MarcoInterno titulo="Reportes" ancho="max-w-6xl">
     <template #acciones><NotificacionesBurbuja /></template>
 
-    <p v-if="error" class="mb-4 rounded-xl bg-alerta/10 px-3.5 py-2.5 text-[13px] font-semibold text-alerta">
+    <p v-if="error" role="alert" class="in-aviso in-aviso--mal mb-4">
       {{ error }}
     </p>
 
     <!-- ===== Rango ===== -->
-    <div class="rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-4">
+    <div class="in-tarjeta p-3.5 sm:p-4">
       <!-- Los atajos se deslizan en una sola linea en telefono: partidos en dos
            filas ocupaban mas alto que el propio grafico. -->
-      <div class="-mx-3.5 mb-3 flex gap-1.5 overflow-x-auto px-3.5 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 sm:pb-0
-                  [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div class="-mx-3.5 mb-3 flex gap-1.5 overflow-x-auto px-3.5 py-0.5 sm:mx-0 sm:flex-wrap sm:px-0 sm:pb-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <button
           v-for="(_, clave) in ATAJOS" :key="clave"
           @click="aplicarAtajo(clave)"
-          class="min-h-11 shrink-0 cursor-pointer rounded-full border px-3.5 text-[12.5px] font-semibold whitespace-nowrap transition-colors sm:px-4"
-          :class="atajoActivo === clave
-            ? 'border-marca bg-marca text-lienzo'
-            : 'border-marca/20 text-marca hover:border-marca'"
+          :aria-pressed="atajoActivo === clave" class="aj-chip shrink-0 text-[15px] font-bold"
         >{{ NOMBRES_ATAJO[clave] }}</button>
       </div>
       <!-- Dos columnas desde el telefono: apiladas desperdiciaban media pantalla. -->
       <div class="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-end">
         <div class="min-w-0">
-          <label for="r-desde" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Desde</label>
+          <label for="r-desde" class="in-etiqueta">Desde</label>
           <input
             id="r-desde" v-model="desde" type="date" @change="fechaManual"
-            class="min-h-11 w-full rounded-xl border border-marca/20 px-2.5 text-[13px] outline-none focus:border-marca sm:w-auto sm:px-3 sm:text-[13.5px]"
+            class="aj-campo w-full sm:w-auto"
           />
         </div>
         <div class="min-w-0">
-          <label for="r-hasta" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Hasta</label>
+          <label for="r-hasta" class="in-etiqueta">Hasta</label>
           <input
             id="r-hasta" v-model="hasta" type="date" @change="fechaManual"
-            class="min-h-11 w-full rounded-xl border border-marca/20 px-2.5 text-[13px] outline-none focus:border-marca sm:w-auto sm:px-3 sm:text-[13.5px]"
+            class="aj-campo w-full sm:w-auto"
           />
         </div>
       </div>
     </div>
 
-    <p v-if="cargando" class="py-16 text-center text-tinta/50">Cargando…</p>
+    <p v-if="cargando" class="py-16 text-center text-ajustes-texto-2">Cargando…</p>
 
-    <template v-else-if="datos">
+    <div v-else-if="datos" class="transition-opacity duration-150" :class="{ 'opacity-50': actualizando }" :aria-busy="actualizando">
       <!-- ===== Las cifras de cabecera ===== -->
       <div class="mt-3 grid grid-cols-2 gap-2.5 md:grid-cols-4">
-        <div class="rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-4">
-          <p class="text-[10px] font-semibold tracking-[0.10em] text-marca/55 uppercase sm:text-[10.5px]">Vendido</p>
-          <p class="mt-1.5 font-display text-[19px] leading-none font-light break-words sm:text-[24px] text-marca">
+        <div class="in-tarjeta p-3.5 sm:p-4">
+          <p class="text-[13px] font-semibold text-ajustes-texto-2 sm:text-[13px]">Vendido</p>
+          <p class="mt-1.5 text-[19px] leading-none font-extrabold break-words sm:text-[24px] text-marca tracking-[-0.02em]">
             {{ moneda(datos.resumen.vendido) }}
           </p>
-          <p class="mt-1 text-[11px] text-tinta/45">sin propina</p>
+          <p class="mt-1 text-[13px] text-ajustes-texto-2">sin propina</p>
         </div>
-        <div class="rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-4">
-          <p class="text-[10px] font-semibold tracking-[0.10em] text-marca/55 uppercase sm:text-[10.5px]">Entró a caja</p>
-          <p class="mt-1.5 font-display text-[19px] leading-none font-light break-words sm:text-[24px] text-emerald-700">
+        <div class="in-tarjeta p-3.5 sm:p-4">
+          <p class="text-[13px] font-semibold text-ajustes-texto-2 sm:text-[13px]">Entró a caja</p>
+          <p class="mt-1.5 text-[19px] leading-none font-extrabold break-words sm:text-[24px] text-emerald-700 tracking-[-0.02em]">
             {{ moneda(datos.resumen.cobrado) }}
           </p>
-          <p class="mt-1 text-[11px] text-tinta/45">todo incluido</p>
+          <p class="mt-1 text-[13px] text-ajustes-texto-2">todo incluido</p>
         </div>
-        <div class="rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-4">
-          <p class="text-[10px] font-semibold tracking-[0.10em] text-marca/55 uppercase sm:text-[10.5px]">Ticket promedio</p>
-          <p class="mt-1.5 font-display text-[19px] leading-none font-light break-words sm:text-[24px] text-marca">
+        <div class="in-tarjeta p-3.5 sm:p-4">
+          <p class="text-[13px] font-semibold text-ajustes-texto-2 sm:text-[13px]">Ticket promedio</p>
+          <p class="mt-1.5 text-[19px] leading-none font-extrabold break-words sm:text-[24px] text-marca tracking-[-0.02em]">
             {{ moneda(datos.resumen.ticket_promedio) }}
           </p>
-          <p class="mt-1 text-[11px] text-tinta/45">por venta</p>
+          <p class="mt-1 text-[13px] text-ajustes-texto-2">por venta</p>
         </div>
-        <div class="rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-4">
-          <p class="text-[10px] font-semibold tracking-[0.10em] text-marca/55 uppercase sm:text-[10.5px]">Ventas</p>
-          <p class="mt-1.5 font-display text-[19px] leading-none font-light break-words sm:text-[24px] text-marca">
+        <div class="in-tarjeta p-3.5 sm:p-4">
+          <p class="text-[13px] font-semibold text-ajustes-texto-2 sm:text-[13px]">Ventas</p>
+          <p class="mt-1.5 text-[19px] leading-none font-extrabold break-words sm:text-[24px] text-marca tracking-[-0.02em]">
             {{ datos.resumen.ventas }}
           </p>
-          <p class="mt-1 text-[11px] text-tinta/45">
+          <p class="mt-1 text-[13px] text-ajustes-texto-2">
             {{ moneda(datos.resumen.propinas) }} en propinas
           </p>
         </div>
@@ -253,18 +262,18 @@ onMounted(() => aplicarAtajo("mes"));
       <!-- ===== Un producto en el tiempo (SPEC-023) =====
            Una promo o un plato: cuántas unidades y cuánto dejó, por día,
            semana o mes. Un combo cuenta como una unidad. -->
-      <section class="mt-3 rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-5">
-        <h2 class="font-display text-[17px] leading-tight font-light text-marca sm:text-[20px]">
+      <section class="in-tarjeta mt-3 p-3.5 sm:p-5">
+        <h2 class="text-[17px] leading-tight font-extrabold text-marca sm:text-[20px] tracking-[-0.02em]">
           Cómo se vende un producto
         </h2>
-        <p class="mb-3.5 text-[12.5px] text-tinta/50">Una promoción o cualquier plato, en el rango elegido.</p>
+        <p class="mb-3.5 text-[13px] text-ajustes-texto-2">Una promoción o cualquier plato, en el rango elegido.</p>
 
         <div class="grid gap-2.5 sm:grid-cols-[1fr_auto] sm:items-end">
           <div class="min-w-0">
-            <label for="r-producto" class="mb-1.5 block text-[10.5px] font-semibold tracking-[0.12em] text-marca/55 uppercase">Producto</label>
+            <label for="r-producto" class="in-etiqueta">Producto</label>
             <select
               id="r-producto" v-model.number="productoId"
-              class="min-h-11 w-full cursor-pointer rounded-xl border border-marca/20 bg-white px-3 text-[13.5px] outline-none focus:border-marca"
+              class="aj-campo w-full"
             >
               <optgroup v-if="catalogoPromos.length" label="Promociones">
                 <option v-for="p in catalogoPromos" :key="p.id" :value="p.id">{{ p.nombre }}</option>
@@ -274,26 +283,24 @@ onMounted(() => aplicarAtajo("mes"));
               </optgroup>
             </select>
           </div>
-          <div class="grid grid-cols-3 gap-1 rounded-xl bg-marca-suave/60 p-1" role="radiogroup" aria-label="Agrupar por">
+          <div class="in-segmentos sm:min-w-72" role="group" aria-label="Agrupar por">
             <button
               v-for="[clave, nombre] in AGRUPACIONES" :key="clave"
-              role="radio" :aria-checked="agrupar === clave" @click="agrupar = clave"
-              class="min-h-11 cursor-pointer rounded-lg px-3.5 text-[12.5px] font-semibold transition-colors"
-              :class="agrupar === clave ? 'bg-white text-marca shadow-sm' : 'text-marca/60'"
+              :aria-pressed="agrupar === clave" @click="agrupar = clave"
             >{{ nombre }}</button>
           </div>
         </div>
 
-        <p v-if="cargandoProducto && !datosProducto" class="py-8 text-center text-[13px] text-tinta/45">Cargando…</p>
+        <p v-if="cargandoProducto && !datosProducto" class="py-8 text-center text-[14px] text-ajustes-texto-2">Cargando…</p>
         <template v-else-if="datosProducto">
           <div class="mt-3.5 grid grid-cols-2 gap-2.5">
             <div class="rounded-xl bg-lienzo-alt/60 p-3">
-              <p class="text-[10px] font-semibold tracking-[0.10em] text-marca/55 uppercase">Unidades</p>
-              <p class="mt-1 font-display text-[22px] leading-none font-light text-marca">{{ datosProducto.unidades }}</p>
+              <p class="text-[13px] font-semibold text-ajustes-texto-2">Unidades</p>
+              <p class="mt-1 text-[22px] leading-none font-extrabold text-marca tracking-[-0.02em]">{{ datosProducto.unidades }}</p>
             </div>
             <div class="rounded-xl bg-lienzo-alt/60 p-3">
-              <p class="text-[10px] font-semibold tracking-[0.10em] text-marca/55 uppercase">Ingresos</p>
-              <p class="mt-1 font-display text-[22px] leading-none font-light break-words text-marca">{{ moneda(datosProducto.ingresos) }}</p>
+              <p class="text-[13px] font-semibold text-ajustes-texto-2">Ingresos</p>
+              <p class="mt-1 text-[22px] leading-none font-extrabold break-words text-marca tracking-[-0.02em]">{{ moneda(datosProducto.ingresos) }}</p>
             </div>
           </div>
 
@@ -307,9 +314,9 @@ onMounted(() => aplicarAtajo("mes"));
           </div>
 
           <div v-if="periodosConVentas.length" class="mt-4 overflow-x-auto rounded-xl border border-marca/12">
-            <table class="w-full text-[13px]">
+            <table class="w-full text-[14px]">
               <thead>
-                <tr class="bg-lienzo-alt/60 text-left text-[10.5px] tracking-[0.10em] text-marca/60 uppercase">
+                <tr class="bg-lienzo-alt/60 text-left text-[13px] text-ajustes-texto-2">
                   <th class="px-3 py-2 font-semibold">{{ AGRUPACIONES.find(([c]) => c === agrupar)[1] }}</th>
                   <th class="px-3 py-2 text-right font-semibold">Unidades</th>
                   <th class="px-3 py-2 text-right font-semibold">Ingresos</th>
@@ -324,21 +331,20 @@ onMounted(() => aplicarAtajo("mes"));
               </tbody>
             </table>
           </div>
-          <p v-else class="mt-3 text-[12.5px] text-tinta/50">Sin ventas de este producto en el rango.</p>
         </template>
       </section>
 
       <!-- ===== Evolución diaria ===== -->
-      <section class="mt-3 rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-5">
+      <section class="in-tarjeta mt-3 p-3.5 sm:p-5">
         <div class="mb-1 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 class="font-display text-[17px] leading-tight font-light text-marca sm:text-[20px]">
+          <h2 class="text-[17px] leading-tight font-extrabold text-marca sm:text-[20px] tracking-[-0.02em]">
             Cómo van las ventas
           </h2>
-          <p v-if="porDia.length" class="text-[12.5px] text-tinta/55">
+          <p v-if="porDia.length" class="text-[13px] text-ajustes-texto-2">
             {{ porDia.length }} {{ porDia.length === 1 ? "día con ventas" : "días con ventas" }}
           </p>
         </div>
-        <p class="mb-4 text-[12.5px] text-tinta/50">Lo que entró a caja cada día del rango.</p>
+        <p class="mb-4 text-[13px] text-ajustes-texto-2">Lo que entró a caja cada día del rango.</p>
         <GraficoBarras
           tipo="line"
           :etiquetas="porDia.map((d) => dia(d.fecha))"
@@ -349,21 +355,21 @@ onMounted(() => aplicarAtajo("mes"));
 
       <div class="mt-3 grid gap-3 md:grid-cols-2">
         <!-- ===== Productos más vendidos ===== -->
-        <section class="rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-5">
+        <section class="in-tarjeta p-3.5 sm:p-5">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="font-display text-[17px] leading-tight font-light text-marca sm:text-[20px]">
+            <h2 class="text-[17px] leading-tight font-extrabold text-marca sm:text-[20px] tracking-[-0.02em]">
               Lo que más se vende
             </h2>
-            <label class="flex cursor-pointer items-center gap-1.5 text-[12px] font-semibold text-marca/70">
-              <span class="-m-2.5 grid min-h-11 min-w-11 place-items-center p-2.5"><input v-model="soloPromociones" type="checkbox" class="size-4 cursor-pointer accent-marca" /></span>
+            <label class="flex min-h-11 cursor-pointer items-center gap-2 text-[15px] font-semibold">
+        <input v-model="soloPromociones" type="checkbox" class="size-5 cursor-pointer accent-marca" />
               Solo promociones
             </label>
           </div>
-          <p v-if="productos.length" class="mt-1.5 mb-4 text-[12.5px] text-tinta/55">
+          <p v-if="productos.length" class="mt-1.5 mb-4 text-[13px] text-ajustes-texto-2">
             <strong class="text-tinta">{{ productos[0].nombre }}</strong>
             encabeza con {{ productos[0].cantidad }} unidades
           </p>
-          <p v-else class="mt-1.5 mb-4 text-[12.5px] text-tinta/50">Por unidades vendidas.</p>
+          <p v-else class="mt-1.5 mb-4 text-[13px] text-ajustes-texto-2">Por unidades vendidas.</p>
           <GraficoBarras
             horizontal formato="numero"
             :etiquetas="productos.map((p) => p.nombre)"
@@ -373,15 +379,15 @@ onMounted(() => aplicarAtajo("mes"));
         </section>
 
         <!-- ===== Ventas por mesero ===== -->
-        <section class="rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-5">
-          <h2 class="font-display text-[17px] leading-tight font-light text-marca sm:text-[20px]">
+        <section class="in-tarjeta p-3.5 sm:p-5">
+          <h2 class="text-[17px] leading-tight font-extrabold text-marca sm:text-[20px] tracking-[-0.02em]">
             Quién está vendiendo
           </h2>
-          <p v-if="meseros.length" class="mt-1.5 mb-4 text-[12.5px] text-tinta/55">
+          <p v-if="meseros.length" class="mt-1.5 mb-4 text-[13px] text-ajustes-texto-2">
             <strong class="text-tinta">{{ meseros[0].mesero }}</strong>
             lidera con {{ moneda(meseros[0].vendido) }}
           </p>
-          <p v-else class="mt-1.5 mb-4 text-[12.5px] text-tinta/50">
+          <p v-else class="mt-1.5 mb-4 text-[13px] text-ajustes-texto-2">
             Atribuido a quien tomó el pedido, sin propina.
           </p>
           <GraficoBarras
@@ -393,16 +399,16 @@ onMounted(() => aplicarAtajo("mes"));
         </section>
 
         <!-- ===== Hora de mayor demanda ===== -->
-        <section class="rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-5">
-          <h2 class="font-display text-[17px] leading-tight font-light text-marca sm:text-[20px]">
+        <section class="in-tarjeta p-3.5 sm:p-5">
+          <h2 class="text-[17px] leading-tight font-extrabold text-marca sm:text-[20px] tracking-[-0.02em]">
             A qué horas llega la gente
           </h2>
-          <p v-if="horaPico" class="mt-1.5 mb-4 text-[12.5px] text-tinta/55">
+          <p v-if="horaPico" class="mt-1.5 mb-4 text-[13px] text-ajustes-texto-2">
             La hora pico son las
             <strong class="text-tinta">{{ String(horaPico.hora).padStart(2, "0") }}:00</strong>,
             con {{ horaPico.ventas }} {{ horaPico.ventas === 1 ? "venta" : "ventas" }}
           </p>
-          <p v-else class="mt-1.5 mb-4 text-[12.5px] text-tinta/50">Ventas por hora del día.</p>
+          <p v-else class="mt-1.5 mb-4 text-[13px] text-ajustes-texto-2">Ventas por hora del día.</p>
           <GraficoBarras
             formato="numero"
             :etiquetas="porHora.map((h) => String(h.hora).padStart(2, '0'))"
@@ -412,16 +418,16 @@ onMounted(() => aplicarAtajo("mes"));
         </section>
 
         <!-- ===== Día de la semana ===== -->
-        <section class="rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-5">
-          <h2 class="font-display text-[17px] leading-tight font-light text-marca sm:text-[20px]">
+        <section class="in-tarjeta p-3.5 sm:p-5">
+          <h2 class="text-[17px] leading-tight font-extrabold text-marca sm:text-[20px] tracking-[-0.02em]">
             Qué días se mueve más
           </h2>
-          <p v-if="diaPico" class="mt-1.5 mb-4 text-[12.5px] text-tinta/55">
+          <p v-if="diaPico" class="mt-1.5 mb-4 text-[13px] text-ajustes-texto-2">
             El mejor día es el
             <strong class="text-tinta">{{ diaPico.dia.toLowerCase() }}</strong>,
             con {{ diaPico.ventas }} {{ diaPico.ventas === 1 ? "venta" : "ventas" }}
           </p>
-          <p v-else class="mt-1.5 mb-4 text-[12.5px] text-tinta/50">Ventas por día de la semana.</p>
+          <p v-else class="mt-1.5 mb-4 text-[13px] text-ajustes-texto-2">Ventas por día de la semana.</p>
           <GraficoBarras
             formato="numero"
             :etiquetas="porDiaSemana.map((d) => d.dia.slice(0, 3))"
@@ -434,16 +440,16 @@ onMounted(() => aplicarAtajo("mes"));
       <!-- ===== Clientes frecuentes (SPEC-019) =====
            Lista y no gráfico a propósito: de un cliente frecuente lo que se
            usa es el teléfono para llamarlo, y un número no cabe en una barra. -->
-      <section class="mt-3 rounded-2xl border border-marca/12 bg-white p-3.5 sm:p-5">
-        <h2 class="font-display text-[17px] leading-tight font-light text-marca sm:text-[20px]">
+      <section class="in-tarjeta mt-3 p-3.5 sm:p-5">
+        <h2 class="text-[17px] leading-tight font-extrabold text-marca sm:text-[20px] tracking-[-0.02em]">
           Quiénes vuelven
         </h2>
-        <p v-if="frecuentes.length" class="mt-1.5 text-[12.5px] text-tinta/55">
+        <p v-if="frecuentes.length" class="mt-1.5 text-[13px] text-ajustes-texto-2">
           <strong class="text-tinta">{{ frecuentes[0].nombre }}</strong>
           encabeza con {{ frecuentes[0].compras }}
           {{ frecuentes[0].compras === 1 ? "compra" : "compras" }}
         </p>
-        <p v-else class="mt-1.5 text-[12.5px] text-tinta/50">
+        <p v-else class="mt-1.5 text-[13px] text-ajustes-texto-2">
           Todavía no hay domicilios con teléfono en este rango.
         </p>
 
@@ -452,26 +458,26 @@ onMounted(() => aplicarAtajo("mes"));
             v-for="(c, i) in frecuentes" :key="c.id"
             class="flex items-center gap-3 border-b border-marca/8 px-3 py-3 last:border-b-0 sm:px-4"
           >
-            <span class="w-5 shrink-0 text-[12px] font-semibold tabular-nums text-marca/45">
+            <span class="w-5 shrink-0 text-[13px] font-semibold tabular-nums text-ajustes-texto-2">
               {{ i + 1 }}
             </span>
             <div class="min-w-0 flex-1">
-              <p class="truncate text-[13.5px] font-semibold text-tinta">{{ c.nombre }}</p>
-              <p class="truncate text-[11.5px] text-tinta/50">
+              <p class="truncate text-[15px] font-semibold text-tinta">{{ c.nombre }}</p>
+              <p class="truncate text-[13px] text-ajustes-texto-2">
                 {{ c.telefono }} · última: {{ fecha(c.ultima_compra) }}
               </p>
             </div>
             <div class="shrink-0 text-right">
-              <p class="text-[13.5px] font-semibold tabular-nums text-marca">
+              <p class="text-[15px] font-semibold tabular-nums text-marca">
                 {{ moneda(c.gastado) }}
               </p>
-              <p class="text-[11.5px] text-tinta/45">
+              <p class="text-[13px] text-ajustes-texto-2">
                 {{ c.compras }} {{ c.compras === 1 ? "compra" : "compras" }}
               </p>
             </div>
           </li>
         </ul>
       </section>
-    </template>
+    </div>
   </MarcoInterno>
 </template>

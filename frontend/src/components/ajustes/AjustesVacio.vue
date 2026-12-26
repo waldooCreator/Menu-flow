@@ -18,7 +18,7 @@ defineProps({
     <span v-if="icono" class="grid size-16 place-items-center rounded-[18px]" :style="{ background: tono[0], color: tono[1] }" aria-hidden="true">
       <svg class="size-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path :d="icono" /></svg>
     </span>
-    <span v-if="etiqueta" class="mt-5 rounded-full bg-ajustes-chip px-3 py-1 text-[12px] font-bold tracking-[0.06em] text-ajustes-texto-2 uppercase">{{ etiqueta }}</span>
+    <span v-if="etiqueta" class="mt-5 rounded-full bg-ajustes-chip px-3 py-1 text-[13px] font-bold text-ajustes-texto-2">{{ etiqueta }}</span>
     <p class="mt-3 text-[20px] font-extrabold tracking-[-0.01em]">{{ titulo }}</p>
     <p v-if="texto" class="mt-2 max-w-[30rem] text-[15px] leading-normal text-ajustes-texto-2">{{ texto }}</p>
     <slot />
