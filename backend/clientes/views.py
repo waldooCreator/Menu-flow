@@ -36,7 +36,7 @@ class ClienteSerializer(serializers.ModelSerializer):
 
         numero = normalizar_telefono(valor)
         if not numero:
-            raise serializers.ValidationError("Escribe un teléfono.")
+            raise serializers.ValidationError("Escriba un teléfono.")
         return numero
 
 
@@ -75,7 +75,7 @@ class ClienteViewSet(viewsets.ModelViewSet):
         cliente = self.get_object()
         texto = (request.data.get("direccion") or "").strip()
         if not texto:
-            return Response({"detalle": "Escribe la dirección."}, status=400)
+            return Response({"detalle": "Escriba la dirección."}, status=400)
 
         # Si ya la tiene escrita de otra forma, se reusa en vez de duplicar.
         existente = cliente.direccion_parecida(texto)

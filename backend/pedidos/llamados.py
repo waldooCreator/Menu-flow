@@ -313,7 +313,7 @@ class LlamarMeseroView(APIView):
                 espera = ESPERA_ENTRE_LLAMADOS - (ahora - ultimo.creado)
                 segundos = max(1, int(espera.total_seconds()) + 1)
                 return Response(
-                    {"detalle": "Acabamos de avisar. Espera un momento.", "reintentar_en": segundos},
+                    {"detalle": "Acabamos de avisar. Espere un momento.", "reintentar_en": segundos},
                     status=status.HTTP_429_TOO_MANY_REQUESTS,
                     headers={"Retry-After": str(segundos)},
                 )

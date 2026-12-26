@@ -867,7 +867,7 @@ class Spec026Procesamiento(BaseProcesamiento):
             self.envejecer(reclamar_siguiente())
             devolver_abandonados()
         vigente.refresh_from_db()
-        self.assertEqual(vigente.error, "El proceso se interrumpió dos veces; vuelve a aplicar la medida.")
+        self.assertEqual(vigente.error, "El proceso se interrumpió dos veces; vuelva a aplicar la medida.")
         self.assertTrue(vigente.publicado)
 
     # --- S9, S10 y S21: reescalar --------------------------------------------------

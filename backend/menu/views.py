@@ -187,7 +187,7 @@ class DisponibilidadPlatoView(APIView):
         disponible = request.data.get("disponible")
         if not isinstance(disponible, bool):
             return Response(
-                {"detalle": "Indica disponible como verdadero o falso."},
+                {"detalle": "Indique disponible como verdadero o falso."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -258,7 +258,7 @@ class VistaModelo3D(APIView):
             return Response({"detalle": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         if isinstance(exc, (ParseError, UnsupportedMediaType)):
             return Response(
-                {"detalle": "No se pudo leer lo que se envió: vuelve a intentarlo."},
+                {"detalle": "No se pudo leer lo que se envió: vuelva a intentarlo."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return super().handle_exception(exc)
@@ -296,7 +296,7 @@ class VistaModelo3D(APIView):
         """El archivo subido en `archivo`. Ya leído, si pesa más del máximo, también es un 413 (S5)."""
         archivo = self.campo(request, "archivo")
         if not isinstance(archivo, UploadedFile):
-            raise Rechazo(f"No llegó ningún archivo {tipo}: elígelo y vuelve a subirlo.")
+            raise Rechazo(f"No llegó ningún archivo {tipo}: elíjalo y vuelva a subirlo.")
         if archivo.size > maximo_mb * MB:
             raise Rechazo(mensaje_de_peso(archivo.size, maximo_mb), status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
         return archivo
@@ -340,7 +340,7 @@ class Modelo3DPlatoView(VistaModelo3D):
     def patch(self, request, pk):
         publicado = self.campo(request, "publicado")
         if not isinstance(publicado, bool):
-            raise Rechazo("Indica publicado como verdadero o falso.")
+            raise Rechazo("Indique publicado como verdadero o falso.")
         plato = self.plato(pk, para_agregar=publicado)
         try:
             cambiar_publicacion(plato, publicado, request.user)
@@ -365,7 +365,7 @@ class Modelo3DMedidaView(VistaModelo3D):
         plato = self.plato(pk, para_agregar=True)
         eje = self.campo(request, "eje")
         if eje not in {valor for valor, _ in Modelo3D.EJES}:
-            raise Rechazo("Elige qué medida corregir: ancho, fondo o alto.")
+            raise Rechazo("Elija qué medida corregir: ancho, fondo o alto.")
         cm = self.centimetros(self.campo(request, "cm"))
 
         modelo = Modelo3D.objects.filter(pk=plato.pk).first()
@@ -384,7 +384,7 @@ class Modelo3DMedidaView(VistaModelo3D):
     def centimetros(valor):
         """La medida real, en cm con un decimal, de 1 a 200. Un sí/no o un texto que no es número, 400."""
         error = Rechazo(
-            f"Escribe la medida real en centímetros, de {MEDIDA_MINIMA_CM} a {MEDIDA_MAXIMA_CM} cm."
+            f"Escriba la medida real en centímetros, de {MEDIDA_MINIMA_CM} a {MEDIDA_MAXIMA_CM} cm."
         )
         if isinstance(valor, bool) or not isinstance(valor, (int, float, str)):
             raise error
@@ -424,7 +424,7 @@ class Modelo3DUsdzView(VistaModelo3D):
         archivo = self.archivo(request, maximo, ".usdz")
         if str(self.campo(request, "confirmado")).strip().lower() != "true":
             raise Rechazo(
-                "Confirma que revisaste el USDZ en un iPhone y que mide lo mismo que el modelo."
+                "Confirme que revisó el USDZ en un iPhone y que mide lo mismo que el modelo."
             )
         validar_usdz(archivo)
         guardar_usdz_propio(plato, archivo, request.user)

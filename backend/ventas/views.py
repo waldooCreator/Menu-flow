@@ -393,7 +393,7 @@ class TiquetesSeleccionadosView(APIView):
     def post(self, request):
         ids = request.data.get("ids") or []
         if not isinstance(ids, list) or not ids:
-            return Response({"detalle": "Selecciona al menos una venta."}, status=400)
+            return Response({"detalle": "Seleccione al menos una venta."}, status=400)
         cuentas = Cuenta.objects.filter(
             id__in=ids, total_congelado__isnull=False,
         ).order_by("cerrada_en")
@@ -501,7 +501,7 @@ class ReporteProductoView(APIView):
         try:
             plato_id = int(p.get("plato", ""))
         except ValueError:
-            return Response({"detalle": "Elige un producto."}, status=400)
+            return Response({"detalle": "Elija un producto."}, status=400)
         datos = ventas_de_producto(
             plato_id, p.get("desde") or None, p.get("hasta") or None, p.get("agrupar") or "dia")
         if datos is None:
@@ -700,7 +700,7 @@ class AbrirTurnoView(APIView):
         usuario_id = request.data.get("usuario_id")
         if not usuario_id:
             return Response(
-                {"detalle": "Indica a qué usuario se le abre el turno."}, status=400)
+                {"detalle": "Indique a qué usuario se le abre el turno."}, status=400)
         # Restringido a la lista de candidatos, no a User.objects.all(): sin
         # esto, cualquiera con el id correcto podría abrirle un turno a
         # cocina o a un usuario desactivado.
@@ -857,7 +857,7 @@ class MovimientosView(APIView):
     def post(self, request):
         caja = Caja.objects.filter(id=request.data.get("caja"), activo=True).first()
         if caja is None:
-            return Response({"detalle": "Elige una caja válida."}, status=400)
+            return Response({"detalle": "Elija una caja válida."}, status=400)
         tipo = request.data.get("tipo")
         if tipo not in (MovimientoCaja.INGRESO, MovimientoCaja.EGRESO):
             return Response({"detalle": "El tipo debe ser ingreso o egreso."}, status=400)
@@ -995,7 +995,7 @@ class TrasladarView(APIView):
         origen = Caja.objects.filter(id=request.data.get("origen"), activo=True).first()
         destino = Caja.objects.filter(id=request.data.get("destino"), activo=True).first()
         if origen is None or destino is None:
-            return Response({"detalle": "Elige la caja de origen y la de destino."}, status=400)
+            return Response({"detalle": "Elija la caja de origen y la de destino."}, status=400)
         try:
             trasladar(origen, destino, int(request.data.get("monto") or 0), request.user,
                       descripcion=request.data.get("descripcion", ""))

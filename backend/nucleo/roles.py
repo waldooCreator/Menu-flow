@@ -109,7 +109,7 @@ class RolSerializer(serializers.ModelSerializer):
     def validate_nombre(self, valor):
         valor = valor.strip()
         if not valor:
-            raise serializers.ValidationError("Escribe un nombre para el rol.")
+            raise serializers.ValidationError("Escriba un nombre para el rol.")
         otros = Group.objects.filter(name__iexact=valor)
         if self.instance is not None:
             if self.instance.es_sistema and valor != self.instance.grupo.name:
@@ -172,7 +172,7 @@ class RolViewSet(viewsets.ModelViewSet):
         if rol.es_sistema:
             return Response(
                 {"detalle": f"«{etiqueta_de(rol.grupo)}» es un rol de fábrica: no se borra, "
-                            "pero puedes cambiarle los permisos."},
+                            "pero puede cambiarle los permisos."},
                 status=status.HTTP_400_BAD_REQUEST)
         cantidad = rol.grupo.user_set.count()
         if cantidad:

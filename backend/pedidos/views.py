@@ -382,7 +382,7 @@ class ConfirmarPedidoView(APIView):
             mesa = Mesa.objects.filter(codigo=codigo_mesa, activa=True).first()
             if mesa is None:
                 return Response(
-                    {"detalle": "Indica en qué mesa está el cliente para poder confirmar.",
+                    {"detalle": "Indique en qué mesa está el cliente para poder confirmar.",
                      "falta_mesa": True},
                     status=400,
                 )

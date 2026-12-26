@@ -314,7 +314,7 @@ def _sin_uri_externa(buffers, imagenes):
             uri = str(elemento["uri"])
             cual = "datos incrustados como texto" if uri.startswith("data:") else f"«{uri[:80]}»"
             raise ArchivoInvalido(
-                f"El modelo pide archivos externos ({tipo} {cual}): exporta un GLB con todo "
+                f"El modelo pide archivos externos ({tipo} {cual}): exporte un GLB con todo "
                 "incluido, sin archivos aparte."
             )
 
@@ -326,7 +326,7 @@ def _extensiones(gltf, imagenes):
     if (EXTENSION_KTX2 in usadas or EXTENSION_KTX2 in requeridas
             or any(i.get("mimeType") == "image/ktx2" for i in imagenes)):
         raise ArchivoInvalido(
-            "El modelo usa texturas KTX2 (KHR_texture_basisu): vuelve a exportarlo con texturas "
+            "El modelo usa texturas KTX2 (KHR_texture_basisu): vuelva a exportarlo con texturas "
             "JPG o PNG."
         )
     no_admitidas = [e for e in requeridas if e not in EXTENSIONES_ADMITIDAS]
@@ -335,7 +335,7 @@ def _extensiones(gltf, imagenes):
         una = len(no_admitidas) == 1
         raise ArchivoInvalido(
             f"El modelo exige {'la extensión' if una else 'las extensiones'} {nombres}, que el "
-            f"sistema no sabe procesar. Vuelve a exportarlo sin {'ella' if una else 'ellas'}."
+            f"sistema no sabe procesar. Vuelva a exportarlo sin {'ella' if una else 'ellas'}."
         )
     return usadas, requeridas
 
@@ -472,7 +472,7 @@ def _revisar_imagenes(fichero, imagenes, vistas, binario):
             raise ArchivoInvalido(f"El archivo está dañado: la textura {numero} no trae sus datos.")
         tipo = imagen["mimeType"]
         if not isinstance(tipo, str) or tipo not in TIPOS_IMAGEN:
-            raise ArchivoInvalido(f"La textura {numero} es de un tipo no admitido ({tipo}): usa JPG o PNG.")
+            raise ArchivoInvalido(f"La textura {numero} es de un tipo no admitido ({tipo}): use JPG o PNG.")
         vista = vistas[_indice(imagen, "bufferView", len(vistas), f"la textura {numero}")]
         if vista["buffer"] != 0:
             raise ArchivoInvalido(f"El archivo está dañado: la textura {numero} no trae sus datos.")
@@ -729,17 +729,17 @@ UN_DECIMAL = Decimal("0.1")
 
 PENDIENTE_PERDIDO = "El archivo subido se perdió; súbelo de nuevo."
 # Lo que responde la API con un 409 (etapa 3).
-SIN_VIGENTE = "Este plato todavía no tiene un modelo listo: sube un archivo .glb y espera a que termine."
+SIN_VIGENTE = "Este plato todavía no tiene un modelo listo: suba un archivo .glb y espere a que termine."
 TRABAJO_EN_CURSO = "Espera a que termine el proceso del modelo."
 # La medida real que puede escribir el administrador, en cm (spec §7; el panel avisa de lo raro).
 MEDIDA_MINIMA_CM = Decimal("1")
 MEDIDA_MAXIMA_CM = Decimal("200")
 INTERRUMPIDO = {
     Modelo3D.OPTIMIZAR: "El proceso se interrumpió dos veces; sube el archivo de nuevo.",
-    Modelo3D.ESCALAR: "El proceso se interrumpió dos veces; vuelve a aplicar la medida.",
+    Modelo3D.ESCALAR: "El proceso se interrumpió dos veces; vuelva a aplicar la medida.",
 }
 ERROR_INTERNO = (
-    "No se pudo procesar el modelo por un error del servidor. Vuelve a intentarlo; si sigue "
+    "No se pudo procesar el modelo por un error del servidor. Vuelva a intentarlo; si sigue "
     "fallando, avisa a quien administra el servidor."
 )
 
@@ -1139,11 +1139,11 @@ def _medidas(respuesta):
         cm = Decimal(str(valor)).quantize(UN_DECIMAL, rounding=ROUND_HALF_UP)
         if cm > MEDIDA_MAXIMA:
             raise ErrorProcesamiento(
-                f"El modelo mide {_miles(int(cm))} cm de {eje}: revisa que la app lo exportó en metros."
+                f"El modelo mide {_miles(int(cm))} cm de {eje}: revise que la app lo exportó en metros."
             )
         resultado[eje] = cm
     if not any(resultado.values()):
-        raise ErrorProcesamiento("El modelo no mide nada: está vacío. Vuelve a exportarlo desde la app.")
+        raise ErrorProcesamiento("El modelo no mide nada: está vacío. Vuelva a exportarlo desde la app.")
     return resultado
 
 

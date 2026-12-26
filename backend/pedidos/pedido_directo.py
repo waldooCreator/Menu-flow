@@ -114,7 +114,7 @@ class HabilitarPedidoView(APIView):
     def post(self, request, codigo):
         habilitado = request.data.get("habilitado")
         if not isinstance(habilitado, bool):
-            return Response({"detalle": "Indica si la mesa queda habilitada o no."}, status=400)
+            return Response({"detalle": "Indique si la mesa queda habilitada o no."}, status=400)
         if not modo_encendido():
             return Response(
                 {"detalle": "El pedido directo desde la mesa está apagado en Ajustes."}, status=409)

@@ -154,16 +154,16 @@ class PlatoSerializer(serializers.ModelSerializer):
                 {"componentes": "La promoción necesita al menos un componente."})
         desde, hasta = valor("vigente_desde"), valor("vigente_hasta")
         if desde is None:
-            raise serializers.ValidationError({"vigente_desde": "Indica desde qué día vale."})
+            raise serializers.ValidationError({"vigente_desde": "Indique desde qué día vale."})
         if hasta and hasta < desde:
             raise serializers.ValidationError(
                 {"vigente_hasta": "La fecha de fin no puede ser antes de la de inicio."})
         if (valor("hora_inicio") is None) != (valor("hora_fin") is None):
             raise serializers.ValidationError(
-                {"hora_fin": "Indica las dos horas de la franja, o ninguna."})
+                {"hora_fin": "Indique las dos horas de la franja, o ninguna."})
         if "dias_semana" in datos:
             if not datos["dias_semana"]:
-                raise serializers.ValidationError({"dias_semana": "Elige al menos un día."})
+                raise serializers.ValidationError({"dias_semana": "Elija al menos un día."})
             datos["dias_semana"] = sorted(set(datos["dias_semana"]))
         return datos
 

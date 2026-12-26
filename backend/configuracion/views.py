@@ -45,7 +45,7 @@ class ParametroViewSet(viewsets.ModelViewSet):
         grupo = serializer.validated_data.get("grupo") or getattr(serializer.instance, "grupo", None)
         codigo = "admin.cobro" if grupo == Parametro.GRUPO_COBRO else "admin.sitio"
         if not tiene_permiso(self.request.user, codigo):
-            raise PermissionDenied("Tu rol no administra este grupo de parámetros.")
+            raise PermissionDenied("Su rol no administra este grupo de parámetros.")
 
     def perform_create(self, serializer):
         self._exigir_permiso_del_grupo(serializer)

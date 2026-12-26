@@ -169,7 +169,7 @@ def fijar_saldo_inicial(caja, monto, autor):
             raise OperacionInvalida(
                 f"«{caja.nombre}» ya tiene movimientos, así que su saldo de "
                 "arranque no se puede declarar ahora: se sumaría a lo que ya "
-                "hay. Usa «Ajustar» y escribe el saldo real.")
+                "hay. Use «Ajustar» y escriba el saldo real.")
         return registrar_movimiento(
             caja, MovimientoCaja.INGRESO, monto, autor,
             concepto=MovimientoCaja.SALDO_INICIAL,
@@ -206,7 +206,7 @@ def verificar_alcanza(caja, monto, sugerencia=None):
     if monto <= saldo:
         return
 
-    falta = f"«{caja.nombre}» tiene {pesos(saldo)} y estás sacando {pesos(monto)}."
+    falta = f"«{caja.nombre}» tiene {pesos(saldo)} y está sacando {pesos(monto)}."
     if sugerencia:
         detalle = sugerencia
     elif not caja.movimientos.exists():
@@ -230,7 +230,7 @@ def registrar_gasto(caja, monto, categoria, autor, descripcion=""):
     de qué tipo es el gasto, la descripción dice cuál fue.
     """
     if categoria is None:
-        raise OperacionInvalida("Elige en qué categoría va este gasto.")
+        raise OperacionInvalida("Elija en qué categoría va este gasto.")
     if not getattr(categoria, "activo", True):
         raise OperacionInvalida(f"La categoría «{categoria}» está desactivada.")
 
@@ -269,7 +269,7 @@ def ajustar_saldo(caja, saldo_real, autor, motivo):
     """
     motivo = (motivo or "").strip()
     if len(motivo) < 4:
-        raise OperacionInvalida("Escribe por qué estás ajustando este saldo.")
+        raise OperacionInvalida("Escriba por qué está ajustando este saldo.")
     if saldo_real < 0:
         raise OperacionInvalida("El saldo no puede ser negativo.")
 
@@ -312,7 +312,7 @@ def abrir_turno(usuario, fondos=None, observacion=""):
         # quien está frente a la pantalla — caja abre turnos EN NOMBRE de
         # los meseros (SPEC-014, 2026-09-03).
         raise OperacionInvalida(
-            f"{usuario.username} ya tiene un turno abierto. Ciérralo antes de abrir otro.")
+            f"{usuario.username} ya tiene un turno abierto. Ciérrelo antes de abrir otro.")
 
     # Se validan TODOS los montos antes de crear nada: si el tercero viene mal
     # escrito, no debe quedar un turno abierto con dos fondos puestos.
@@ -461,10 +461,10 @@ def cerrar_turno(turno, efectivo_contado, observacion="", autor=None,
         # de un mes nadie sabría por qué el turno de esa persona lo cerró
         # alguien más.
         raise OperacionInvalida(
-            "Escribe el motivo: estás cerrando el turno de otra persona.")
+            "Escriba el motivo: está cerrando el turno de otra persona.")
 
     if efectivo_contado is None or str(efectivo_contado).strip() == "":
-        raise OperacionInvalida("Indica cuánto efectivo contaste en el cajón.")
+        raise OperacionInvalida("Indique cuánto efectivo contó en el cajón.")
 
     efectivo_contado = int(efectivo_contado)
     cierra_cajon = base_dejada is not None
@@ -474,7 +474,7 @@ def cerrar_turno(turno, efectivo_contado, observacion="", autor=None,
             raise OperacionInvalida("La base no puede ser negativa.")
         if base_dejada > efectivo_contado:
             raise OperacionInvalida(
-                f"No puedes dejar {pesos(base_dejada)} de base si contaste "
+                f"No puede dejar {pesos(base_dejada)} de base si contó "
                 f"{pesos(efectivo_contado)}.")
 
     from pedidos.models import Mesa
@@ -543,7 +543,7 @@ def _cerrar_el_cajon(contado, base, destino_id, autor, motivo):
             falta = "faltaron" if diferencia < 0 else "sobraron"
             raise OperacionInvalida(
                 f"El cajón no cuadra: {falta} {pesos(abs(diferencia))}. "
-                "Escribe qué pasó antes de cerrar.")
+                "Escriba qué pasó antes de cerrar.")
         registrar_movimiento(
             efectivo,
             MovimientoCaja.INGRESO if diferencia > 0 else MovimientoCaja.EGRESO,
@@ -637,11 +637,11 @@ def cerrar_cuenta(cuenta, usuario, medio_pago_id, aplica_propina=None, liberar_m
     lo que entra sigue siendo el total (Regla 10 de SPEC-013).
     """
     if not puede_cobrar(usuario):
-        raise OperacionInvalida("Tu rol no tiene habilitado el cobro.")
+        raise OperacionInvalida("Su rol no tiene habilitado el cobro.")
 
     medio = Caja.objects.filter(id=medio_pago_id, activo=True).first()
     if medio is None:
-        raise OperacionInvalida("Indica con qué medio de pago se cobró.")
+        raise OperacionInvalida("Indique con qué medio de pago se cobró.")
 
     from pedidos.models import Llamado, Mesa
 
@@ -743,7 +743,7 @@ def anular_cuenta(cuenta, usuario, motivo):
 
     motivo = (motivo or "").strip()
     if len(motivo) < 4:
-        raise OperacionInvalida("Escribe el motivo de la anulación.")
+        raise OperacionInvalida("Escriba el motivo de la anulación.")
 
     with transaction.atomic():
         # Mismo bloqueo y misma razón que en `cerrar_cuenta`: dos anulaciones
@@ -767,7 +767,7 @@ def anular_cuenta(cuenta, usuario, motivo):
                 cuenta.total_congelado,
                 sugerencia=(
                     f"Registra primero de dónde sale esa plata de «{caja.nombre}» "
-                    "(un ingreso o traslado) y vuelve a intentar."
+                    "(un ingreso o traslado) y vuelva a intentar."
                 ),
             )
             registrar_movimiento(
