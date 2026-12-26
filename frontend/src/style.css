@@ -299,10 +299,12 @@
   to { opacity: 1; }
 }
 
-.aj-entra { animation: aj-entra 420ms var(--ease-resorte) both; }
+/* `backwards` y no `both`: si la animación sigue «puesta» al terminar, lo que
+   flota dentro (hojas fijas) se mide contra la sección y no contra la pantalla. */
+.aj-entra { animation: aj-entra 420ms var(--ease-resorte) backwards; }
 @media (max-width: 47.99rem) {
-  .aj-entra--celular { animation: aj-empuja 420ms var(--ease-resorte) both; }
-  .aj-regresa { animation: aj-regresa 420ms var(--ease-resorte) both; }
+  .aj-entra--celular { animation: aj-empuja 420ms var(--ease-resorte) backwards; }
+  .aj-regresa { animation: aj-regresa 420ms var(--ease-resorte) backwards; }
 }
 
 /* La barra de guardar sube desde el borde de abajo y se va por ahí mismo. */
