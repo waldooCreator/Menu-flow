@@ -19,6 +19,7 @@ import {
 import { cambiarDisponibilidad, listarPlatos } from "../../api/menu";
 import { conexion } from "../../api/cliente";
 import { obtenerConfiguracionPublica } from "../../api/configuracion";
+import { usarTimbreCocina } from "../../lib/timbreCocina";
 import BotonImprimir from "../../components/BotonImprimir.vue";
 import HojaInterna from "../../components/HojaInterna.vue";
 import MarcoInterno from "../../components/MarcoInterno.vue";
@@ -40,6 +41,8 @@ const enCurso = reactive(new Set()); // comandas con un toque en camino
 // Encendido: un solo tablero con las comandas de todas las estaciones.
 const unificadas = ref(false);
 const comandas = ref([]);
+const timbre = usarTimbreCocina();
+const { encendido: conSonido, faltaToque } = timbre;
 const platos = ref([]);
 const busquedaPlato = ref("");
 const avisoDisponibilidad = ref(null);
@@ -186,6 +189,7 @@ async function cargarComandas() {
     // Cambiaron de estación mientras esta respuesta venía: ya no es la que se mira.
     if (v !== version || (!unificadas.value && estacion !== estacionId.value)) return;
     comandas.value = nuevas;
+    timbre.revisar(nuevas);
     sinConexion.value = false;
   } catch {
     sinConexion.value = true;
@@ -194,6 +198,7 @@ async function cargarComandas() {
 
 function cambiarEstacion() {
   comandas.value = [];
+  timbre.olvidar();
   cargarComandas();
 }
 
@@ -278,20 +283,46 @@ onUnmounted(() => {
         v-if="!unificadas && estaciones.length > 1"
         v-model.number="estacionId" @change="cambiarEstacion"
         aria-label="Estación"
-        class="min-h-11 max-w-[8.5rem] cursor-pointer truncate rounded-xl bg-black/5 px-3 text-[16px] font-bold sm:max-w-none sm:px-4"
+        class="hidden min-h-11 cursor-pointer rounded-xl bg-black/5 px-4 text-[16px] font-bold sm:block"
       >
         <option v-for="e in estaciones" :key="e.id" :value="e.id">{{ e.nombre }}</option>
       </select>
+      <button
+        @click="timbre.alternar" :aria-pressed="conSonido" aria-label="Sonido de pedidos nuevos"
+        :title="conSonido ? 'Sonido encendido' : 'Sonido apagado'"
+        class="aj-pulsa grid size-11 shrink-0 place-items-center rounded-xl"
+        :class="conSonido ? 'bg-black/5' : 'bg-alerta/10 text-alerta'"
+      >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M11 5 6.500 9H3v6h3.500L11 19z" />
+          <path v-if="conSonido" d="M15 9.500a4 4 0 0 1 0 5M18 7a8 8 0 0 1 0 10" />
+          <path v-else d="m15.500 9.500 5 5M20.500 9.500l-5 5" />
+        </svg>
+      </button>
       <button @click="disponibilidadAbierta = true" class="aj-boton-suave px-3 text-[16px] sm:px-4">
         Agotados<span v-if="agotados" class="grid h-6 min-w-6 place-items-center rounded-full bg-alerta px-1.5 text-[14px] font-bold text-white tabular-nums">{{ agotados }}</span>
       </button>
     </template>
+
+    <!-- En el teléfono no cabe arriba con los otros dos botones. -->
+    <select
+      v-if="!unificadas && estaciones.length > 1"
+      v-model.number="estacionId" @change="cambiarEstacion"
+      aria-label="Estación"
+      class="mb-3 min-h-11 w-full cursor-pointer rounded-xl bg-black/5 px-4 text-[16px] font-bold sm:hidden"
+    >
+      <option v-for="e in estaciones" :key="e.id" :value="e.id">{{ e.nombre }}</option>
+    </select>
 
     <!-- Sin red lo dice la franja del marco; esto es que el servidor contesta mal. -->
     <p v-if="sinConexion && conexion && estaciones.length" role="alert" class="in-aviso in-aviso--mal mb-4 text-[18px]">
       No se pudo actualizar: pueden faltar comandas. Se vuelve a intentar solo.
     </p>
     <p v-if="avisoTablero" role="alert" class="in-aviso in-aviso--mal mb-4 text-[18px]">{{ avisoTablero }}</p>
+
+    <p v-if="faltaToque" role="status" class="in-aviso in-aviso--ojo mb-4 text-[18px]">
+      Toque la pantalla una vez para que suene cuando llegue un pedido.
+    </p>
 
     <Esqueleto v-if="cargando" que="las comandas" :piezas="6" alto="15rem" class="md:grid-cols-2 xl:grid-cols-3" />
 

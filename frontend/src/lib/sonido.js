@@ -83,6 +83,17 @@ export function tonoUrgente() {
   vibrar([400, 120, 400, 120, 500]);
 }
 
+/**
+ * Campana de cocina: tres notas subiendo, dos veces, y más fuerte que las
+ * demás. Compite con la campana extractora, y no se confunde con el timbre
+ * del mesero, que va y viene entre dos notas.
+ */
+export function tonoCocina() {
+  const campana = (t) => [[1047, t, 0.2], [1319, t + 0.18, 0.2], [1568, t + 0.36, 0.5]];
+  tocar([...campana(0), ...campana(1)], 0.9);
+  vibrar([300, 120, 300]);
+}
+
 export function vibrar(patron) {
   try {
     // Sin un toque previo el navegador la bloquea y deja un error en consola.

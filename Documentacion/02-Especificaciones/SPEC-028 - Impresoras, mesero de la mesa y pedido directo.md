@@ -177,6 +177,16 @@ Reimpresión: siempre marcada «Copia».
 - Estación solo papel (`usa_pantalla: false`): su comanda no sale en el tablero ni bloquea
   entregar el pedido. **Si su impresión falla o no hay puente, vuelve a salir en pantalla.**
 
+## Sonido en cocina (2026-12-26)
+
+- El tablero suena cuando llega una comanda nueva o cambia una ya enviada. Lo que ya estaba al
+  abrir la pantalla, o al cambiar de estación, no suena.
+- Si nadie toca la pantalla, repite a los 30 s y a los 60 s, y se calla. También se calla si la
+  comanda se empieza desde otro aparato.
+- Se enciende y apaga con el botón del parlante, por aparato. Encendido de fábrica.
+- El navegador no deja sonar hasta el primer toque: mientras falte, el tablero lo pide.
+- Requiere la pantalla de cocina abierta y encendida. Una estación solo papel no suena.
+
 ## Orden
 
 D, B y C en un mismo paquete; A en paralelo, en su propia app.
