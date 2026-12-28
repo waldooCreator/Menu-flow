@@ -77,6 +77,12 @@ export function tonoSuave() {
   vibrar([120, 60, 120]);
 }
 
+/** Timbre de puerta, «din-don» que baja: hay comida esperando. */
+export function tonoListo() {
+  tocar([[1319, 0, 0.3], [1047, 0.26, 0.55]], 0.6);
+  vibrar([250, 100, 250]);
+}
+
 /** Timbre insistente: «ta-tín ta-tín». Lo repite quien lo llama. */
 export function tonoUrgente() {
   tocar([[988, 0, 0.16], [1480, 0.17, 0.24], [988, 0.52, 0.16], [1480, 0.69, 0.3]], 0.7);

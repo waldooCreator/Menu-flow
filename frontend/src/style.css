@@ -411,6 +411,8 @@
 @media (min-width: 40rem) {
   .marco-interno { --marco-barra: 4rem; }
 }
+/* Los avisos abren sitio sin animar cuando la página se compensa a la vez. */
+[data-sin-mover] .marco-interno main { transition: none; }
 .marco-interno[data-sin-red] { --marco-cabecera: calc(var(--marco-barra) + var(--marco-franja)); }
 
 /* Con el teclado, lo primero que se alcanza: sin él, llegar al contenido eran

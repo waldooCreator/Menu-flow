@@ -268,7 +268,7 @@ onMounted(cargarTodo);
       </div>
 
       <!-- Fichas de categoría -->
-      <nav class="in-vidrio sticky top-(--marco-cabecera) z-30 -mx-4 mt-2 px-4 py-2.5 shadow-[0_1px_0_rgb(0_0_0/0.07)] sm:-mx-5 sm:px-5 lg:-mx-6 lg:px-6" aria-label="Categorías">
+      <nav class="in-vidrio sticky top-[calc(var(--marco-cabecera)+var(--avisos-llamado,0px))] z-30 -mx-4 mt-2 px-4 py-2.5 shadow-[0_1px_0_rgb(0_0_0/0.07)] sm:-mx-5 sm:px-5 lg:-mx-6 lg:px-6" aria-label="Categorías">
         <div class="-mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:none] sm:mx-0 sm:px-0.5 [&::-webkit-scrollbar]:hidden">
           <button v-if="promociones.length" @click="irACategoria('promociones')" class="aj-chip shrink-0 text-[15px] font-bold">Promociones</button>
           <button
@@ -280,7 +280,7 @@ onMounted(cargarTodo);
 
       <!-- Promociones (SPEC-023) -->
       <section v-if="promociones.length" class="mt-5">
-        <h2 id="mp-cat-promociones" class="in-titulo mb-2.5 scroll-mt-36 px-1">Promociones</h2>
+        <h2 id="mp-cat-promociones" class="in-titulo mb-2.5 scroll-mt-[calc(9rem+var(--avisos-llamado,0px))] px-1">Promociones</h2>
         <div class="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
           <article v-for="p in promociones" :key="p.id" class="in-tarjeta flex items-center gap-3 p-3.5">
             <div class="min-w-0 flex-1" :class="{ 'text-ajustes-texto-2': !p.disponible }">
@@ -301,7 +301,7 @@ onMounted(cargarTodo);
 
       <!-- Menú -->
       <section v-for="cat in categorias" :key="cat.id" class="mt-6">
-        <h2 :id="`mp-cat-${cat.id}`" class="in-titulo mb-2.5 scroll-mt-36 px-1">{{ cat.nombre }}</h2>
+        <h2 :id="`mp-cat-${cat.id}`" class="in-titulo mb-2.5 scroll-mt-[calc(9rem+var(--avisos-llamado,0px))] px-1">{{ cat.nombre }}</h2>
 
         <div class="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
           <article v-for="p in platosPorCategoria.get(cat.id)" :key="p.id" class="in-tarjeta flex items-center gap-3 p-2.5 pr-3.5">

@@ -38,6 +38,26 @@ function leerDatos(evento) {
   }
 }
 
+/**
+ * `marca` crece con cada resumen de pedidos listos. Si el que llega es más viejo
+ * que el que ya se ve, se deja el que se ve (vuelto a mostrar: algo hay que
+ * mostrar siempre).
+ */
+async function mostrar(titulo, opciones, marca) {
+  if (marca) {
+    opciones.data.marca = marca;
+    const [visible] = await self.registration.getNotifications({ tag: opciones.tag });
+    if (visible?.data?.marca > marca) {
+      return self.registration.showNotification(visible.title, { ...opciones, body: visible.body, data: visible.data });
+    }
+  }
+  return self.registration.showNotification(titulo, opciones);
+}
+
+// Las pantallas del personal: ahí sale la alerta. En la carta del cliente o en
+// el inicio de sesión no.
+const DEL_PERSONAL = /^\/(mesero|estacion|admin(?!\/login))(\/|$)/;
+
 self.addEventListener("push", (evento) => {
   const datos = leerDatos(evento);
   const titulo = datos.titulo || "MenúFlow";
@@ -55,11 +75,11 @@ self.addEventListener("push", (evento) => {
     requireInteraction: esLlamado,
     vibrate: esLlamado ? [500, 150, 500, 150, 500, 150, 900] : [200, 100, 200],
     timestamp: Date.now(),
-    data: { url: datos.url || "/mesero/salon" },
+    data: { url: datos.url || "/mesero/salon", soloEnfocar: datos.solo_enfocar === true },
   };
   // Siempre se muestra un aviso: Chrome castiga a los sitios que reciben un
   // push y no muestran nada.
-  evento.waitUntil(self.registration.showNotification(titulo, opciones));
+  evento.waitUntil(mostrar(titulo, opciones, datos.marca));
 });
 
 self.addEventListener("notificationclick", (evento) => {
@@ -71,6 +91,14 @@ self.addEventListener("notificationclick", (evento) => {
       const ventanas = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       // Primero una ventana del sitio que ya esté en esa pantalla; si no, cualquiera del sitio.
       const mismas = ventanas.filter((v) => new URL(v.url).origin === destino.origin);
+      // La alerta de listos sale en cualquier pantalla del personal: navegar le
+      // borraría al mesero el pedido que estaba armando.
+      const interna = evento.notification.data?.soloEnfocar
+        && mismas.find((v) => DEL_PERSONAL.test(new URL(v.url).pathname));
+      if (interna) {
+        await interna.focus();
+        return;
+      }
       const ventana = mismas.find((v) => new URL(v.url).pathname === destino.pathname) || mismas[0];
       if (ventana) {
         await ventana.focus();

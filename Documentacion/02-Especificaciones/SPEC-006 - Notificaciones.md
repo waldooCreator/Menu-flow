@@ -12,6 +12,10 @@ tags: [notificaciones, tiempo-real, mesero]
 > Funciona de punta a punta, verificado. El transporte real (Django Channels) sigue
 > pendiente — hoy es *polling* cada 8 segundos, que la spec ya preveia como respaldo.
 
+> [!info] Desde SPEC-028 (2026-12-28) el aviso de «listo» ademas suena, sale como alerta en
+> cualquier pantalla y llega al telefono por push. Ver «Pedidos listos» en
+> [[SPEC-028 - Impresoras, mesero de la mesa y pedido directo]].
+
 ## Proposito
 
 Avisar al mesero que un pedido suyo esta listo para recoger, sin que tenga que ir a

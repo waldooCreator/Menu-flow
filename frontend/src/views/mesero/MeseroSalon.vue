@@ -621,7 +621,7 @@ onUnmounted(() => {
 
     <!-- Cabecera translúcida: resumen y filtro por zona se quedan a mano
          mientras el salón pasa por debajo, pegados a la barra del marco. -->
-    <div class="in-vidrio sticky top-(--marco-cabecera) z-30 -mx-4 -mt-4 mb-4 flex flex-col gap-x-5 gap-y-2.5 px-4 py-3 shadow-[0_1px_0_rgb(0_0_0/0.07)] sm:-mx-5 sm:-mt-5 sm:mb-5 sm:px-5 lg:-mx-6 lg:px-6 xl:flex-row-reverse xl:items-center xl:justify-between">
+    <div class="in-vidrio sticky top-[calc(var(--marco-cabecera)+var(--avisos-llamado,0px))] z-30 -mx-4 -mt-4 mb-4 flex flex-col gap-x-5 gap-y-2.5 px-4 py-3 shadow-[0_1px_0_rgb(0_0_0/0.07)] sm:-mx-5 sm:-mt-5 sm:mb-5 sm:px-5 lg:-mx-6 lg:px-6 xl:flex-row-reverse xl:items-center xl:justify-between">
       <!-- Son cifras, no botones: sin recuadro para que nadie las toque. -->
       <ul class="flex flex-none flex-wrap gap-x-3 gap-y-1 sm:gap-x-4" aria-label="Resumen del salón">
         <li

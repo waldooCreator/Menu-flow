@@ -754,3 +754,146 @@ class ComentarioDelPedido(Base028):
             self.assertEqual(self.enviar(comentario=malo).status_code, 400)
         self.assertEqual(self.firmar(comentario="x" * 200).status_code, 200)
         self.assertFalse(Pedido.objects.exists())
+
+
+# ==========================================================================
+# Pedidos listos: alerta al mesero
+# ==========================================================================
+
+class PedidosListos(Base028):
+    def setUp(self):
+        super().setUp()
+        self.turno(self.mesero)
+
+    def lista_en(self, pedido, estacion=None):
+        for c in pedido.comandas.filter(estacion=estacion or self.cocina):
+            r = self.api(self.cocinero).post(f"/api/comandas/{c.id}/lista/")
+            self.assertEqual(r.status_code, 200, r.content)
+
+    def ultimo_push(self):
+        a_quien, datos = self.avisos[-1]
+        return a_quien, datos["titulo"], datos["cuerpo"]
+
+    def por_recoger(self, usuario=None):
+        r = self.api(usuario or self.mesero).get("/api/pedidos/notificaciones/")
+        return sorted((n["destino"], n["estacion"]) for n in r.json()
+                      if n["por_recoger"] and not n["leida"])
+
+    def test_un_push_que_junta_lo_que_falta_por_recoger(self):
+        self.lista_en(self.pedir(self.m1))
+        self.assertEqual(self.ultimo_push(), ([self.mesero.id], "Pedido listo: Mesa 1", "Recójalo en Cocina"))
+        self.lista_en(self.pedir(self.m2, [(self.jugo, 1)]), self.bar)
+        self.assertEqual(self.ultimo_push(),
+                         ([self.mesero.id], "Pedidos listos: Mesa 1 y Mesa 2", "Recójalos en Cocina y Bar"))
+        self.assertEqual({d["etiqueta"] for _, d in self.avisos}, {"listos"}, "uno reemplaza al otro")
+        self.assertEqual(self.por_recoger(), [("Mesa 1", "Cocina"), ("Mesa 2", "Bar")])
+
+    def test_dos_estaciones_de_una_mesa_son_un_solo_nombre(self):
+        pedido = self.pedir(self.m1, [(self.arroz, 1), (self.jugo, 1)])
+        self.lista_en(pedido)
+        self.lista_en(pedido, self.bar)
+        self.assertEqual(self.ultimo_push()[1:], ("Pedido listo: Mesa 1", "Recójalo en Cocina y Bar"))
+
+    def test_lo_ya_respondido_o_entregado_no_vuelve_a_salir(self):
+        uno, dos, tres = self.pedir(self.m1), self.pedir(self.m2), self.pedir(domicilio=True)
+        self.lista_en(uno)
+        aviso = Notificacion.objects.get()
+        self.api(self.mesero).post(f"/api/pedidos/notificaciones/{aviso.id}/leer/")
+        self.lista_en(dos)
+        self.assertEqual(self.ultimo_push()[1], "Pedido listo: Mesa 2")
+        self.api(self.otro_mesero).post(f"/api/pedidos/{dos.id}/entregar/")
+        self.lista_en(tres)
+        self.assertEqual(self.ultimo_push()[1], f"Pedido listo: Domicilio #{tres.id}")
+
+    def test_si_la_comanda_vuelve_a_cocina_deja_de_estar_lista(self):
+        pedido = self.pedir(self.m1)
+        self.lista_en(pedido)
+        self.assertTrue(pedido.comandas.get().reabrir_por_novedad())
+        self.assertEqual(self.por_recoger(), [])
+        self.lista_en(self.pedir(self.m2))
+        self.assertEqual(self.ultimo_push()[1], "Pedido listo: Mesa 2")
+        self.lista_en(pedido)  # sale de nuevo: es la que menos lleva esperando
+        self.assertEqual(self.ultimo_push()[1], "Pedidos listos: Mesa 2 y Mesa 1")
+
+    def test_le_llega_al_duenio_y_si_se_fue_a_quien_atiende_la_mesa(self):
+        self.turno(self.otro_mesero)
+        uno, dos = self.pedir(self.m1), self.pedir(self.m2)
+        # Otro tiene la mesa, pero el dueño sigue en turno: es suyo.
+        self.api(self.otro_mesero).post("/api/mesas/M1/tomar/")
+        self.lista_en(uno)
+        self.assertEqual(self.ultimo_push()[0], [self.mesero.id])
+        self.cerrar_turno_de(self.mesero)
+        self.api(self.otro_mesero).post("/api/mesas/M2/tomar/")
+        self.lista_en(dos)
+        self.assertEqual(self.ultimo_push()[:2], ([self.otro_mesero.id], "Pedido listo: Mesa 2"))
+        self.assertEqual(self.por_recoger(self.otro_mesero), [("Mesa 2", "Cocina")])
+
+    def test_el_relevo_no_necesita_el_permiso_de_los_llamados(self):
+        from django.contrib.auth.models import Group
+        from nucleo.models import Rol
+        grupo = Group.objects.create(name="Corredor")
+        Rol.objects.update_or_create(grupo=grupo, defaults={"permisos": ["servicio.pedidos"]})
+        corredor = User.objects.create_user("cor", password="x")
+        corredor.groups.add(grupo)
+        self.turno(corredor)
+        pedido = self.pedir(self.m1)
+        self.cerrar_turno_de(self.mesero)
+        self.assertEqual(self.api(corredor).post("/api/mesas/M1/tomar/").status_code, 200)
+        self.lista_en(pedido)
+        self.assertEqual(self.ultimo_push()[0], [corredor.id])
+
+    def test_al_salir_otra_vez_el_aviso_viejo_ya_no_vale(self):
+        self.turno(self.otro_mesero)
+        pedido = self.pedir(self.m1)
+        self.lista_en(pedido)
+        pedido.comandas.get().reabrir_por_novedad()
+        self.cerrar_turno_de(self.mesero)
+        self.api(self.otro_mesero).post("/api/mesas/M1/tomar/")
+        self.lista_en(pedido)
+        self.assertEqual((self.por_recoger(self.mesero), self.por_recoger(self.otro_mesero)),
+                         ([], [("Mesa 1", "Cocina")]))
+
+    def test_dos_mesas_con_el_mismo_nombre_no_se_juntan(self):
+        from pedidos.models import Zona
+        terraza = Zona.objects.create(nombre="Terraza")
+        Mesa.objects.filter(pk=self.m2.pk).update(nombre="Mesa 1", zona=terraza)
+        self.m2.refresh_from_db()
+        self.lista_en(self.pedir(self.m1))
+        self.lista_en(self.pedir(self.m2))
+        self.assertIn("(Terraza)", self.ultimo_push()[1])
+        datos = self.api(self.mesero).get("/api/pedidos/notificaciones/").json()
+        self.assertEqual(len({n["grupo"] for n in datos}), 2)
+
+    def test_sin_nadie_mas_queda_a_nombre_del_duenio(self):
+        pedido = self.pedir(self.m1)
+        self.cerrar_turno_de(self.mesero)
+        self.lista_en(pedido)
+        self.assertEqual(self.ultimo_push()[0], [self.mesero.id])
+
+    def test_lo_de_hace_horas_no_suena(self):
+        self.lista_en(self.pedir(self.m1))
+        Notificacion.objects.update(creada=timezone.now() - timedelta(hours=4))
+        self.assertEqual(self.por_recoger(), [])
+        self.lista_en(self.pedir(self.m2))
+        self.assertEqual(self.ultimo_push()[1], "Pedido listo: Mesa 2")
+
+    def test_que_falle_el_aviso_no_tumba_el_listo(self):
+        pedido = self.pedir(self.m1)
+        with mock.patch("pedidos.listos.texto_push", side_effect=RuntimeError), self.assertLogs(level="ERROR"):
+            self.lista_en(pedido)
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.LISTO)
+
+    def test_muchos_se_resumen_y_un_numero_solo_es_mesa(self):
+        for i in range(3, 8):
+            self.lista_en(self.pedir(Mesa.objects.create(codigo=f"N{i}", nombre=str(i))))
+        self.assertEqual(self.ultimo_push()[1], "Pedidos listos: Mesa 3, Mesa 4, Mesa 5 y 2 más")
+
+    def test_la_lista_tiene_tope_y_no_consulta_por_renglon(self):
+        pedido = self.pedir(self.m1)
+        comanda = pedido.comandas.get()
+        Notificacion.objects.bulk_create(
+            Notificacion(mesero=self.mesero, pedido=pedido, comanda=comanda, mensaje="x") for _ in range(120))
+        with self.assertNumQueries(1):
+            r = self.api(self.mesero).get("/api/pedidos/notificaciones/")
+        self.assertEqual(len(r.json()), 100)

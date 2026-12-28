@@ -187,6 +187,26 @@ Reimpresión: siempre marcada «Copia».
 - El navegador no deja sonar hasta el primer toque: mientras falte, el tablero lo pide.
 - Requiere la pantalla de cocina abierta y encendida. Una estación solo papel no suena.
 
+## Pedidos listos: alerta al mesero (2026-12-28)
+
+- Cuando una estación marca «Listo», al mesero le sale una alerta verde con sonido en cualquier
+  pantalla de MenúFlow. Es una tarjeta, no pantalla completa: la roja completa es solo del
+  cliente que llama, y mientras esa suena la verde se calla.
+- **Una sola alerta para todos**, de un renglón: «2 pedidos listos · Mesa 1 y Mesa 3». «Ver» la
+  despliega encima, con cada mesa, la estación donde se recoge y si le falta otra parte. Con uno
+  solo se responde ahí mismo.
+- Se responde por mesa («Voy») o de una vez («Voy por los 2»). Responder marca la notificación
+  como leída; entregar sigue siendo aparte, en la campana. Sin respuesta, suena cada 30 s. Abrir
+  la campana no es responder. Tras cada cambio, la alerta ignora los toques medio segundo.
+- Al teléfono va un solo push que se reemplaza (etiqueta `listos`), con todos los que siguen sin
+  recoger. No se repite solo.
+- Le llega al dueño del pedido (SPEC-006). Si ya no tiene turno, a quien atiende la mesa ahora.
+  Si la comanda vuelve a salir, el aviso anterior se cierra.
+- Solo cuenta lo que de verdad espera en la estación: si una novedad reabre la comanda, o el
+  pedido se entrega o anula, sale de la alerta. Tampoco cuenta lo de hace más de 3 horas.
+- `GET /api/pedidos/notificaciones/` agrega `destino`, `zona`, `grupo`, `estacion` y `por_recoger`, y devuelve las
+  100 más recientes: se consulta cada 3 s y crecía sin límite.
+
 ## Orden
 
 D, B y C en un mismo paquete; A en paralelo, en su propia app.

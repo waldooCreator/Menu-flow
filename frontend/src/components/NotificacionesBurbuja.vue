@@ -1,43 +1,15 @@
-<script>
-// Las que ya salieron como aviso corto. Del módulo: esta burbuja se vuelve a
-// montar en cada pantalla y repetiría el mismo aviso en cada navegación.
-const CLAVE_AVISADAS = "menuflow-pedidos-avisados";
-const avisadas = new Set(leerAvisadas());
-
-// En la sesión y no solo en memoria: al recargar volvían a salir los mismos.
-function leerAvisadas() {
-  try {
-    return JSON.parse(sessionStorage.getItem(CLAVE_AVISADAS)) ?? [];
-  } catch {
-    return [];
-  }
-}
-
-function recordarAvisadas() {
-  try {
-    sessionStorage.setItem(CLAVE_AVISADAS, JSON.stringify([...avisadas].slice(-50)));
-  } catch {
-    // Sin almacenamiento: a lo sumo se repite un aviso al recargar.
-  }
-}
-// Al abrir la app no se anuncia lo que pasó hace rato: eso está en la lista.
-const RECIENTE_MS = 3 * 60_000;
-</script>
-
 <script setup>
 /**
  * Centro de notificaciones del mesero (SPEC-006): burbuja con contador.
- * Consulta periódica (polling) — el transporte en tiempo real (Django
- * Channels) sigue pendiente, ver Preguntas Abiertas.
  *
- * SPEC-028 C5: cuando una mesa habilitada pide sola llega una de tipo
- * `pedido_directo`, «Mesa 7 ya pidió a cocina». Nadie le tomó ese pedido, así
- * que además sale como aviso corto con sonido (lo pinta `AvisoLlamados`).
+ * Solo las muestra. Quien consulta, suena y saca la alerta de lo que está listo
+ * es el marco (`lib/pedidosListos.js`), que está en todas las pantallas; esta
+ * campana solo en algunas.
  */
-import { ref, computed, onMounted, onUnmounted, watch } from "vue";
-import { listarNotificaciones, marcarNotificacionLeida, entregarPedido } from "../api/pedidos";
+import { ref, computed, onUnmounted, watch } from "vue";
+import { entregarPedido } from "../api/pedidos";
 import { emitir } from "../lib/llamados";
-import { tonoSuave } from "../lib/sonido";
+import { consultarNotificaciones, esPedidoDirecto, marcarLeidas, notificaciones } from "../lib/pedidosListos";
 import { useAuthStore } from "../stores/auth";
 
 const auth = useAuthStore();
@@ -49,10 +21,8 @@ const ESTADOS = {
   entregado: "Entregado", anulado: "Anulado",
 };
 
-const notificaciones = ref([]);
 const abierta = ref(false);
 const entregando = ref(null);
-let temporizador = null;
 
 const noLeidas = computed(() => notificaciones.value.filter((n) => !n.leida).length);
 
@@ -67,8 +37,6 @@ const porPedido = computed(() => {
   return [...mapa.values()];
 });
 
-const esPedidoDirecto = (n) => n.tipo === "pedido_directo";
-
 /**
  * Con solo el aviso de que la mesa pidió, la comida apenas entró a cocina:
  * ofrecer «Marcar entregado» ahí invitaría a cerrar un pedido que nadie ha llevado.
@@ -78,41 +46,16 @@ function porEntregar(grupo) {
   return grupo.estado === "listo" || grupo.items.some((n) => !esPedidoDirecto(n));
 }
 
-function anunciarPedidosDirectos() {
-  const nuevas = notificaciones.value.filter((n) =>
-    esPedidoDirecto(n) && !n.leida && !avisadas.has(n.id)
-    && Date.now() - new Date(n.creada).getTime() < RECIENTE_MS);
-  if (!nuevas.length) return;
-  for (const n of nuevas) avisadas.add(n.id);
-  recordarAvisadas();
-  // Se ve un aviso a la vez: varias mesas juntas van en uno solo.
-  const texto = nuevas.length === 1 ? nuevas[0].mensaje : `${nuevas.length} pedidos nuevos ya están en cocina`;
-  emitir("menuflow:aviso", { texto, tipo: "bien" });
-  tonoSuave();
-  // La mesa quedó ocupada y con cuenta: el salón se pone al día ya.
-  emitir("menuflow:salon-cambio");
-}
-
-async function cargar() {
-  if (!permitido.value) return;
-  try {
-    notificaciones.value = await listarNotificaciones();
-  } catch {
-    // el interceptor de cliente.js ya cierra sesión si el token expiró
-    return;
-  }
-  anunciarPedidosDirectos();
-}
+// Sin red queda lo que ya se tenía; el marco vuelve a intentar solo.
+const cargar = () => consultarNotificaciones().catch(() => {});
 
 async function alternar() {
   abierta.value = !abierta.value;
   if (!abierta.value) return;
   await cargar();
-  // Al abrir se marcan como leídas las que se muestran: apaga el contador
-  // aunque el mesero todavía no haya entregado.
-  for (const n of notificaciones.value.filter((n) => !n.leida)) {
-    marcarNotificacionLeida(n.id).catch(() => {});
-  }
+  // Al abrir se dan por leídas, menos lo que sigue esperando en la estación:
+  // eso se responde con «Voy», y mirar la campana no es ir por la comida.
+  marcarLeidas(notificaciones.value.filter((n) => !n.leida && !n.por_recoger).map((n) => n.id));
 }
 
 async function entregar(pedidoId) {
@@ -131,10 +74,6 @@ async function entregar(pedidoId) {
   }
 }
 
-function alVolver() {
-  if (!document.hidden) cargar();
-}
-
 /* Se cierra como cualquier menú: tocando afuera o con Escape. */
 const raiz = ref(null);
 const boton = ref(null);
@@ -151,24 +90,9 @@ watch(abierta, (si) => {
   document[accion]("pointerdown", alTocar);
   document[accion]("keydown", alTeclado);
 });
-// El perfil puede llegar después de montar la pantalla.
-watch(permitido, (si) => si && cargar());
-
-onMounted(() => {
-  cargar();
-  temporizador = setInterval(cargar, 3000);
-  // Al volver a esta pestaña se refresca de inmediato: el caso habitual es
-  // que el mesero estaba en otra pantalla mientras cocina marcaba listo.
-  document.addEventListener("visibilitychange", alVolver);
-  window.addEventListener("focus", cargar);
-});
-
 onUnmounted(() => {
-  clearInterval(temporizador);
   document.removeEventListener("pointerdown", alTocar);
   document.removeEventListener("keydown", alTeclado);
-  document.removeEventListener("visibilitychange", alVolver);
-  window.removeEventListener("focus", cargar);
 });
 </script>
 

@@ -31,6 +31,9 @@ let tokenSinPermiso = null;
  * A quien no tiene el permiso `servicio.llamados` (cocina, un vigilante de
  * mesas…) no se le consulta nada.
  *
+ * Debajo va la tarjeta verde de los pedidos listos para recoger (SPEC-028): en
+ * la misma pila, así las dos se acomodan sin taparse.
+ *
  * También pinta los avisos cortos que cualquier pantalla pida con el evento
  * `menuflow:aviso` `{texto, tipo}`: comparten sitio y así nunca se tapan.
  */
@@ -41,6 +44,9 @@ import {
   irEnCamino, cerrarLlamado, esperando, esMiLlamado, loLlevo, emitir,
 } from "../lib/llamados";
 import { audioListo, callar, desbloquearAudio, tonoSuave, tonoUrgente } from "../lib/sonido";
+import { enumerar, listos, marcarLeidas, usarPedidosListos } from "../lib/pedidosListos";
+import TarjetaListos from "./TarjetaListos.vue";
+import { conexion } from "../api/cliente";
 import { bloquearScroll, liberarScroll } from "../lib/bloqueoScroll";
 import { useAuthStore } from "../stores/auth";
 
@@ -227,6 +233,18 @@ async function responder(l, accion) {
   else avisar(r.conflicto ? `${nombreMesa(l)}: ${r.mensaje}` : r.mensaje, r.conflicto ? "bien" : "mal");
 }
 
+/* --- Pedidos listos ------------------------------------------------------------------ */
+
+const { anuncio: anuncioListos } = usarPedidosListos(
+  // Con la pestaña atrás la roja no suena: ahí no hay a quién cederle.
+  () => urgente.value !== null && !document.hidden,
+);
+
+async function irPorListos(ids) {
+  const nombres = enumerar(listos.value.filter((g) => g.ids.some((id) => ids.includes(id))).map((g) => g.destino));
+  if (!(await marcarLeidas(ids))) avisar(`No se pudo guardar que va por ${nombres}. Revise la conexión e intente de nuevo.`, "mal");
+}
+
 /* --- Tarjetas ---------------------------------------------------------------------- */
 
 // En el salón los llamados ya salen arriba de las zonas: la tarjeta flotante
@@ -261,8 +279,29 @@ const pila = useTemplateRef("pila");
 function medir() {
   let alto = 0;
   // La que se está yendo sigue un instante en la página: ya no cuenta.
-  for (const el of pila.value?.querySelectorAll("[data-ocupa]:not(.llamado-leave-active)") ?? []) alto += el.offsetHeight + 8;
-  document.documentElement.style.setProperty("--avisos-llamado", `${alto}px`);
+  for (const el of pila.value?.querySelectorAll("[data-ocupa]:not(.llamado-leave-active, .llamado-leave-active *)") ?? []) alto += el.offsetHeight + 8;
+  abrirSitio(alto);
+}
+
+/**
+ * Con la página ya bajada, abrir sitio arriba correría todo bajo el dedo de
+ * quien está tocando un plato: se baja lo mismo de una vez y nada se mueve.
+ * Se compensa lo que de verdad cambió: Ajustes no abre sitio, y al final de la
+ * página el navegador ya recorta por su cuenta.
+ */
+function abrirSitio(alto) {
+  const raiz = document.documentElement;
+  const contenido = document.getElementById("contenido");
+  const y = window.scrollY;
+  const quieta = contenido && y > 0 && !document.querySelector("dialog[open]");
+  const relleno = () => parseFloat(getComputedStyle(contenido).paddingTop);
+  if (quieta) raiz.dataset.sinMover = "";
+  const antes = quieta ? relleno() : 0;
+  raiz.style.setProperty("--avisos-llamado", `${alto}px`);
+  if (!quieta) return;
+  const cambio = relleno() - antes;
+  if (cambio) window.scrollTo({ top: y + cambio, behavior: "instant" });
+  requestAnimationFrame(() => delete raiz.dataset.sinMover);
 }
 const restantes = computed(() => tarjetas.value.length - mostradas.value.length);
 
@@ -271,7 +310,7 @@ const restantes = computed(() => tarjetas.value.length - mostradas.value.length)
 const porRecordar = computed(() =>
   llamados.value.some((l) => esperando(l) && minimizados.has(l.id) && !ocultos.has(l.id)),
 );
-watch(() => mostradas.value.map((l) => `${l.id}${l.estado}`).join() + restantes.value, () => nextTick(medir), { immediate: true });
+watch(() => mostradas.value.map((l) => `${l.id}${l.estado}`).join() + restantes.value + listos.value.map((g) => g.clave).join(), () => nextTick(medir), { immediate: true });
 
 let recordatorio = null;
 watch(porRecordar, (si) => {
@@ -341,7 +380,7 @@ const TOQUES = ["pointerup", "click", "keydown"];
 onMounted(() => {
   iniciar();
   reloj = setInterval(() => {
-    if (llamados.value.length) ahora.value = Date.now();
+    if (llamados.value.length || listos.value.length) ahora.value = Date.now();
   }, 1000);
   document.addEventListener("visibilitychange", alVolver);
   for (const t of TOQUES) document.addEventListener(t, desbloquearAudio, { passive: true });
@@ -439,9 +478,10 @@ onBeforeUnmount(() => {
        `pointer-events-none` en el contenedor: el hueco entre tarjetas no roba
        toques a la pantalla de atrás. -->
   <p class="sr-only" role="alert">{{ anuncio }}</p>
+  <p class="sr-only" role="status">{{ anuncioListos }}</p>
   <div
     class="pointer-events-none fixed inset-x-3 top-[calc(var(--marco-cabecera)+0.5rem)] z-[60] mx-auto flex max-w-[440px] flex-col gap-2 sm:max-w-[580px] lg:right-6 lg:mr-0"
-    ref="pila" role="region" aria-label="Mesas que llaman"
+    ref="pila" role="region" aria-label="Mesas que llaman y pedidos listos"
   >
     <TransitionGroup name="llamado">
       <div
@@ -492,6 +532,13 @@ onBeforeUnmount(() => {
         @click="router.push({ name: 'mesero-salon' })"
         class="vidrio pulsa pointer-events-auto min-h-11 cursor-pointer self-center rounded-full px-4 text-[13px] font-bold text-alerta shadow-[0_0_0_1px_rgba(176,0,32,.35)]"
       >Y {{ restantes }} {{ restantes === 1 ? "mesa más" : "mesas más" }} · ver el salón</button>
+
+      <TarjetaListos
+        v-if="listos.length" key="listos"
+        :grupos="listos" :hace-cuanto="haceCuanto"
+        :encima="`${mostradas.map((l) => l.id)}|${restantes > 0}|${conexion}`"
+        @voy="irPorListos"
+      />
     </TransitionGroup>
   </div>
 

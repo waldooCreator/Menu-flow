@@ -19,6 +19,7 @@ from .creacion import (
     texto_limpio,
 )
 from .firma import QRInvalido, codigo_anti_duplicado, firmar_pedido, verificar_pedido
+from .listos import destino_de, grupo_de, por_recoger
 from .models import Mesa, Notificacion, Pedido
 from .novedades import (
     NovedadInvalida,
@@ -741,14 +742,18 @@ class NotificacionesView(APIView):
     GET /api/pedidos/notificaciones/ — solo las del mesero autenticado
     (SPEC-006): nunca las de otro. El badge es simplemente contar las que
     no están leídas.
+
+    Las 100 más recientes: cada teléfono la pide cada 3 segundos, y sin tope
+    arrastraría las de todos los meses anteriores.
     """
 
     permission_classes = [TienePermiso("servicio.pedidos")]
 
     def get(self, request):
         notifs = Notificacion.objects.filter(mesero=request.user).select_related(
-            "pedido__mesa", "comanda__estacion"
-        )
+            "pedido__mesa__zona", "comanda__estacion"
+        )[:100]
+        ahora = timezone.now()
         return Response([
             {
                 "id": n.id,
@@ -758,6 +763,11 @@ class NotificacionesView(APIView):
                 "leida": n.leida,
                 "creada": n.creada,
                 "estado_pedido": n.pedido.estado,
+                "destino": destino_de(n.pedido),
+                "zona": n.pedido.mesa.zona.nombre if n.pedido.mesa else None,
+                "grupo": grupo_de(n.pedido),
+                "estacion": n.comanda.estacion.nombre if n.comanda else None,
+                "por_recoger": por_recoger(n, ahora),
             }
             for n in notifs
         ])

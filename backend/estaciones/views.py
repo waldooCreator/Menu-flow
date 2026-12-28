@@ -4,7 +4,8 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from nucleo.permisos import LecturaYEscritura, TienePermiso
-from pedidos.models import Notificacion, Pedido
+from pedidos.listos import avisar_comanda_lista
+from pedidos.models import Pedido
 
 from .estado import recalcular_estado_pedido
 from .models import Comanda, Estacion
@@ -115,16 +116,9 @@ class ComandaViewSet(viewsets.ReadOnlyModelViewSet):
                                 status=status.HTTP_409_CONFLICT)
             comanda.marcar_lista()
 
-            # Dispara la notificación al mesero dueño del pedido (SPEC-006):
-            # una por comanda lista, dirigida solo a él, nunca a todos.
-            # `destino` y no `mesa.nombre`: un domicilio no tiene mesa, y
-            # caminar hasta ella tumbaba la petición antes de avisar (SPEC-011).
-            Notificacion.objects.create(
-                mesero=comanda.pedido.mesero,
-                pedido=comanda.pedido,
-                comanda=comanda,
-                mensaje=f"{comanda.estacion.nombre} — {comanda.pedido.destino} está lista",
-            )
+            # Una por comanda lista, dirigida a una sola persona, nunca a
+            # todos (SPEC-006); además suena y va al teléfono (SPEC-028).
+            avisar_comanda_lista(comanda)
 
             recalcular_estado_pedido(comanda.pedido)
         return Response(ComandaSerializer(comanda).data)
