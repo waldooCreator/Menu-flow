@@ -17,6 +17,7 @@ from pedidos.llamados import (
     LlamadosPendientesView,
     LlamarMeseroView,
 )
+from pedidos.carrito_mesa import CarritoMesaView, DevolverAlCarritoView, QuitarDelCarritoView
 from pedidos.pedido_directo import (
     EstadoPedidoDirectoView,
     HabilitarPedidoView,
@@ -24,6 +25,7 @@ from pedidos.pedido_directo import (
     TomarMesaView,
 )
 from pedidos.push import ClavePublicaPushView, DesuscribirPushView, ProbarPushView, SuscribirPushView
+from pedidos.visita import MiVisitaView
 from pedidos.zonas import ZonaViewSet
 from clientes.views import ClienteViewSet
 from ventas.views import (
@@ -122,6 +124,11 @@ urlpatterns = [
     # Pedido directo desde la mesa y mesero de la mesa (SPEC-028): los dos
     # primeros son del cliente (públicos), los otros dos del salón.
     path("mesas/<str:codigo>/pedido-directo/", EstadoPedidoDirectoView.as_view(), name="mesa-pedido-directo"),
+    # El pase de la visita y el carrito de la mesa (SPEC-029)
+    path("visita/", MiVisitaView.as_view(), name="mi-visita"),
+    path("mesas/<str:codigo>/carrito/", CarritoMesaView.as_view(), name="mesa-carrito"),
+    path("mesas/<str:codigo>/carrito/quitar/", QuitarDelCarritoView.as_view(), name="mesa-carrito-quitar"),
+    path("mesas/<str:codigo>/carrito/devolver/", DevolverAlCarritoView.as_view(), name="mesa-carrito-devolver"),
     path("mesas/<str:codigo>/pedir/", PedirDirectoView.as_view(), name="mesa-pedir"),
     path("mesas/<str:codigo>/habilitar-pedido/", HabilitarPedidoView.as_view(), name="mesa-habilitar-pedido"),
     path("mesas/<str:codigo>/tomar/", TomarMesaView.as_view(), name="mesa-tomar"),

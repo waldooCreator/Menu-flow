@@ -174,7 +174,7 @@ watch(necesitaQr, async (necesita) => {
   if (!necesita || qr.value) return;
   try {
     const { default: QRCode } = await import("qrcode");
-    qr.value = await QRCode.toDataURL(urlDelPlato(router, route, props.plato.id, { vista: "3d" }), {
+    qr.value = await QRCode.toDataURL(urlDelPlato(router, route, props.plato.id, { vista: "3d", otroCelular: true }), {
       errorCorrectionLevel: "M", margin: 2, scale: 8,
     });
   } catch (error) {

@@ -100,6 +100,9 @@ Reimpresión: siempre marcada «Copia».
 
 ## C. Pedido directo
 
+> [!note] Cambió en [[SPEC-029 - Pase de la visita y carrito de la mesa]]: hace falta el pase del QR y se
+> envía el carrito de toda la mesa.
+
 - Parámetro en Ajustes › Operación, apagado de fábrica. Apagado, todo sigue igual (QR).
 - Sin habilitar: carta completa; al pedir, «Llame al mesero para que le habilite el pedido».
 - Salón: «Habilitar mesa para hacer pedido automático», también sin llamado previo. Liga al

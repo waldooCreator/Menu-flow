@@ -73,6 +73,9 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/api': { target: backend, changeOrigin: false },
         '/media': { target: backend, changeOrigin: false },
+        // El QR de una mesa (SPEC-029): lo atiende Django, que entrega el pase
+        // y manda a `/mesa`. En el servidor lo hace igual el proxy (Caddy).
+        '^/m/': { target: backend, changeOrigin: false },
       },
     },
   }

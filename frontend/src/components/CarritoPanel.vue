@@ -12,9 +12,13 @@
  * dice «Llame al mesero para que le habilite el pedido» hasta que la habiliten
  * y desde ahí es «Enviar a cocina». Con el modo apagado, o en domicilio, sale
  * el código como siempre.
+ *
+ * Habilitada, el pedido es de toda la mesa (SPEC-029): lo de cada comensal
+ * aparte, el total de todos y un solo «Enviar».
  */
 import { ref, computed, nextTick, onMounted, onUnmounted, useTemplateRef, watch } from "vue";
 import { MAX_OBSERVACION, useCarritoStore } from "../stores/carrito";
+import { useCarritoMesaStore } from "../stores/carritoMesa";
 import { useMesaVivaStore } from "../stores/mesaViva";
 import { firmarPedido } from "../api/pedidos";
 import { conLimite } from "../lib/conLimite";
@@ -86,8 +90,13 @@ watch(entrega, guardarDatosEntrega, { deep: true });
 const errorEntrega = ref({}); // { nombre, telefono, direccion }: qué falta en cada uno
 const compartiendo = ref(false);
 const avisoCompartir = ref(null);
-const tieneAgotados = computed(() => carrito.itemsAgotados.length > 0);
-const nombresAgotados = computed(() => carrito.nombresAgotados.join(", "));
+const deLaMesa = useCarritoMesaStore();
+const compartido = computed(() => deLaMesa.compartido);
+const totalUnidades = computed(() => (compartido.value ? deLaMesa.unidades : carrito.totalUnidades));
+const totalPrecio = computed(() => (compartido.value ? deLaMesa.total : carrito.totalPrecio));
+const nombresAgotados = computed(() =>
+  [...new Set([...carrito.nombresAgotados, ...deLaMesa.agotadosDeOtros.map((r) => r.nombre)])]);
+const tieneAgotados = computed(() => nombresAgotados.value.length > 0);
 // Si el navegador puede de verdad compartir un archivo. Antes se mostraba
 // el botón sin comprobarlo, y en un contexto no seguro (http:// que no sea
 // localhost — el caso real de probar por el hotspot del teléfono) el Web
@@ -369,16 +378,14 @@ const directo = computed(() => !!carrito.mesaCodigo && vivo.directo.activo);
 const habilitada = computed(() => directo.value && vivo.directo.habilitado);
 // Se mandó y no se supo si llegó: solo queda reintentar ESE mismo envío.
 const sinRespuesta = computed(() => !carrito.enviando && !!carrito.envio?.incierto);
-// Se mandó desde otra mesa: reintentar llevaría la comida allá.
-const deOtraMesa = computed(() => sinRespuesta.value && carrito.envio.mesa !== carrito.mesaCodigo);
 // Mientras se envía, o sin saber si llegó, la lista no se toca: lo que se
 // reintenta es lo que se mandó.
 const listaFija = computed(() => !!carrito.envio);
 
 // La mesa todavía no contestó cómo se pide aquí. Se espera un momento en vez de
 // ofrecer un código que en un segundo cambia por «Enviar a cocina».
-const averiguando = computed(() =>
-  !!carrito.mesaCodigo && !vivo.directo.sabido && !vivo.directoSinRespuesta);
+const averiguando = computed(() => (habilitada.value && !compartido.value)
+  || (!!carrito.mesaCodigo && !vivo.directo.sabido && !vivo.directoSinRespuesta));
 
 const confirmando = ref(false);
 const recienHabilitada = ref(false);
@@ -407,6 +414,8 @@ const errorEnvio = computed(() => {
   // Los agotados quedan marcados en la lista, con su aviso; aquí solo se dice
   // algo si el servidor nombró uno que no está en ella.
   if (motivo === "agotado") return detalle;
+  if (motivo === "cambio") return "Alguien de su mesa acaba de cambiar el pedido. Revíselo y envíelo.";
+  if (motivo === "guardar") return detalle || "No pudimos guardar lo último que agregó. Revise su conexión e inténtelo de nuevo.";
   if (motivo === "otro") return detalle || "No se pudo enviar el pedido. Inténtelo de nuevo o llame al mesero.";
   return "";
 });
@@ -429,14 +438,50 @@ async function enviar() {
   if (r) confirmando.value = false;
 }
 
-watch(() => carrito.ultimoPedido, async (pedido) => {
-  if (!pedido) return;
+async function mostrarEnCocina(pedido) {
   recienHabilitada.value = false;
   confirmando.value = false;
+  carrito.falloEnvio = null;
   enCocina.value = pedido;
   await nextTick();
   tituloPaso.value?.focus({ preventScroll: true });
-});
+}
+watch(() => carrito.ultimoPedido, (pedido) => { if (pedido) mostrarEnCocina(pedido); });
+
+/* --- El carrito de la mesa (SPEC-029) ------------------------------------------ */
+
+// Otra persona lo envió: aquí se dice, para que nadie lo mande otra vez.
+watch(() => deLaMesa.avisoEnvio, (aviso) => {
+  if (!aviso) return;
+  mostrarEnCocina(aviso);
+  deLaMesa.avisoEnvio = null;
+}, { immediate: true });
+
+// Alguien cambió algo con la pregunta a la vista: lo que iba a confirmar ya no es
+// lo que hay. Se cierra y se dice, y el toque que venía en camino no envía.
+watch(() => [deLaMesa.firmaAjena, deLaMesa.datos?.ultimo_envio?.pedido].join(), () => {
+  if (!confirmando.value || carrito.enviando) return;
+  confirmando.value = false;
+  if (!enCocina.value) carrito.fallar("cambio");
+}, { flush: "sync" });
+
+const moviendo = ref(null); // el renglón de otra persona que va por la red
+
+async function quitarDeOtro(comensal, renglon) {
+  if (moviendo.value) return;
+  moviendo.value = renglon.id;
+  if (await deLaMesa.mover("quitar", renglon.id)) {
+    recordarQuitado({ nombre: `${renglon.nombre}, de ${comensal.nombre}`, renglon: renglon.id });
+  }
+  moviendo.value = null;
+}
+
+async function quitarAgotados() {
+  for (const r of deLaMesa.agotadosDeOtros) await deLaMesa.mover("quitar", r.id);
+  carrito.quitarAgotados();
+}
+
+const observacionDe = (r) => [...r.observaciones, r.nota].filter(Boolean).join(", ");
 
 /* --- La lista ------------------------------------------------------------------ */
 
@@ -456,20 +501,27 @@ const etiquetasDe = (item) => item.plato.observaciones ?? props.observacionesRap
 const resumenDe = (item) => [...item.observaciones, item.nota.trim()].filter(Boolean).join(", ");
 
 // Con uno solo, «−» lo saca de la lista: se puede deshacer por si fue sin querer.
-const quitado = ref(null); // { item, indice }
+const quitado = ref(null); // { nombre, item, indice } lo mío, o { nombre, renglon } lo de otro
 let relojQuitado = null;
+
+function recordarQuitado(que) {
+  clearTimeout(relojQuitado);
+  quitado.value = que;
+  relojQuitado = setTimeout(() => { quitado.value = null; }, 8000);
+}
 
 function restar(item) {
   if (item.cantidad > 1) return carrito.cambiarCantidad(item.plato.id, -1);
-  clearTimeout(relojQuitado);
-  quitado.value = { item, indice: carrito.items.indexOf(item) };
+  const indice = carrito.items.indexOf(item);
   carrito.quitar(item.plato.id);
-  relojQuitado = setTimeout(() => { quitado.value = null; }, 8000);
+  recordarQuitado({ nombre: item.plato.nombre, item, indice });
 }
 
 function deshacerQuitar() {
   clearTimeout(relojQuitado);
-  carrito.devolver(quitado.value.item, quitado.value.indice);
+  const { item, indice, renglon } = quitado.value;
+  if (item) carrito.devolver(item, indice);
+  else deLaMesa.mover("devolver", renglon);
   quitado.value = null;
 }
 
@@ -486,7 +538,7 @@ const ayudaFinal = computed(() => {
     return "Sigue con los datos de entrega. Después envía el código por WhatsApp para confirmar su domicilio.";
   }
   if (!directo.value) return "Su mesero escanea el código en la mesa y el pedido pasa a la cocina.";
-  return habilitada.value ? "Su pedido pasa directo a la cocina y le avisamos a su mesero." : "";
+  return habilitada.value ? "El pedido de todos pasa directo a la cocina y le avisamos a su mesero." : "";
 });
 
 /** Para la hoja: cada vez que cambia, los botones del pie son otros. */
@@ -504,6 +556,7 @@ watch(paso, () => {
 
 const titulo = computed(() => {
   if (enCocina.value) return "Pedido enviado";
+  if (compartido.value) return "El pedido de la mesa";
   if (pidiendoDatos.value) return "¿A dónde lo llevamos?";
   return "Su pedido";
 });
@@ -536,10 +589,20 @@ const titulo = computed(() => {
           <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7" /></svg>
         </span>
         <h3 ref="tituloPaso" tabindex="-1" class="mt-5 font-display text-[1.875rem] leading-tight font-light text-marca outline-none">
-          Su pedido ya está en cocina
+          {{ enCocina.quien ? `${enCocina.quien} ya envió el pedido de todos` : "El pedido de la mesa ya está en cocina" }}
         </h3>
-        <p class="mx-auto mt-2.5 max-w-80 text-[1rem] leading-snug text-(--texto-2)">
-          Su mesero ya lo sabe. Si quiere algo más, puede volver a pedir desde aquí.
+        <p v-if="enCocina.quien" class="mx-auto mt-2.5 max-w-80 text-[1rem] leading-snug text-(--texto-2)">
+          <template v-if="enCocina.pendientes.length">
+            Esto no alcanzó a ir: <strong class="font-semibold text-tinta">{{ enCocina.pendientes.join(", ") }}</strong>.
+            Quedó en el carrito para enviarlo en otro pedido.
+          </template>
+          <template v-else>
+            <template v-if="enCocina.iba">Lo suyo también va. </template><strong class="font-semibold text-tinta">Usted no tiene que enviar nada.</strong>
+            Si quiere algo más, agréguelo y será otro pedido de la mesa.
+          </template>
+        </p>
+        <p v-else class="mx-auto mt-2.5 max-w-80 text-[1rem] leading-snug text-(--texto-2)">
+          Va lo de todos y su mesero ya lo sabe. Si quieren algo más, pueden volver a pedir desde aquí.
         </p>
         <p v-if="enCocina.total != null" class="mt-4 text-[1.0625rem] font-semibold text-tinta">
           <template v-if="enCocina.pedido">Pedido #{{ enCocina.pedido }} · </template>{{ moneda.format(enCocina.total) }}
@@ -671,13 +734,33 @@ const titulo = computed(() => {
       </form>
 
       <template v-else>
-        <div v-if="carrito.items.length === 0" class="py-12 text-center">
+        <template v-if="compartido">
+          <p class="mt-4 rounded-2xl bg-marca-suave px-4 py-3 text-[0.9375rem] leading-snug text-(--sobre-suave)">
+            <strong class="font-semibold">Este carrito es de toda la mesa.</strong>
+            Cada quien agrega lo suyo desde su celular y al final <strong class="font-semibold">una sola persona</strong> lo envía.
+          </p>
+
+          <div v-if="deLaMesa.meQuitaron.length" role="status" class="mt-3 rounded-2xl bg-tinta/8 px-4 pt-3 pb-1.5 text-[0.9375rem] leading-snug">
+            <div v-for="q in deLaMesa.meQuitaron" :key="q.id" class="flex flex-wrap items-center justify-between gap-x-3">
+              <span class="min-w-0 flex-1 basis-40">{{ deLaMesa.nombreDe(q.por) }} quitó <strong class="font-semibold">{{ q.nombre }}</strong> de lo suyo.</span>
+              <button type="button" @click="deLaMesa.mover('devolver', q.id)" class="min-h-11 cursor-pointer font-semibold text-marca underline underline-offset-4">Volver a agregarlo</button>
+            </div>
+            <button type="button" @click="deLaMesa.darPorVistos()" class="min-h-11 cursor-pointer font-semibold text-(--texto-2)">Está bien así</button>
+          </div>
+
+          <h3 class="mt-5 text-[1rem] font-bold text-marca">{{ deLaMesa.miNombre }}</h3>
+          <p v-if="!carrito.items.length" class="mt-1 text-[0.9375rem] leading-snug text-(--texto-2)">
+            Todavía no ha agregado nada. Escoja en la carta con el botón +
+          </p>
+        </template>
+
+        <div v-if="!carrito.items.length && !compartido" class="py-12 text-center">
           <b class="mb-2 block font-display text-2xl font-light text-marca">Su pedido está vacío</b>
           <p class="text-[1rem] text-(--texto-2)">Agregue platos de la carta con el botón +</p>
           <button type="button" @click="cerrar" class="boton-claro mx-auto mt-6 max-w-60">Ver la carta</button>
         </div>
 
-        <ul v-else :inert="listaFija" :class="{ 'opacity-60': listaFija }">
+        <ul v-else-if="carrito.items.length" :inert="listaFija" :class="{ 'opacity-60': listaFija }">
           <li
             v-for="item in carrito.items"
             :key="item.plato.id"
@@ -773,20 +856,45 @@ const titulo = computed(() => {
           </li>
         </ul>
 
+        <!-- Lo que escogieron los demás. Se puede quitar, no cambiar: cómo lo
+             quiere lo sabe cada quien. -->
+        <section v-for="c in deLaMesa.otros" :key="c.id" class="mt-5" :inert="listaFija" :class="{ 'opacity-60': listaFija }">
+          <h3 class="text-[1rem] font-bold text-marca">{{ c.nombre }}</h3>
+          <ul>
+            <li v-for="r in c.renglones" :key="r.id" class="flex flex-wrap items-center gap-x-2 border-b border-tinta/12 py-1.5 last:border-b-0">
+              <div class="min-w-0 flex-1 basis-32">
+                <p class="text-[1rem] leading-tight font-semibold break-words text-tinta">{{ r.cantidad }} × {{ r.nombre }}</p>
+                <p v-if="observacionDe(r)" class="mt-0.5 text-[0.875rem] leading-snug break-words text-(--texto-2)">{{ observacionDe(r) }}</p>
+                <p v-if="!r.disponible" class="mt-0.5 text-[0.875rem] font-semibold text-alerta">{{ config["texto-plato-agotado"] || "Agotado hoy" }}</p>
+              </div>
+              <span class="ml-auto shrink-0 text-[1rem] font-semibold whitespace-nowrap text-tinta tabular-nums">{{ moneda.format(r.precio * r.cantidad) }}</span>
+              <button
+                type="button" @click="quitarDeOtro(c, r)" :disabled="!!moviendo"
+                :aria-label="`Quitar ${r.nombre}, de ${c.nombre}`"
+                class="pulsa grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-tinta/8 text-tinta disabled:opacity-50"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5" /></svg>
+              </button>
+            </li>
+          </ul>
+          <p v-if="c.comentario" class="mt-1 text-[0.875rem] leading-snug break-words text-(--texto-2)">Para la cocina: {{ c.comentario }}</p>
+        </section>
+
         <div v-if="quitado" role="status" class="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-tinta/8 py-1 pr-2 pl-4 text-[0.9375rem]">
-          <span class="min-w-0 truncate">Quitó {{ quitado.item.plato.nombre }}</span>
+          <span class="min-w-0 truncate">Quitó {{ quitado.nombre }}</span>
           <button type="button" @click="deshacerQuitar" class="min-h-11 shrink-0 cursor-pointer px-3 font-semibold text-marca underline underline-offset-4">Deshacer</button>
         </div>
 
         <div v-if="tieneAgotados && !listaFija" role="status" class="mt-3 rounded-2xl bg-alerta/10 px-4 py-3 text-[0.9375rem] leading-snug text-tinta">
-          <strong class="font-semibold text-alerta">Se agotó: {{ nombresAgotados }}.</strong>
-          <button type="button" @click="carrito.quitarAgotados()" class="boton-claro mt-2.5">
-            {{ carrito.itemsAgotados.length > 1 ? "Quitarlos" : "Quitarlo" }}{{ carrito.itemsAgotados.length < carrito.items.length ? " y seguir con lo demás" : "" }}
+          <strong class="font-semibold text-alerta">Se agotó: {{ nombresAgotados.join(", ") }}.</strong>
+          <button type="button" @click="quitarAgotados" class="boton-claro mt-2.5">
+            {{ nombresAgotados.length > 1 ? "Quitarlos" : "Quitarlo" }} y seguir con lo demás
           </button>
         </div>
 
-        <div v-if="carrito.items.length && !listaFija" class="mt-2 border-t border-tinta/12 pt-4">
-          <label for="comentario" class="rotulo">Comentario para la cocina</label>
+        <!-- Sin platos se deja si ya había escrito algo: si no, no habría cómo borrarlo. -->
+        <div v-if="(carrito.items.length || (compartido && (carrito.comentario || deLaMesa.baseComentario))) && !listaFija" class="mt-2 border-t border-tinta/12 pt-4">
+          <label for="comentario" class="rotulo">{{ compartido ? "Su comentario para la cocina" : "Comentario para la cocina" }}</label>
           <textarea
             id="comentario" v-model="carrito.comentario" maxlength="200" rows="2"
             placeholder="Alergias, preferencias, algo que debamos saber…"
@@ -798,13 +906,17 @@ const titulo = computed(() => {
 
         <p v-if="avisoLeido" role="status" class="mt-4 rounded-2xl bg-marca-suave px-4 py-3 text-[0.9375rem] leading-snug font-semibold text-(--sobre-suave)">{{ avisoLeido }}</p>
 
-        <p v-if="carrito.items.length && ayudaFinal" class="mt-4 text-[0.875rem] leading-snug text-(--texto-2)">{{ ayudaFinal }}</p>
+        <p v-if="deLaMesa.error || deLaMesa.sinSubir" role="alert" class="mt-4 text-[0.9375rem] leading-snug font-semibold text-alerta">
+          {{ deLaMesa.error || "Sin conexión: lo último que cambió todavía no lo ven los demás. Se guarda solo cuando vuelva la señal." }}
+        </p>
+
+        <p v-if="totalUnidades && ayudaFinal" class="mt-4 text-[0.875rem] leading-snug text-(--texto-2)">{{ ayudaFinal }}</p>
       </template>
     </div>
 
     <!-- ===== Pie: lo que sigue, siempre a la vista ===== -->
     <template #pie>
-      <div v-if="!hayLista || carrito.items.length || carrito.envio" class="border-t border-tinta/12 px-5 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:px-7 sm:pt-4 sm:pb-5">
+      <div v-if="!hayLista || totalUnidades || carrito.envio" class="border-t border-tinta/12 px-5 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:px-7 sm:pt-4 sm:pb-5">
         <button v-if="enCocina || entregado" type="button" @click="cerrar" class="boton-directo">Volver a la carta</button>
         <button v-if="entregado && !confirmadoPorMesero" type="button" @click="entregado = false" class="mt-1 min-h-11 w-full cursor-pointer text-[0.9375rem] font-semibold text-marca">
           No, volver al código
@@ -829,29 +941,18 @@ const titulo = computed(() => {
           </div>
         </template>
 
-        <template v-else-if="hayLista && (carrito.items.length || carrito.envio)">
+        <template v-else-if="hayLista && (totalUnidades || carrito.envio)">
           <div v-if="!carrito.envio" class="mb-2.5 flex items-baseline justify-between gap-3">
-            <span class="text-[0.9375rem] text-(--texto-2)">Total, {{ unidades(carrito.totalUnidades) }}</span>
-            <b class="text-[1.375rem] leading-none font-semibold text-tinta tabular-nums">{{ moneda.format(carrito.totalPrecio) }}</b>
+            <span class="text-[0.9375rem] text-(--texto-2)">{{ compartido ? "Total de la mesa" : "Total" }}, {{ unidades(totalUnidades) }}</span>
+            <b class="text-[1.375rem] leading-none font-semibold text-tinta tabular-nums">{{ moneda.format(totalPrecio) }}</b>
           </div>
 
           <!-- No se supo si llegó: reintentar manda lo mismo, sin duplicar. Va
                primero que todo: mientras no se resuelva, no hay otro pedido. -->
-          <template v-if="deOtraMesa">
-            <p role="alert" class="mb-3 rounded-2xl bg-alerta/10 px-4 py-3 text-[0.9375rem] leading-snug text-tinta">
-              <strong class="block text-[1rem] font-semibold text-alerta">Falta saber si su pedido llegó</strong>
-              Lo envió desde «{{ carrito.envio.mesaNombre || "otra mesa" }}» y se fue la conexión. Pregúntele a su mesero si ya lo tiene.
-            </p>
-            <div class="grid grid-cols-2 gap-2.5">
-              <button type="button" @click="carrito.resolverEnvio(false)" class="boton-claro">No llegó</button>
-              <button type="button" @click="carrito.resolverEnvio(true)" class="boton-claro">Ya lo tiene</button>
-            </div>
-          </template>
-
-          <template v-else-if="sinRespuesta">
+          <template v-if="sinRespuesta">
             <p role="alert" class="mb-3 rounded-2xl bg-alerta/10 px-4 py-3 text-[0.9375rem] leading-snug text-tinta">
               <strong class="block text-[1rem] font-semibold text-alerta">Se fue la conexión al enviar</strong>
-              Su pedido está guardado. Toque «Reintentar»: si ya había llegado, no se repite.
+              El pedido de la mesa está guardado. Toque «Reintentar»: si ya había llegado, no se repite.
             </p>
             <button type="button" @click="enviar" class="boton-directo">
               Reintentar · {{ moneda.format(carrito.envio.total) }}
@@ -904,20 +1005,23 @@ const titulo = computed(() => {
               ref="cajaConfirmar" tabindex="-1" role="group" aria-labelledby="confirmar-envio"
               class="outline-none"
             >
-              <p id="confirmar-envio" class="mb-3 text-[1.0625rem] leading-snug font-semibold text-tinta">
-                ¿Enviamos {{ unidades(carrito.totalUnidades) }} a cocina?
+              <p id="confirmar-envio" class="text-[1.0625rem] leading-snug font-semibold text-tinta">¿Ya terminaron todos?</p>
+              <p class="mt-1 mb-3 text-[0.9375rem] leading-snug text-(--texto-2)">
+                Va a enviar el pedido de <strong class="font-semibold text-tinta">toda la mesa</strong>:
+                {{ unidades(totalUnidades) }}<template v-if="deLaMesa.personas > 1"> de {{ deLaMesa.personas }} personas</template>.
+                Se envía una sola vez, no uno por celular.
               </p>
-              <div class="grid grid-cols-[1fr_1.8fr] gap-2.5">
-                <button type="button" @click="confirmando = false" class="boton-claro">Revisar</button>
-                <button type="button" @click="enviar" :disabled="tieneAgotados" class="boton-directo">Sí, enviar</button>
+              <div class="grid grid-cols-[1fr_1.6fr] gap-2.5">
+                <button type="button" @click="confirmando = false" class="boton-claro">Todavía no</button>
+                <button type="button" @click="enviar" :disabled="tieneAgotados" class="boton-directo">Enviar el de todos</button>
               </div>
             </div>
 
             <template v-else>
               <p v-if="recienHabilitada" role="status" class="mb-3 rounded-2xl bg-marca-suave px-4 py-2.5 text-[0.9375rem] leading-snug font-semibold text-(--sobre-suave)">
-                ¡Listo! Su mesa ya puede pedir. Revise y envíe.
+                ¡Listo! Su mesa ya puede pedir. Cuando todos terminen, envíelo.
               </p>
-              <button type="button" @click="pedirConfirmacion" :disabled="tieneAgotados" class="boton-directo">Enviar a cocina</button>
+              <button type="button" @click="pedirConfirmacion" :disabled="tieneAgotados" class="boton-directo">Enviar el pedido de todos</button>
             </template>
           </template>
 

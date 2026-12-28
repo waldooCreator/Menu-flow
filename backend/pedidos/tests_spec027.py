@@ -94,8 +94,8 @@ class Zonas(Base):
 @override_settings(**SIN_LLAVES)
 class LlamadoAlMesero(Base):
     def llamar(self, mesa, motivo="atencion"):
-        from rest_framework.test import APIClient
-        return APIClient().post(f"/api/mesas/{mesa.codigo}/llamar/", {"motivo": motivo}, format="json")
+        from pedidos.tests_spec028 import Celular
+        return Celular(mesa).post("llamar", {"motivo": motivo})
 
     def test_sin_pedido_y_sin_nadie_en_turno_va_a_caja(self):
         r = self.llamar(self.m1)
@@ -197,8 +197,7 @@ class Push(Base):
             r = self.api(self.mesero).get("/api/push/clave-publica/").json()
             self.assertFalse(r["activo"])
             # Un llamado se crea igual, sin avisos.
-            from rest_framework.test import APIClient
-            self.assertEqual(APIClient().post(f"/api/mesas/{self.m1.codigo}/llamar/").status_code, 201)
+            self.assertEqual(LlamadoAlMesero.llamar(self, self.m1).status_code, 201)
             self.assertEqual(self.api(self.mesero).post("/api/push/probar/").status_code, 503)
         webpush.assert_not_called()
 
@@ -229,8 +228,7 @@ class Push(Base):
         self.suscribir(self.otro_mesero)
         Turno.objects.create(responsable=self.otro_mesero)
         with mock.patch("pedidos.push.threading.Thread") as hilo:
-            from rest_framework.test import APIClient
-            APIClient().post(f"/api/mesas/{self.m1.codigo}/llamar/", {"motivo": "cuenta"}, format="json")
+            LlamadoAlMesero.llamar(self, self.m1, "cuenta")
         usuarios, datos = hilo.call_args.kwargs["args"]
         self.assertEqual(usuarios, [self.otro_mesero.id])
         self.assertEqual(datos["titulo"], "Te solicitan en la Mesa 1")

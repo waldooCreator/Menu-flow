@@ -12,6 +12,9 @@ tags: [qr, mesa, cliente]
 > Modelo `Mesa`, validacion, entrada por `/m/:codigo`, y desde 2026-08-27 el CRUD
 > completo desde el panel (crear, desactivar, regenerar QR, descargar para imprimir).
 
+> [!note] Desde [[SPEC-029 - Pase de la visita y carrito de la mesa]] `/m/<codigo>` lo atiende el servidor y
+> manda a `/mesa`.
+
 ## Proposito
 
 Identificar automaticamente en que mesa esta sentado el cliente, sin que tenga que

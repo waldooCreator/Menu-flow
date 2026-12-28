@@ -8,7 +8,9 @@ Ajustes y viene apagado; apagado, todo sigue como siempre.
 
 `PedirDirectoView` es pública y crea ventas, así que no confía en NADA de lo
 que manda el teléfono: ni el precio, ni que el plato exista, ni que la mesa
-siga habilitada, ni que no haya mandado lo mismo hace un segundo.
+siga habilitada, ni que no haya mandado lo mismo hace un segundo. Exige el pase
+que da escanear el QR (SPEC-029), y lo que se pide sale del carrito de la mesa,
+guardado aquí, y no de lo que mande quien toca el botón.
 """
 
 import hashlib
@@ -26,28 +28,25 @@ from nucleo.permisos import TienePermiso
 from ventas.operaciones import cuenta_para
 
 from . import push
-from .creacion import (
-    MAX_COMENTARIO,
-    PedidoMalFormado,
-    bloquear_platos,
-    crear_pedido,
-    no_vendibles,
-    texto_limpio,
+from .carrito_mesa import (
+    carrito_json,
+    comentarios_de,
+    platos_para_cocina,
+    renglones_de,
+    vaciar,
 )
+from .creacion import bloquear_platos, crear_pedido, no_vendibles
 from .llamados import asignar_siguiente
 from .mesero_mesa import candidatos, ligar_mesa, mesero_json, puede_responder
 from .models import Llamado, Mesa, Notificacion, Pedido
+from .visita import (
+    NO_EXISTE,
+    TERMINADA,
+    habilitar_visita,
+    pase_de,
+)
 
 CLAVE_MODO = "pedido-directo-en-mesa"
-
-# Topes de un solo envío. No son reglas del negocio: son lo que separa el
-# pedido de una mesa grande de alguien jugando con el teléfono. Quien necesite
-# más manda otro pedido, que entra a la misma cuenta.
-MAX_RENGLONES = 60
-MAX_CANTIDAD = 50
-MAX_OBSERVACION = 200   # DetallePedido.observacion
-MAX_NOMBRE = 80         # Pedido.nombre_cliente
-MAX_ID = 2 ** 63 - 1    # más grande que esto, PostgreSQL responde con un error
 
 SIN_HABILITAR = {
     "detalle": "Llame al mesero para que le habilite el pedido.",
@@ -93,9 +92,6 @@ def _mesa_json(mesa):
     }
 
 
-NO_EXISTE = {"detalle": "Esa mesa no existe."}
-
-
 # --------------------------------------------------------------------------
 # El mesero, desde el salón
 # --------------------------------------------------------------------------
@@ -123,6 +119,10 @@ class HabilitarPedidoView(APIView):
             mesa = Mesa.objects.select_for_update().filter(codigo=codigo, activa=True).first()
             if mesa is None:
                 return Response(NO_EXISTE, status=404)
+            # Antes que la marca: si la visita anterior se venció, abrir la
+            # nueva apaga el permiso que dejó.
+            if habilitado:
+                habilitar_visita(mesa)
             mesa.pedido_habilitado = habilitado
             mesa.save(update_fields=["pedido_habilitado"])
             if habilitado:
@@ -162,13 +162,22 @@ class TomarMesaView(APIView):
 # El cliente, desde su teléfono
 # --------------------------------------------------------------------------
 
+def _estado(mesa, pase, version=None):
+    """
+    Lo que el menú necesita para saber qué ofrecer: el QR del pedido, «Llame al
+    mesero» o el carrito de la mesa.
+    """
+    habilitado = puede_pedir(mesa)
+    return {
+        "activo": modo_encendido(),
+        "habilitado": habilitado,
+        # Cada celular pregunta cada 3 s: si no ha cambiado nada, no se arma.
+        "carrito": carrito_json(pase) if habilitado and str(pase.visita.version) != version else None,
+    }
+
+
 class EstadoPedidoDirectoView(APIView):
-    """
-    GET /api/mesas/<codigo>/pedido-directo/ — público. `activo`: el
-    restaurante usa este modo. `habilitado`: esta mesa ya puede pedir. Con
-    eso el menú sabe si al final muestra el QR, «Enviar a cocina» o «Llame al
-    mesero para que le habilite el pedido».
-    """
+    """GET /api/mesas/<codigo>/pedido-directo/?version=N — público, con el pase."""
 
     permission_classes = [AllowAny]
 
@@ -176,45 +185,10 @@ class EstadoPedidoDirectoView(APIView):
         mesa = Mesa.objects.select_related("mesero").filter(codigo=codigo, activa=True).first()
         if mesa is None:
             return Response(NO_EXISTE, status=404)
-        return Response({"activo": modo_encendido(), "habilitado": puede_pedir(mesa)})
-
-
-def _entero(valor):
-    # `True` es un entero para Python: sin excluirlo, `cantidad: true` pediría uno.
-    return isinstance(valor, int) and not isinstance(valor, bool)
-
-
-def _leer_cuerpo(datos):
-    """`(clave, nombre_cliente, comentario, renglones)`, todo revisado y con tope."""
-    if not isinstance(datos, dict):
-        raise PedidoMalFormado("El pedido no se entiende.")
-    try:
-        clave = UUID(str(datos.get("clave")))
-    except ValueError:
-        raise PedidoMalFormado("Falta la clave del pedido.")
-
-    items = datos.get("items")
-    if not isinstance(items, list) or not items:
-        raise PedidoMalFormado("El carrito está vacío.")
-    if len(items) > MAX_RENGLONES:
-        raise PedidoMalFormado(
-            f"Son demasiados platos para un solo envío (máximo {MAX_RENGLONES} renglones).")
-
-    renglones = []
-    for it in items:
-        if not isinstance(it, dict) or not _entero(it.get("plato")) or not 0 < it["plato"] <= MAX_ID:
-            raise PedidoMalFormado("Un plato del carrito no se entiende.")
-        cantidad = it.get("cantidad")
-        if not _entero(cantidad) or not 1 <= cantidad <= MAX_CANTIDAD:
-            raise PedidoMalFormado(f"La cantidad de cada plato va de 1 a {MAX_CANTIDAD}.")
-        renglones.append({
-            "plato_id": it["plato"],
-            "cantidad": cantidad,
-            "observacion": texto_limpio(it.get("observacion"), MAX_OBSERVACION, "La observación"),
-        })
-    nombre = texto_limpio(datos.get("nombre_cliente"), MAX_NOMBRE, "El nombre")
-    comentario = texto_limpio(datos.get("comentario"), MAX_COMENTARIO, "El comentario")
-    return clave, nombre, comentario, renglones
+        pase = pase_de(request, mesa)
+        if pase is None:
+            return Response(TERMINADA, status=403)
+        return Response(_estado(mesa, pase, request.query_params.get("version")))
 
 
 def codigo_directo(mesa, clave):
@@ -228,9 +202,13 @@ def codigo_directo(mesa, clave):
     return f"d-{huella[:14]}"
 
 
-def _respuesta(pedido, mesa):
+def _respuesta(pedido, mesa, pase):
     total = sum(d.precio_congelado * d.cantidad for d in pedido.detalles.all())
-    return {"pedido": pedido.id, "mesa": mesa.nombre, "total": total}
+    return {
+        "pedido": pedido.id, "mesa": mesa.nombre, "total": total,
+        # Cómo quedó el de la mesa. `None` si entretanto se acabó la visita.
+        "carrito": carrito_json(pase) if pase is not None else None,
+    }
 
 
 def _avisar_que_pidio(pedido, mesa):
@@ -256,28 +234,29 @@ def _avisar_que_pidio(pedido, mesa):
 
 class PedirDirectoView(APIView):
     """
-    POST /api/mesas/<codigo>/pedir/ — «Enviar a cocina». Público.
+    POST /api/mesas/<codigo>/pedir/ `{clave: uuid, version}` — «Enviar a
+    cocina» lo de toda la mesa. Público, con el pase.
 
-    `{clave: uuid, nombre_cliente, comentario?, items: [{plato, cantidad,
-    observacion}]}`.
-    La `clave` la genera el teléfono una vez por pedido: si se corta la señal
-    y reintenta, o toca dos veces, recibe el mismo pedido (200) y a cocina
-    llega uno solo.
+    La `clave` la genera el teléfono una vez por envío: si se corta la señal y
+    reintenta, o toca dos veces, recibe el mismo pedido (200) y a cocina llega
+    uno solo. La `version` es la del carrito que la persona vio al confirmar:
+    si alguien lo cambió entretanto, no se envía algo que nadie aprobó.
     """
 
     permission_classes = [AllowAny]
 
     def post(self, request, codigo):
+        datos = request.data if isinstance(request.data, dict) else {}
         try:
-            clave, nombre, comentario, renglones = _leer_cuerpo(request.data)
-        except PedidoMalFormado as e:
-            return Response({"detalle": str(e)}, status=400)
+            clave = UUID(str(datos.get("clave")))
+        except ValueError:
+            return Response({"detalle": "Falta la clave del pedido."}, status=400)
 
         with transaction.atomic():
             # Con la mesa bloqueada, el resto pasa de a uno: el doble toque
             # encuentra el pedido del primero, dos celulares de la misma mesa
-            # no abren dos cuentas, y si caja está cobrando se espera a que
-            # termine — y entonces la mesa ya no está habilitada.
+            # no envían dos veces lo mismo, y si caja está cobrando se espera a
+            # que termine — y entonces la visita ya se acabó.
             mesa = Mesa.objects.select_for_update().filter(codigo=codigo, activa=True).first()
             if mesa is None:
                 return Response(NO_EXISTE, status=404)
@@ -288,28 +267,40 @@ class PedirDirectoView(APIView):
             codigo_pedido = codigo_directo(mesa, clave)
             repetido = Pedido.objects.filter(codigo_qr=codigo_pedido).first()
             if repetido is not None:
-                return Response(_respuesta(repetido, mesa), status=200)
+                return Response(_respuesta(repetido, mesa, pase_de(request, mesa)), status=200)
 
+            pase = pase_de(request, mesa)
+            if pase is None:
+                return Response(TERMINADA, status=403)
             mesero = None
             if modo_encendido() and mesa.pedido_habilitado:
                 mesero = responsable_del_pedido(mesa)
             if mesero is None:
                 return Response(SIN_HABILITAR, status=403)
 
-            platos = bloquear_platos(r["plato_id"] for r in renglones)
-            # Un plato borrado de la carta se responde igual que un agotado:
-            # para el cliente es lo mismo, y con el id su carrito lo quita.
-            faltan = {r["plato_id"] for r in renglones} - set(platos)
-            agotados = no_vendibles(platos.values())
-            if faltan or agotados:
-                detalle = (
-                    motivo_no_disponible(agotados[0]) if len(agotados) == 1 and not faltan
-                    else "Algunos platos de su pedido ya no están disponibles."
-                )
+            visita = pase.visita
+            renglones = list(renglones_de(visita).select_related("pase"))
+            if not renglones:
                 return Response({
-                    "detalle": detalle,
+                    "detalle": "El carrito de la mesa está vacío.",
+                    "codigo": "vacio", "carrito": carrito_json(pase),
+                }, status=409)
+            if datos.get("version") != visita.version:
+                return Response({
+                    "detalle": "Alguien de su mesa cambió el pedido. Revíselo y envíelo de nuevo.",
+                    "codigo": "cambio", "carrito": carrito_json(pase),
+                }, status=409)
+
+            platos = bloquear_platos(r.plato_id for r in renglones)
+            agotados = no_vendibles(platos.values())
+            if agotados:
+                return Response({
+                    "detalle": (
+                        motivo_no_disponible(agotados[0]) if len(agotados) == 1
+                        else "Algunos platos de su pedido ya no están disponibles."
+                    ),
                     "codigo": "agotado",
-                    "platos": sorted(faltan | {p.id for p in agotados}),
+                    "platos": sorted(p.id for p in agotados),
                 }, status=409)
 
             pedido = crear_pedido(
@@ -317,13 +308,16 @@ class PedirDirectoView(APIView):
                 # La cuenta abierta de la mesa, o una nueva: igual que por QR.
                 cuenta=cuenta_para(mesa=mesa),
                 mesero=mesero,
-                nombre_cliente=nombre,
-                comentario=comentario,
+                nombre_cliente="",
+                comentario=comentarios_de(renglones),
                 codigo=codigo_pedido,
                 items=[
-                    {**r, "plato": platos[r["plato_id"]]} for r in renglones
+                    {**it, "plato": platos[it["plato_id"]]} for it in platos_para_cocina(renglones)
                 ],
             )
+            vaciar(visita, pedido, pase, renglones)
             _avisar_que_pidio(pedido, mesa)
 
-        return Response(_respuesta(pedido, mesa), status=201)
+            # Releído: lleva lo que se acaba de anotar de este celular.
+            respuesta = _respuesta(pedido, mesa, pase_de(request, mesa))
+        return Response(respuesta, status=201)

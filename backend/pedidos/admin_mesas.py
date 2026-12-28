@@ -12,6 +12,7 @@ imprime uno nuevo).
 
 from django.db import transaction
 from django.db.models import Max
+from django.utils import timezone
 from django.utils.crypto import get_random_string
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
@@ -106,8 +107,15 @@ class MesaAdminViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="regenerar-codigo")
     def regenerar_codigo(self, request, pk=None):
-        """El QR impreso anterior deja de valer; se imprime el nuevo."""
-        mesa = self.get_object()
-        mesa.codigo = get_random_string(8).lower()
-        mesa.save(update_fields=["codigo"])
+        """
+        El QR impreso anterior deja de valer; se imprime el nuevo. También los
+        pases que dio (SPEC-029): si se regenera porque el QR se filtró, quien ya
+        había entrado con él no puede seguir adentro.
+        """
+        with transaction.atomic():
+            mesa = Mesa.objects.select_for_update().get(pk=self.get_object().pk)
+            mesa.codigo = get_random_string(8).lower()
+            mesa.pedido_habilitado = False
+            mesa.save(update_fields=["codigo", "pedido_habilitado"])
+            mesa.visitas.filter(cerrada_en__isnull=True).update(cerrada_en=timezone.now())
         return Response(MesaAdminSerializer(mesa).data)

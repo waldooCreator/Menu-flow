@@ -172,7 +172,7 @@ export function ubicarParametro(p) {
     case "realidad-aumentada":
       return ["realidad-aumentada", p.tipo === "booleano" ? "Encendido" : "Textos del visor 3D"];
     case "operacion":
-      if (clave === "pedido-directo-en-mesa") return ["operacion", "Pedido desde la mesa"];
+      if (clave === "pedido-directo-en-mesa" || clave === "pase-duracion-horas") return ["operacion", "Pedido desde la mesa"];
       if (clave === "moneda" || clave === "locale") return ["operacion", "Moneda y formato"];
       return ["operacion", "Pedidos y cocina"];
     default:
@@ -206,6 +206,7 @@ export const PISTAS = {
   "umbral-cronometro-amarillo": { sufijo: "min", teclado: "numeric", corto: true, etiqueta: "Comanda en amarillo después de", ayuda: "Minutos desde que llega la comanda a la estación." },
   "umbral-cronometro-rojo": { sufijo: "min", teclado: "numeric", corto: true, etiqueta: "Comanda en rojo después de", ayuda: "Minutos desde que llega la comanda: ya va tarde." },
   "pedido-directo-en-mesa": { etiqueta: "Pedido directo desde la mesa", ayuda: "El mesero habilita la mesa y el cliente envía a cocina sin mostrar un código." },
+  "pase-duracion-horas": { sufijo: "horas", teclado: "decimal", corto: true, etiqueta: "Cuánto dura una visita", ayuda: "Al leer el QR de la mesa el celular puede pedir y llamar al mesero hasta que le cobren. Si nadie cobra, hasta que pase este tiempo. Después tiene que escanear otra vez." },
   moneda: { corto: true, mayusculas: true, ayuda: "Código de tres letras: COP, USD, MXN…" },
   locale: { corto: true, etiqueta: "Formato regional", ayuda: "Cómo se escriben números y fechas: es-CO (Colombia), es-MX (México), en-US…" },
   "mapa-latitud": { teclado: "text", corto: true, etiqueta: "Latitud", ayuda: "El primer número que muestra Google Maps." },

@@ -590,12 +590,12 @@ def revisar_enlaces(navegador, ancho, alto, datos, res):
                     f"Atrás dejó {pagina.url}")
             carta_a_la_vista(pagina, pid)
 
-        with res.criterio("H6", donde, "/m/<codigo>?plato=<id> abre la hoja y al cerrarla queda la mesa"):
+        with res.criterio("H6", donde, "/m/<codigo>?plato=<id> pasa a /mesa, abre la hoja y al cerrarla queda la mesa"):
             abrir_menu(pagina, f"/m/{datos.mesa}?plato={pid}")
             hoja_abierta(pagina, pnombre)
             pagina.keyboard.press("Escape")
             hoja_cerrada(pagina)
-            afirmar(ruta_actual(pagina) == f"/m/{datos.mesa}" and "plato" not in consulta(pagina),
+            afirmar(ruta_actual(pagina) == "/mesa" and "plato" not in consulta(pagina),
                     f"Al cerrar quedó en {pagina.url}")
             carta_a_la_vista(pagina, pid)
 

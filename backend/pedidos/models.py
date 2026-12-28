@@ -121,10 +121,14 @@ class Mesa(models.Model):
                 self.cerrar_llamados()
 
     def terminar_visita(self):
-        """Suelta al mesero y cierra el pedido directo. No toca el estado."""
+        """
+        Suelta al mesero, cierra el pedido directo y mata los pases de los
+        celulares (SPEC-029). No toca el estado.
+        """
         self.mesero = None
         self.pedido_habilitado = False
         self.save(update_fields=["mesero", "pedido_habilitado"])
+        self.visitas.filter(cerrada_en__isnull=True).update(cerrada_en=timezone.now())
 
     def cerrar_llamados(self, por=None, **filtros):
         """
@@ -181,7 +185,9 @@ class Pedido(models.Model):
     # necesidad de un campo aleatorio aparte en el payload (SPEC-002).
     codigo_qr = models.CharField(max_length=16, unique=True)
 
-    comentario = models.CharField(max_length=200, blank=True)
+    # Largo porque en un pedido de la mesa van los de todas las personas
+    # (SPEC-029); el de cada una sigue teniendo tope de 200.
+    comentario = models.CharField(max_length=2000, blank=True)
     estado = models.CharField(max_length=20, choices=ESTADOS, default=PENDIENTE)
     motivo_anulacion = models.CharField(max_length=200, blank=True)
 
@@ -471,3 +477,112 @@ class SuscripcionPush(models.Model):
 
     def __str__(self):
         return f"{self.usuario} · {self.endpoint[:40]}…"
+
+
+class Visita(models.Model):
+    """
+    Una visita a una mesa (SPEC-029): desde que alguien escanea su QR hasta que
+    cobran, liberan la mesa o se acaba el tiempo. De ella cuelgan los pases de
+    los celulares y el carrito que comparten.
+
+    No es la cuenta: la visita empieza antes de pedir nada, y puede terminar
+    sin haber pedido.
+    """
+
+    mesa = models.ForeignKey(Mesa, on_delete=models.CASCADE, related_name="visitas")
+    creada = models.DateTimeField(auto_now_add=True)
+    vence = models.DateTimeField()
+    cerrada_en = models.DateTimeField(null=True, blank=True)
+
+    # Sube con cada cambio del carrito. Con ella el celular sabe si lo que
+    # muestra es lo último, y nadie envía algo distinto de lo que vio.
+    version = models.PositiveIntegerField(default=0)
+    ultimo_pedido = models.ForeignKey(
+        Pedido, on_delete=models.SET_NULL, related_name="+", null=True, blank=True,
+    )
+    enviado_por = models.ForeignKey(
+        "PaseMesa", on_delete=models.SET_NULL, related_name="+", null=True, blank=True,
+    )
+    enviado_en = models.DateTimeField(null=True, blank=True)
+
+    # Cómo estaba la mesa cuando la liberaron A MANO: `{mesero, habilitada}`.
+    # Es lo que «Revertir» devuelve. Vacío si la visita terminó por otra razón:
+    # una que se cobró no se puede reabrir.
+    al_liberar = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["mesa"], condition=models.Q(cerrada_en__isnull=True),
+                name="una_visita_abierta_por_mesa",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Visita {self.id} — {self.mesa}"
+
+    @property
+    def vigente(self):
+        return self.cerrada_en is None and self.vence > timezone.now()
+
+
+class PaseMesa(models.Model):
+    """
+    El permiso de UN celular para esta visita (SPEC-029). El cliente nunca lo
+    ve. Se guarda la huella y no el token: quien lea la base no puede pedir.
+    """
+
+    visita = models.ForeignKey(Visita, on_delete=models.CASCADE, related_name="pases")
+    huella = models.CharField(max_length=64, unique=True)
+    # «Comensal 2». Lo recibe al agregar su primer plato y no al escanear: así
+    # quien solo miró la carta no deja un hueco en la cuenta.
+    numero = models.PositiveIntegerField(null=True, blank=True)
+    comentario = models.CharField(max_length=200, blank=True)
+    # Lo que iba de este celular en el último pedido de la mesa: `[{plato,
+    # cantidad}]`. Si a él se le había quedado un cambio sin subir, con esto
+    # sabe qué parte ya está en cocina y no la vuelve a pedir.
+    enviado = models.JSONField(default=list, blank=True)
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["creado"]
+        constraints = [
+            models.UniqueConstraint(fields=["visita", "numero"], name="un_numero_por_comensal"),
+        ]
+
+    def __str__(self):
+        return f"Comensal {self.numero or '—'}"
+
+
+class RenglonCarrito(models.Model):
+    """
+    Lo que una persona quiere pedir y todavía no se ha enviado (SPEC-029). No
+    lleva precio: el que vale es el del momento de enviar.
+    """
+
+    pase = models.ForeignKey(PaseMesa, on_delete=models.CASCADE, related_name="renglones")
+    plato = models.ForeignKey(Plato, on_delete=models.CASCADE, related_name="+")
+    cantidad = models.PositiveIntegerField()
+    observaciones = models.JSONField(default=list, blank=True)   # las etiquetas rápidas
+    nota = models.CharField(max_length=200, blank=True)
+    creado = models.DateTimeField(auto_now_add=True)
+
+    # Lo quitó OTRA persona. No se borra: su dueño tiene que enterarse y
+    # poder devolverlo.
+    quitado_por = models.ForeignKey(
+        PaseMesa, on_delete=models.SET_NULL, related_name="+", null=True, blank=True,
+    )
+    quitado_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["creado", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["pase", "plato"], name="un_renglon_por_plato_y_persona"),
+        ]
+
+    def __str__(self):
+        return f"{self.cantidad}× {self.plato}"
+
+    @property
+    def observacion(self):
+        return ", ".join([*self.observaciones, *([self.nota] if self.nota else [])])

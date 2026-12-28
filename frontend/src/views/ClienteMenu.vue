@@ -15,8 +15,9 @@ import { h, ref, onMounted, onUnmounted, computed, nextTick, useTemplateRef, wat
 import { useRoute, useRouter } from "vue-router";
 import { obtenerConfiguracionPublica } from "../api/configuracion";
 import { listarCategorias, listarPlatos, listarObservacionesRapidas } from "../api/menu";
-import { validarMesa } from "../api/pedidos";
+import { miVisita } from "../api/pedidos";
 import { useCarritoStore } from "../stores/carrito";
+import { useCarritoMesaStore } from "../stores/carritoMesa";
 import { useMesaVivaStore } from "../stores/mesaViva";
 import { aplicarTemaCliente, formatearMoneda } from "../lib/tema";
 import { useHeroParallax } from "../lib/useHeroParallax";
@@ -26,6 +27,7 @@ import BarraMesa from "../components/BarraMesa.vue";
 import DecoracionesFondo from "../components/DecoracionesFondo.vue";
 import MapaUbicacion from "../components/MapaUbicacion.vue";
 import PlatoDetalle from "../components/PlatoDetalle.vue";
+import SinPase from "../components/SinPase.vue";
 import { esPromocion, resumenComponentes, textoVigencia } from "../lib/promociones";
 import { atrasEsLaPagina, consultaSinHoja } from "../lib/enlacePlato";
 import { useHojaEnDireccion } from "../lib/hojaEnDireccion";
@@ -35,6 +37,7 @@ import { coloresLegibles } from "../lib/contraste";
 const route = useRoute();
 const router = useRouter();
 const carrito = useCarritoStore();
+const deLaMesa = useCarritoMesaStore();
 const vivo = useMesaVivaStore();
 
 const config = ref({});
@@ -166,14 +169,51 @@ function cerrarHoja() {
 // Agregar desde la hoja suma una unidad y la cierra (spec §1.5).
 function agregarDesdeHoja(p) {
   if (cerrandoHoja) return; // el segundo toque, con la hoja ya saliendo
-  carrito.agregar(p);
+  agregar(p);
   cerrarHoja();
 }
 
-function avisar(texto) {
+/* --- Lo que va en el pedido: lo mío, o lo de toda la mesa (SPEC-029) ------------- */
+
+const unidadesPedido = computed(() => (deLaMesa.compartido ? deLaMesa.unidades : carrito.totalUnidades));
+const nombrePedido = computed(() => (deLaMesa.compartido ? "Pedido de la mesa" : "Ver pedido"));
+const totalPedido = computed(() => (deLaMesa.compartido ? deLaMesa.total : carrito.totalPrecio));
+
+// Sin pase para esa mesa: la hoja que lo explica. Se puede cerrar para mirar la
+// carta, y vuelve al tratar de agregar algo.
+const avisoSinPase = ref(false);
+watch(() => vivo.sinPase, (motivo) => {
+  avisoSinPase.value = !!motivo;
+  if (motivo) cerrarCarrito();
+}, { immediate: true });
+
+let explicado = false; // una vez por ronda: en cada «+» cansaría
+
+function agregar(p) {
+  if (vivo.sinPase) {
+    avisoSinPase.value = true;
+    return;
+  }
+  carrito.agregar(p);
+  if (deLaMesa.compartido && !explicado) {
+    explicado = true;
+    avisar("Agregado al pedido de la mesa. Todavía no se ha enviado a cocina.");
+  }
+}
+
+async function irADomicilio() {
+  avisoSinPase.value = false;
+  vivo.sinPase = null;
+  await router.replace({ name: "cliente-menu" });
+  await nextTick();
+  document.getElementById("menu")?.scrollIntoView({ behavior: sinMovimiento() ? "instant" : "smooth" });
+  avisar("Escoja sus platos y se los llevamos. Al final le pedimos la dirección.");
+}
+
+function avisar(texto, ms = 6000) {
   clearTimeout(temporizadorAviso);
   avisoHoja.value = texto;
-  temporizadorAviso = setTimeout(() => { avisoHoja.value = ""; }, 6000);
+  temporizadorAviso = setTimeout(() => { avisoHoja.value = ""; }, ms);
 }
 
 /**
@@ -183,15 +223,38 @@ function avisar(texto) {
 watch(() => ({ ...vivo.directo }), (ahora, antes) => {
   if (!antes.sabido || carritoAbierto.value) return;
   if (ahora.habilitado && !antes.habilitado) {
-    avisar(carrito.totalUnidades
-      ? "¡Listo! Su mesa ya puede pedir. Abra «Ver pedido» y envíelo a cocina."
-      : "¡Listo! Su mesa ya puede pedir. Escoja sus platos y envíelos a cocina.");
+    avisar("¡Listo! Su mesa ya puede pedir. Cada quien agrega lo suyo y al final una sola persona envía el pedido de todos.");
   }
 });
 
 // Cerró el carrito mientras se enviaba: el resultado no puede quedarse sin decir.
 watch(() => carrito.ultimoPedido, (pedido) => {
-  if (pedido && !carritoAbierto.value) avisar("Su pedido ya está en cocina.");
+  explicado = false;
+  if (pedido && !carritoAbierto.value) avisar("El pedido de la mesa ya está en cocina.");
+});
+
+// Los avisos flotan sobre la página, y una hoja abierta los taparía: esperan a
+// que se cierre. Con el carrito abierto, los da el carrito.
+const hojaEncima = computed(() => !!platoAbierto.value || !!route.query.ver || avisoSinPase.value);
+
+// Otra persona envió el de todos.
+watch([() => deLaMesa.avisoEnvio, hojaEncima], ([aviso, tapado]) => {
+  if (!aviso || tapado) return;
+  explicado = false;
+  avisar(aviso.pendientes.length
+    ? `${aviso.quien} ya envió el pedido de todos, pero esto no alcanzó a ir: ${aviso.pendientes.join(", ")}. Quedó en «${nombrePedido.value}».`
+    : `${aviso.quien} ya envió el pedido de todos. Usted no tiene que enviar nada.`, 10000);
+  deLaMesa.avisoEnvio = null;
+});
+
+// Le quitaron algo: que no se entere al llegar la comida.
+let quitadosDichos = 0;
+watch([() => deLaMesa.meQuitaron.length, hojaEncima], ([cuantos, tapado]) => {
+  if (carritoAbierto.value || cuantos < quitadosDichos) quitadosDichos = cuantos;
+  if (tapado || cuantos <= quitadosDichos) return;
+  quitadosDichos = cuantos;
+  const ultimo = deLaMesa.meQuitaron.at(-1);
+  avisar(`${deLaMesa.nombreDe(ultimo.por)} quitó ${ultimo.nombre} de su pedido. En «${nombrePedido.value}» puede devolverlo.`, 10000);
 });
 
 // Confirmaron el código con la hoja cerrada (la abierta lo dice ella misma).
@@ -206,11 +269,10 @@ watch(() => carrito.falloEnvio, (fallo) => {
   if (!fallo) return;
   if (fallo.motivo === "no_habilitada") vivo.darPorCerrada();
   if (fallo.motivo === "agotado") refrescarDisponibilidad();
-  if (fallo.motivo === "otro" && carrito.mesaCodigo) revisarMesa(carrito.mesaCodigo); // ¿sigue existiendo?
   if (carritoAbierto.value) return;
   avisar(fallo.motivo === "red"
-    ? "Se fue la conexión y no sabemos si su pedido llegó. Abra «Ver pedido» y reinténtelo: no se repite."
-    : "Su pedido no salió. Abra «Ver pedido» para revisarlo.");
+    ? `Se fue la conexión y no sabemos si el pedido llegó. Abra «${nombrePedido.value}» y reinténtelo: no se repite.`
+    : `El pedido no salió. Abra «${nombrePedido.value}» para revisarlo.`);
 });
 
 /**
@@ -344,10 +406,6 @@ function activarScrollSpy() {
   titulos.forEach((t) => vigilante.observe(t));
 }
 
-// El código escaneado no corresponde a ninguna mesa. Pasa a domicilio, pero hay
-// que decirlo: quien está sentado no entendería por qué le piden la dirección.
-const MESA_DESCONOCIDA = "No reconocemos el código de esta mesa. Puede ver la carta; para pedir, llame a alguien del equipo.";
-
 let vigilante = null; // el scroll-spy
 let desmontada = false;
 let dejarDeGuardar = null; // la copia del pedido en la pestaña
@@ -356,43 +414,27 @@ let relojReintento = null;
 let intentos = 0;
 
 /**
- * Entrada por QR de mesa (SPEC-001): si el código no existe, se sigue en modo
- * sin mesa — no se le muestra un error crudo al cliente. El QR escaneado manda
- * sobre la mesa recordada de esta visita (SPEC-027 §3).
+ * En qué mesa está (SPEC-029). Lo dice el servidor según el pase que dejó el QR:
+ * la dirección `/mesa` no prueba nada por sí sola. Si no hay pase que sirva se ve
+ * la carta y sale la hoja que manda a escanear.
  *
- * Si la mesa no se pudo consultar por la red, no se adivina: dejarlo pasar
- * como domicilio le pediría la dirección a alguien que está sentado.
+ * Si no se pudo preguntar por la red, no se adivina: la carta se vuelve a cargar.
  */
 async function ubicarMesa() {
-  const codigoMesa = route.params.codigo;
-  if (codigoMesa) {
-    if (codigoMesa === carrito.mesaCodigo) {
-      revisarMesa(codigoMesa); // ya se conoce: se revisa por detrás, sin hacer esperar
-      return;
-    }
-    const mesa = await validarMesa(codigoMesa);
-    if (mesa.encontrada) carrito.fijarMesa(mesa.codigo, mesa.nombre, mesa.zona_nombre ?? null);
-    else {
-      carrito.olvidarMesa();
-      return MESA_DESCONOCIDA;
-    }
-  } else if (carrito.mesaCodigo) {
-    // Entró por `/` pero en esta pestaña ya había escaneado una mesa: sigue en
-    // ella. Si la desactivaron o le cambiaron el QR, pasa a domicilio.
-    revisarMesa(carrito.mesaCodigo);
+  if (route.name !== "cliente-mesa") {
+    deLaMesa.olvidar();
+    carrito.olvidarMesa();
+    vivo.sinPase = null;
+    return;
   }
-}
-
-function revisarMesa(codigo) {
-  validarMesa(codigo)
-    .then((mesa) => {
-      if (mesa.encontrada) carrito.fijarMesa(mesa.codigo, mesa.nombre, mesa.zona_nombre ?? carrito.mesaZona);
-      else {
-        carrito.olvidarMesa();
-        avisar(MESA_DESCONOCIDA);
-      }
-    })
-    .catch(() => {});
+  try {
+    const mesa = await miVisita();
+    carrito.fijarMesa(mesa.codigo, mesa.nombre, mesa.zona);
+    vivo.sinPase = null;
+  } catch (e) {
+    if (e.response?.status !== 403) throw e;
+    vivo.terminar(route.query.aviso || "visita");
+  }
 }
 
 async function cargar() {
@@ -403,7 +445,7 @@ async function cargar() {
   lento.value = false;
   relojLento = setTimeout(() => { lento.value = true; }, 6000);
   try {
-    const [cfg, cats, pls, obs, avisoMesa] = await conLimite(Promise.all([
+    const [cfg, cats, pls, obs] = await conLimite(Promise.all([
       obtenerConfiguracionPublica(),
       listarCategorias(),
       listarPlatos(),
@@ -429,13 +471,16 @@ async function cargar() {
     // Con los platos de ESTA carta: precio y disponibilidad son los de ahora.
     const faltan = carrito.retomar(platos.value);
     dejarDeGuardar?.();
-    dejarDeGuardar = carrito.$subscribe(() => carrito.guardar());
-    if (avisoMesa) avisar(avisoMesa);
-    else if (faltan.length) avisar(`Ya no ${faltan.length > 1 ? "están" : "está"} en la carta: ${faltan.join(", ")}.`);
+    dejarDeGuardar = carrito.$subscribe(() => {
+      carrito.guardar();
+      deLaMesa.programar();
+    });
+    deLaMesa.conCarta((id) => platos.value.find((p) => p.id === id));
+    if (faltan.length) avisar(`Ya no ${faltan.length > 1 ? "están" : "está"} en la carta: ${faltan.join(", ")}.`);
 
     // Mientras `cargando`, los cambios de dirección no abren ni cierran nada.
     // Recargar con el carrito abierto lo deja abierto, salvo que ya no haya nada.
-    if (carritoAbierto.value && !carrito.items.length && !carrito.envio) {
+    if (carritoAbierto.value && !unidadesPedido.value && !carrito.envio) {
       await router.replace({ query: consultaSinHoja(route.query) });
     }
     await prepararEntradaPorEnlace();
@@ -507,6 +552,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   desmontada = true;
+  deLaMesa.sinCarta();
   pintarNavegador(colorDeAntes);
   window.removeEventListener("pageshow", alDescongelar);
   clearInterval(temporizadorDisponibilidad);
@@ -725,7 +771,7 @@ onUnmounted(() => {
                   <button
                     v-if="p.disponible"
                     type="button"
-                    @click="carrito.agregar(p)"
+                    @click="agregar(p)"
                     :aria-label="etiquetaAgregar(p)"
                     class="absolute right-1.5 bottom-1.5 grid size-11 cursor-pointer place-items-center rounded-full text-[1.0625rem] font-bold shadow-[0_2px_8px_rgba(0,0,0,.22)] transition-transform active:scale-90 md:right-2.5 md:bottom-2.5"
                     :class="carrito.cantidadDe(p.id) ? 'bg-marca text-lienzo' : 'bg-acento text-(--sobre-acento)'"
@@ -821,7 +867,7 @@ onUnmounted(() => {
                   <button
                     v-if="p.disponible"
                     type="button"
-                    @click="carrito.agregar(p)"
+                    @click="agregar(p)"
                     :aria-label="etiquetaAgregar(p)"
                     class="absolute right-1.5 bottom-1.5 grid size-11 cursor-pointer place-items-center rounded-full text-[1.0625rem] font-bold shadow-[0_2px_8px_rgba(0,0,0,.22)] transition-transform active:scale-90 md:right-2.5 md:bottom-2.5"
                     :class="carrito.cantidadDe(p.id)
@@ -975,16 +1021,16 @@ onUnmounted(() => {
       enter-active-class="transition duration-300" leave-active-class="transition duration-300"
     >
       <button
-        v-if="(carrito.totalUnidades > 0 || carrito.envio) && !cargando && !error"
+        v-if="(unidadesPedido > 0 || carrito.envio || deLaMesa.meQuitaron.length) && !cargando && !error"
         type="button" aria-haspopup="dialog"
         @click="abrirCarrito"
         class="fixed inset-x-0 bottom-[calc(var(--alto-barra,4rem)+0.75rem)] z-40 mx-auto flex min-h-13 w-fit max-w-[calc(100%-1.5rem)] cursor-pointer flex-wrap items-center justify-center gap-x-2.5 gap-y-1 rounded-[1.75rem] py-1.5 bg-marca px-5 text-[1rem] font-semibold whitespace-nowrap text-lienzo shadow-[0_0_0_2px_var(--color-lienzo),0_8px_24px_rgba(0,0,0,.28)] active:scale-[0.97]"
       >
-        Ver pedido
-        <span class="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-acento px-1.5 text-[0.875rem] font-bold text-(--sobre-acento)">
-          {{ carrito.totalUnidades }}
+        {{ nombrePedido }}
+        <span v-if="unidadesPedido" class="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-acento px-1.5 text-[0.875rem] font-bold text-(--sobre-acento)">
+          {{ unidadesPedido }}
         </span>
-        <span class="tabular-nums">{{ moneda.format(carrito.totalPrecio) }}</span>
+        <span v-if="unidadesPedido" class="tabular-nums">{{ moneda.format(totalPedido) }}</span>
       </button>
     </Transition>
 
@@ -1025,7 +1071,11 @@ onUnmounted(() => {
          Siempre visible: en mesa ofrece llamar; en domicilio solo lo dice.
          Mientras no se sabe en qué mesa está no aparece: a quien acababa de leer
          el QR, sin señal, le decía «Domicilio». -->
-    <BarraMesa v-if="carrito.mesaCodigo || (!cargando && !error)" />
+    <BarraMesa v-if="carrito.mesaCodigo || (!cargando && !error)" @sin-pase="avisoSinPase = true" />
+
+    <Transition name="panel">
+      <SinPase v-if="avisoSinPase && !cargando && !error" @cerrar="avisoSinPase = false" @domicilio="irADomicilio" />
+    </Transition>
 
     <!-- Las clases de la transición «panel» viven en HojaInferior.vue. -->
     <Transition name="panel">

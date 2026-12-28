@@ -37,6 +37,7 @@ from .mesero_mesa import (
     usuarios_de_caja,
 )
 from .models import AsignacionLlamado, Llamado, Mesa
+from .visita import TERMINADA, pase_de
 
 # Un llamado por mesa cada tanto: sin esto un niño con el teléfono hace
 # sonar todos los teléfonos del salón cada segundo.
@@ -276,7 +277,8 @@ def _para_personal(llamado, usuario, de_caja=None):
 class LlamarMeseroView(APIView):
     """
     POST /api/mesas/<codigo>/llamar/ `{"motivo": "atencion" | "cuenta"}` —
-    público, como el resto de lo que hace el cliente desde el QR.
+    público, como el resto de lo que hace el cliente desde el QR, y con el pase
+    de la visita (SPEC-029): el de ayer no puede hacer sonar la mesa de hoy.
 
     Idempotente: si la mesa ya tiene un llamado vivo (pendiente o en camino),
     devuelve ese (200) en vez de crear otro; el cliente que toca dos veces no
@@ -299,6 +301,8 @@ class LlamarMeseroView(APIView):
             )
             if mesa is None:
                 return Response({"detalle": "Esa mesa no existe."}, status=status.HTTP_404_NOT_FOUND)
+            if pase_de(request, mesa) is None:
+                return Response(TERMINADA, status=status.HTTP_403_FORBIDDEN)
 
             ahora = timezone.now()
             vivo = mesa.llamados.filter(estado__in=Llamado.VIVOS).first()

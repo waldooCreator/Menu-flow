@@ -11,7 +11,7 @@ from django.core.management.base import BaseCommand
 from configuracion.models import Parametro
 from estaciones.models import Comanda, Estacion
 from menu.models import Categoria, Etiqueta, ObservacionRapida, Plato
-from pedidos.models import DetallePedido, Llamado, Mesa, Notificacion, Novedad, Pedido
+from pedidos.models import DetallePedido, Llamado, Mesa, Notificacion, Novedad, Pedido, Visita
 from ventas.models import Caja, Cuenta, MovimientoCaja, Turno
 
 
@@ -68,6 +68,7 @@ class Command(BaseCommand):
             # Las mesas se conservan, pero no la visita que tenían (SPEC-028).
             Llamado.objects.all().delete()
             Mesa.objects.update(mesero=None, pedido_habilitado=False)
+            Visita.objects.all().delete()
 
             if any(
                 modelo.objects.count() != cantidad

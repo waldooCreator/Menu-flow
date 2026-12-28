@@ -62,8 +62,7 @@ class Base028(Base):
         cache.clear()
 
     def llamar(self, mesa=None, motivo="atencion"):
-        r = APIClient().post(f"/api/mesas/{(mesa or self.m1).codigo}/llamar/", {"motivo": motivo},
-                             format="json")
+        r = Celular(mesa or self.m1).post("llamar", {"motivo": motivo})
         assert r.status_code in (200, 201), r.content
         return Llamado.objects.get(pk=r.json()["id"])
 
@@ -91,14 +90,45 @@ class Base028(Base):
             f"/api/mesas/{(mesa or self.m1).codigo}/habilitar-pedido/",
             {"habilitado": habilitado}, format="json")
 
-    def enviar(self, items=None, mesa=None, clave=None, nombre="Ana", **extra):
-        cuerpo = {
-            "clave": str(clave or uuid4()), "nombre_cliente": nombre,
-            "items": items if items is not None else [{"plato": self.arroz.id, "cantidad": 2,
-                                                       "observacion": "sin sal"}],
-            **extra,
-        }
-        return APIClient().post(f"/api/mesas/{(mesa or self.m1).codigo}/pedir/", cuerpo, format="json")
+    def enviar(self, items=None, mesa=None, clave=None, celular=None, **mio):
+        """Un celular agrega lo suyo al carrito de la mesa y lo envía (SPEC-029)."""
+        c = celular or Celular(mesa or self.m1)
+        return c.agregar(items if items is not None else [
+            {"plato": self.arroz.id, "cantidad": 2, "nota": "sin sal"}], **mio) or c.enviar(clave)
+
+
+class Celular:
+    """El teléfono de un cliente que escaneó el QR: su pase va en la galleta."""
+
+    def __init__(self, mesa):
+        self.mesa, self.api, self.version = mesa, APIClient(), None
+        self.escanear()
+
+    def escanear(self):
+        return self.api.get(f"/m/{self.mesa.codigo}")
+
+    def ruta(self, que):
+        return f"/api/mesas/{self.mesa.codigo}/{que}/"
+
+    def post(self, que, datos=None):
+        return self.api.post(self.ruta(que), datos or {}, format="json")
+
+    def ver(self, version=""):
+        return self.api.get(self.ruta("pedido-directo"), {"version": version})
+
+    def carrito(self, que="carrito", **datos):
+        r = self.post(que, datos)
+        if r.status_code == 200:
+            self.version = r.json()["version"]
+        return r
+
+    def agregar(self, renglones, **mio):
+        """`None` si quedó en el carrito; si no, la respuesta que lo rechazó."""
+        r = self.carrito(renglones=renglones, **mio)
+        return None if r.status_code == 200 else r
+
+    def enviar(self, clave=None):
+        return self.post("pedir", {"clave": str(clave or uuid4()), "version": self.version})
 
 
 # ==========================================================================
@@ -496,14 +526,15 @@ class Escalado(Base028):
 # ==========================================================================
 
 class HabilitarMesa(Base028):
-    def consulta(self, codigo="M1"):
-        return APIClient().get(f"/api/mesas/{codigo}/pedido-directo/")
+    def consulta(self):
+        r = Celular(self.m1).ver().json()
+        return {"activo": r["activo"], "habilitado": r["habilitado"]}
 
     def test_apagado_de_fabrica(self):
         self.turno(self.mesero)
-        self.assertEqual(self.consulta().json(), {"activo": False, "habilitado": False})
+        self.assertEqual(self.consulta(), {"activo": False, "habilitado": False})
         self.assertEqual(self.habilitar().status_code, 409)
-        self.assertEqual(self.consulta("nope").status_code, 404)
+        self.assertEqual(APIClient().get("/api/mesas/nope/pedido-directo/").status_code, 404)
 
     def test_habilitar_liga_la_mesa_y_cierra_el_llamado(self):
         self.encender()
@@ -516,11 +547,11 @@ class HabilitarMesa(Base028):
         self.assertIs(r.json()["pedido_habilitado"], True)
         ll.refresh_from_db()
         self.assertEqual((ll.estado, ll.atendido_por), (Llamado.ATENDIDO, self.otro_mesero))
-        self.assertEqual(self.consulta().json(), {"activo": True, "habilitado": True})
+        self.assertEqual(self.consulta(), {"activo": True, "habilitado": True})
         # Y se puede cerrar a mano, sin soltar al mesero.
         r = self.habilitar(self.mesero, habilitado=False)
         self.assertEqual(r.json()["mesero"]["id"], self.otro_mesero.id)
-        self.assertEqual(self.consulta().json(), {"activo": True, "habilitado": False})
+        self.assertEqual(self.consulta(), {"activo": True, "habilitado": False})
 
     def test_permisos_y_cuerpo(self):
         self.encender()
@@ -539,13 +570,15 @@ class PedirDirecto(Base028):
         self.habilitar()
         self.avisos.clear()
         r = self.enviar([
-            {"plato": self.arroz.id, "cantidad": 2, "observacion": "sin sal"},
+            {"plato": self.arroz.id, "cantidad": 2, "nota": "sin sal"},
             {"plato": self.jugo.id, "cantidad": 1},
         ])
         self.assertEqual(r.status_code, 201, r.content)
         pedido = Pedido.objects.get()
-        self.assertEqual(r.json(), {"pedido": pedido.id, "mesa": "Mesa 1", "total": 25000})
-        self.assertEqual((pedido.mesero, pedido.nombre_cliente), (self.mesero, "Ana"))
+        self.assertEqual({k: r.json()[k] for k in ("pedido", "mesa", "total")},
+                         {"pedido": pedido.id, "mesa": "Mesa 1", "total": 25000})
+        self.assertEqual(r.json()["carrito"]["renglones"], [])
+        self.assertEqual((pedido.mesero, pedido.nombre_cliente), (self.mesero, ""))
         self.assertEqual(
             set(Comanda.objects.filter(pedido=pedido).values_list("estacion__nombre", flat=True)),
             {"Cocina", "Bar"})
@@ -562,8 +595,7 @@ class PedirDirecto(Base028):
 
     def test_el_precio_sale_de_la_base(self):
         self.habilitar()
-        r = self.enviar([{"plato": self.arroz.id, "cantidad": 1, "precio": 1, "precio_congelado": 1}],
-                        total=1)
+        r = self.enviar([{"plato": self.arroz.id, "cantidad": 1, "precio": 1, "precio_congelado": 1}])
         self.assertEqual(r.json()["total"], 10000)
         self.assertEqual(Pedido.objects.get().detalles.get().precio_congelado, 10000)
 
@@ -588,54 +620,59 @@ class PedirDirecto(Base028):
     def test_409_agotado_dice_cuales_y_no_deja_nada_a_medias(self):
         self.habilitar()
         Plato.objects.filter(pk__in=[self.pollo.pk]).update(disponible=False)
+        # El que borraron de la carta ni siquiera queda en el carrito.
         r = self.enviar([{"plato": p, "cantidad": 1} for p in (self.arroz.id, self.pollo.id, 999999)])
         self.assertEqual(r.status_code, 409)
-        self.assertEqual((r.json()["codigo"], r.json()["platos"]), ("agotado", [self.pollo.id, 999999]))
+        self.assertEqual((r.json()["codigo"], r.json()["platos"]), ("agotado", [self.pollo.id]))
         self.assertFalse(Pedido.objects.exists() or Cuenta.objects.exists())
 
     def test_400_con_cuerpos_mal_hechos(self):
         self.habilitar()
         uno = {"plato": self.arroz.id, "cantidad": 1}
         for items in (
-            [], "x", [1], [{}], [{"plato": "1", "cantidad": 1}], [{"plato": 10 ** 30, "cantidad": 1}],
-            [{**uno, "cantidad": 0}], [{**uno, "cantidad": -1}], [{**uno, "cantidad": 51}],
-            [{**uno, "cantidad": 1.5}], [{**uno, "cantidad": True}], [{**uno, "observacion": "x" * 201}],
-            [{**uno, "observacion": {"a": 1}}], [uno] * 61,
+            "x", [1], [{}], [{"plato": "1", "cantidad": 1}], [{"plato": 10 ** 30, "cantidad": 1}],
+            [{**uno, "cantidad": -1}], [{**uno, "cantidad": 51}],
+            [{**uno, "cantidad": 1.5}], [{**uno, "cantidad": True}], [{**uno, "nota": "x" * 201}],
+            [{**uno, "nota": {"a": 1}}], [{**uno, "observaciones": "x"}],
+            [{**uno, "observaciones": ["x" * 150], "nota": "y" * 60}], [uno] * 61,
         ):
             with self.subTest(items=str(items)[:60]):
                 self.assertEqual(self.enviar(items).status_code, 400)
-        self.assertEqual(self.enviar(nombre="x" * 81).status_code, 400)
         self.assertEqual(self.enviar(clave="no-es-uuid").status_code, 400)
-        self.assertEqual(APIClient().post("/api/mesas/M1/pedir/", [1], format="json").status_code, 400)
+        c = Celular(self.m1)
+        for que in ("pedir", "carrito", "carrito/quitar", "carrito/devolver"):
+            self.assertEqual(c.api.post(c.ruta(que), [1], format="json").status_code, 400, que)
         self.assertFalse(Pedido.objects.exists())
         # Un carácter nulo no tumba el servidor: se quita.
-        self.assertEqual(self.enviar([{**uno, "observacion": "sin\x00 sal"}]).status_code, 201)
+        self.assertEqual(self.enviar([{**uno, "nota": "sin\x00 sal"}]).status_code, 201)
 
     def test_misma_clave_devuelve_el_mismo_pedido(self):
         self.habilitar()
-        clave = uuid4()
-        r1 = self.enviar(clave=clave)
-        # Aunque entretanto se agote el plato o cierren la mesa: el suyo sí entró.
+        clave, c = uuid4(), Celular(self.m1)
+        r1 = self.enviar(clave=clave, celular=c)
+        # Aunque entretanto se agote el plato o cobren la mesa: el suyo sí entró.
         Plato.objects.update(disponible=False)
-        self.habilitar(habilitado=False)
-        r2 = self.enviar(clave=clave)
+        Mesa.objects.get(pk=self.m1.pk).cambiar_estado(Mesa.LIBRE)
+        r2 = c.enviar(clave)
         self.assertEqual((r1.status_code, r2.status_code), (201, 200))
-        self.assertEqual(r1.json(), r2.json())
+        self.assertEqual(r1.json()["pedido"], r2.json()["pedido"])
+        self.assertIsNone(r2.json()["carrito"], "esa visita ya se acabó")
         self.assertEqual((Pedido.objects.count(), Notificacion.objects.count()), (1, 1))
 
     def test_misma_clave_a_la_vez_crea_uno_solo(self):
         self.habilitar()
-        clave = uuid4()
-        rs = en_paralelo(6, lambda i: self.enviar(clave=clave))
+        clave, c = uuid4(), Celular(self.m1)
+        c.agregar([{"plato": self.arroz.id, "cantidad": 1}])
+        rs = en_paralelo(6, lambda i: c.enviar(clave))
         self.assertEqual(sorted(r.status_code for r in rs), [200] * 5 + [201])
         self.assertEqual(len({r.json()["pedido"] for r in rs}), 1)
         self.assertEqual((Pedido.objects.count(), Notificacion.objects.count()), (1, 1))
 
-    def test_varios_celulares_una_sola_cuenta(self):
+    def test_varios_pedidos_una_sola_cuenta(self):
         self.habilitar()
         por_qr = self.pedir(self.m1)
-        rs = en_paralelo(4, lambda i: self.enviar())
-        self.assertEqual([r.status_code for r in rs], [201] * 4)
+        rs = [self.enviar() for _ in range(3)]
+        self.assertEqual([r.status_code for r in rs], [201] * 3)
         self.assertEqual(set(Pedido.objects.values_list("cuenta", flat=True)), {por_qr.cuenta_id})
 
     def test_pedir_mientras_cobran_nunca_queda_servido_sin_cobrar(self):
@@ -644,9 +681,12 @@ class PedirDirecto(Base028):
             self.enviar()
             cuenta = Cuenta.objects.get(mesa=self.m1, estado=Cuenta.ABIERTA)
 
+            c = Celular(self.m1)
+            c.agregar([{"plato": self.arroz.id, "cantidad": 1}])
+
             def trabajo(i):
                 if i:
-                    return self.enviar().status_code
+                    return c.enviar().status_code
                 cerrar_cuenta(cuenta, self.cajero, self.efectivo.id)
                 return "cobrada"
 
@@ -672,8 +712,8 @@ class PedirDirecto(Base028):
         self.habilitar()
         self.cerrar_turno_de(self.mesero)
         self.assertEqual(self.enviar().status_code, 403)
-        r = APIClient().get("/api/mesas/M1/pedido-directo/").json()
-        self.assertEqual(r, {"activo": True, "habilitado": False})
+        r = Celular(self.m1).ver().json()
+        self.assertEqual((r["activo"], r["habilitado"]), (True, False))
 
     def test_el_administrador_sin_turno_responde_por_la_mesa_que_habilito(self):
         self.habilitar(self.admin)

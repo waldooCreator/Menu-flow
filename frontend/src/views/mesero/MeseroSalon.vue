@@ -481,20 +481,23 @@ async function aplicarReversion() {
   if (!r) return;
   revertir.value = null;
   clearTimeout(temporizadorRevertir);
-  await aplicar(r.codigo, r.estadoAnterior, { ofrecerDeshacer: false });
+  // Vuelve también la visita, con el carrito y los celulares de la mesa (SPEC-029).
+  if (await aplicar(r.codigo, r.estadoAnterior, { ofrecerDeshacer: false, revertir: true })) cargar();
 }
 
 /* --- Acciones ------------------------------------------------------------ */
 
 /** `true` si el servidor lo guardó. `antes`: lo que hay que mirar primero. */
-async function aplicar(codigo, estado, { ofrecerDeshacer = true, antes = null } = {}) {
+async function aplicar(codigo, estado, { ofrecerDeshacer = true, antes = null, revertir: revierte = false } = {}) {
   const mesa = mesas.value.find((m) => m.codigo === codigo);
   codigoAbierto.value = null;
   if (!mesa) return false;
   const anterior = mesa.estado;
   const desde = mesa.estado_desde;
-  // Tocar el estado en el que ya está no hace nada (ni ofrece deshacer).
-  if (anterior === estado) return false;
+  // Tocar el estado en el que ya está no hace nada (ni ofrece deshacer), salvo
+  // cerrar la visita de quien leyó el QR y se fue sin pedir (SPEC-029).
+  const soloCierra = anterior === estado && estado === "libre" && mesa.visita_abierta;
+  if (anterior === estado && !soloCierra) return false;
 
   // Optimista: la pantalla responde ya. Si la llamada falla se revierte.
   // Hacer esperar al mesero por la red es la misma falta que hacerlo
@@ -506,7 +509,7 @@ async function aplicar(codigo, estado, { ofrecerDeshacer = true, antes = null } 
   version += 1;
   try {
     await antes?.();
-    const actualizada = await cambiarEstadoMesa(codigo, estado);
+    const actualizada = await cambiarEstadoMesa(codigo, estado, { revertir: revierte });
     // Solo lo que esta llamada sabe; el llamado y la cuenta los trae el salón.
     mesa.estado = actualizada?.estado ?? estado;
     mesa.estado_desde = actualizada?.estado_desde ?? mesa.estado_desde;
@@ -514,8 +517,10 @@ async function aplicar(codigo, estado, { ofrecerDeshacer = true, antes = null } 
     if (estado === "libre") {
       mesa.mesero = null;
       mesa.pedido_habilitado = false;
+      mesa.visita_abierta = false;
     }
-    if (ofrecerDeshacer) ofrecerRevertir(mesa, anterior);
+    if (soloCierra) avisar(`${mesa.nombre} quedó lista para los que siguen`, "bien");
+    else if (ofrecerDeshacer) ofrecerRevertir(mesa, anterior);
     return true;
   } catch (e) {
     mesa.estado = anterior;
@@ -881,6 +886,19 @@ onUnmounted(() => {
           v-if="puedePedidos" @click="cambiarPedidoDirecto(mesaAbierta, false)"
           class="aj-pulsa -mb-1.5 -ml-3 min-h-11 rounded-xl px-3 text-[15px] font-bold text-panel-marca underline decoration-panel-marca/40 underline-offset-4"
         >Quitar pedido automático</button>
+      </div>
+
+      <!-- Leyeron el QR y la mesa sigue libre (SPEC-029). Si se fueron sin pedir hay
+           que decirlo: no habría otra forma de sacar sus celulares. -->
+      <div
+        v-if="puedeCambiar && mesaAbierta.estado === 'libre' && mesaAbierta.visita_abierta"
+        class="mb-3 flex flex-wrap items-center justify-between gap-x-3 rounded-2xl bg-ajustes-chip px-3.5 py-1.5"
+      >
+        <p class="min-w-0 flex-1 basis-44 text-[15px] leading-snug text-ajustes-texto-2">Hay celulares conectados con el QR de esta mesa.</p>
+        <button
+          @click="ponerEstado(mesaAbierta, 'libre')"
+          class="aj-pulsa min-h-11 rounded-xl text-[15px] font-bold text-panel-marca underline decoration-panel-marca/40 underline-offset-4"
+        >Ya se fueron</button>
       </div>
 
       <!-- Lo que se hace con la mesa. Lleno solo lo que toca ahora. -->

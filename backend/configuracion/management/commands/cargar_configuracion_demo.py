@@ -84,6 +84,9 @@ TEXTOS = [
      "es-CO", "Locale Intl, p.ej. es-CO o en-US"),
     ("qr-vigencia-horas", "Vigencia del QR de pedido (horas)", Parametro.GRUPO_OPERACION,
      Parametro.TEXTO, "6", "Tiempo antes de exigir un QR nuevo"),
+    # SPEC-029: cuánto vale haber escaneado el QR de una mesa, si nadie cobra.
+    ("pase-duracion-horas", "Duración de la visita (horas)", Parametro.GRUPO_OPERACION,
+     Parametro.TEXTO, "4", "Pasado este tiempo, o al cobrar, el cliente tiene que escanear de nuevo el QR de la mesa"),
     ("umbral-cronometro-amarillo", "Cronometro: umbral amarillo (minutos)",
      Parametro.GRUPO_OPERACION, Parametro.TEXTO, "10", "Desde cuando una comanda pasa a amarillo"),
     ("umbral-cronometro-rojo", "Cronometro: umbral rojo (minutos)",

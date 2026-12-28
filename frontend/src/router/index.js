@@ -44,9 +44,10 @@ const router = createRouter({
       component: () => import("../views/ClienteMenu.vue"),
     },
     {
-      // Entrada por QR de mesa (SPEC-001): mismo componente, con la mesa
-      // ya identificada por el código en la URL.
-      path: "/m/:codigo",
+      // La carta de quien está en una mesa (SPEC-029). El QR impreso no apunta
+      // aquí sino a `/m/<codigo>`, que atiende el servidor: entrega el pase y
+      // manda acá. Esta dirección, sola, no sienta a nadie.
+      path: "/mesa",
       name: "cliente-mesa",
       component: () => import("../views/ClienteMenu.vue"),
     },

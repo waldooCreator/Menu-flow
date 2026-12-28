@@ -1,13 +1,17 @@
 /**
  * La dirección de la hoja de un plato (SPEC-026, D11): la misma página del menú (`/` o
- * `/m/<codigo>`) con `?plato=<id>`, más `&vista=3d` cuando se entra por el QR de un plato.
+ * `/mesa`) con `?plato=<id>`, más `&vista=3d` cuando se entra por el QR de un plato.
  * Sin rutas nuevas y sin `#`, que choca con el respaldo de Scene Viewer.
  */
 
-/** Dirección absoluta de la hoja de un plato: para el QR y para recargar en el mismo plato. */
-export function urlDelPlato(router, route, id, { vista } = {}) {
+/**
+ * Dirección absoluta de la hoja de un plato: para recargar en el mismo plato y para el QR
+ * que lo pasa a otro celular. A ese (`otroCelular`) se le da la carta general: `/mesa` solo
+ * le sirve al que escaneó el QR de la mesa (SPEC-029).
+ */
+export function urlDelPlato(router, route, id, { vista, otroCelular } = {}) {
   const destino = router.resolve({
-    name: route.name,
+    name: otroCelular ? "cliente-menu" : route.name,
     params: route.params,
     query: { plato: id, ...(vista && { vista }) },
   });

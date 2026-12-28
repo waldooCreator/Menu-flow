@@ -10,6 +10,8 @@
  *   en camino». Al atenderla vuelve a ofrecer llamar.
  * - Con el pedido directo encendido (SPEC-028 §C) dice además si la mesa ya
  *   puede pedir sola o si hay que llamar al mesero para eso.
+ * - Sin pase de una mesa (SPEC-029): dice que escanee el QR y abre la hoja que
+ *   lo explica y ofrece domicilio.
  * - Entró por el enlace general: «Domicilio», sin botón — no hay mesero a
  *   quien llamar.
  *
@@ -22,6 +24,8 @@ import { useCarritoStore } from "../stores/carrito";
 import { useMesaVivaStore } from "../stores/mesaViva";
 import { useHojaEnDireccion } from "../lib/hojaEnDireccion";
 import HojaInferior from "./HojaInferior.vue";
+
+defineEmits(["sinPase"]); // «¿Cómo pido?»: la hoja que manda a escanear (SPEC-029)
 
 const carrito = useCarritoStore();
 const vivo = useMesaVivaStore();
@@ -92,13 +96,13 @@ onUnmounted(() => {
   <div
     ref="barra"
     class="vidrio fixed inset-x-0 bottom-0 z-40 border-t border-tinta/10 shadow-[0_-6px_24px_rgba(0,0,0,.08)]"
-    :aria-label="esMesa ? 'Su mesa' : 'Pedido a domicilio'"
+    :aria-label="esMesa || vivo.sinPase ? 'Su mesa' : 'Pedido a domicilio'"
     role="region"
   >
     <div class="mx-auto flex min-h-16 max-w-[1360px] flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:px-6">
       <span class="hidden min-[340px]:grid size-10 flex-none place-items-center rounded-full bg-marca text-lienzo" aria-hidden="true">
         <!-- Mesa -->
-        <svg v-if="esMesa" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <svg v-if="esMesa || vivo.sinPase" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 9h18M5 9v10M19 9v10M8 9V6h8v3" />
         </svg>
         <!-- Moto: domicilio -->
@@ -116,6 +120,10 @@ onUnmounted(() => {
           <!-- Dos renglones si hace falta: en 360 px el botón deja poco ancho,
                y «Llame al mesero para…» cortado no dice nada. -->
           <span v-if="subtitulo" role="status" class="line-clamp-2 text-[0.8125rem] leading-tight text-(--texto-2)">{{ subtitulo }}</span>
+        </template>
+        <template v-else-if="vivo.sinPase">
+          <strong class="block text-[1rem] leading-tight font-semibold text-tinta">Solo está viendo la carta</strong>
+          <span class="block text-[0.8125rem] leading-tight text-(--texto-2)">Escanee el QR de su mesa para pedir</span>
         </template>
         <template v-else>
           <strong class="block text-[1rem] font-semibold text-tinta">Domicilio</strong>
@@ -143,6 +151,11 @@ onUnmounted(() => {
           Llamar al mesero
         </template>
       </button>
+      <button
+        v-else-if="vivo.sinPase"
+        type="button" @click="$emit('sinPase')" aria-haspopup="dialog"
+        class="pulsa inline-flex min-h-11 grow cursor-pointer items-center justify-center rounded-full bg-marca px-4 text-[0.9375rem] font-semibold text-lienzo"
+      >Cómo pedir</button>
     </div>
   </div>
 

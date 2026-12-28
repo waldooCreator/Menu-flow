@@ -1,7 +1,12 @@
 import cliente from "./cliente";
 
-export function validarMesa(codigo) {
-  return cliente.get(`/mesas/validar/${codigo}/`).then((r) => r.data);
+/**
+ * En qué mesa está este celular (SPEC-029): `{codigo, nombre, zona}`. El pase lo
+ * dejó el servidor al leer el QR, en una galleta que esta página no ve. Sin él,
+ * 403: hay que escanear.
+ */
+export function miVisita() {
+  return cliente.get("/visita/").then((r) => r.data);
 }
 
 /** Mesas activas — para que el mesero elija cuando el QR no trae mesa. */
@@ -26,8 +31,8 @@ export function listarSalon() {
  * el backend no valida transiciones: el mesero manda. Eso es justamente lo
  * que hace que "Revertir" sea esta misma llamada con el estado anterior.
  */
-export function cambiarEstadoMesa(codigo, estado) {
-  return cliente.post(`/mesas/${codigo}/estado/`, { estado }).then((r) => r.data);
+export function cambiarEstadoMesa(codigo, estado, { revertir = false } = {}) {
+  return cliente.post(`/mesas/${codigo}/estado/`, { estado, revertir }).then((r) => r.data);
 }
 
 /**
@@ -178,9 +183,25 @@ export function marcarEnCamino(id) {
   return cliente.post(`/llamados/${id}/en-camino/`).then((r) => r.data);
 }
 
-/** Público — `{activo, habilitado}`: si el local usa el modo y si esta mesa ya puede pedir. */
-export function estadoPedidoDirecto(codigo) {
-  return cliente.get(`/mesas/${codigo}/pedido-directo/`).then((r) => r.data);
+/**
+ * Público — `{activo, habilitado, carrito}`: si el local usa el modo, si esta
+ * mesa ya puede pedir y lo que va en el carrito de la mesa (`null` si sigue en
+ * `version`). 403 `visita_terminada`: el pase ya no sirve.
+ */
+export function estadoPedidoDirecto(codigo, version) {
+  return cliente.get(`/mesas/${codigo}/pedido-directo/`, { params: { version } }).then((r) => r.data);
+}
+
+/* --- El carrito de la mesa (SPEC-029, C) ----------------------------------- */
+
+/** Lo mío, con la cantidad final: repetirlo no suma. Devuelve el carrito de todos. */
+export function guardarEnCarritoMesa(codigo, cambios) {
+  return cliente.post(`/mesas/${codigo}/carrito/`, cambios, { timeout: 12000 }).then((r) => r.data);
+}
+
+/** `accion`: "quitar" (también lo de otra persona) o "devolver". */
+export function moverRenglonMesa(codigo, accion, renglon) {
+  return cliente.post(`/mesas/${codigo}/carrito/${accion}/`, { renglon }, { timeout: 12000 }).then((r) => r.data);
 }
 
 /**
@@ -197,14 +218,13 @@ export function tomarMesa(codigo) {
 }
 
 /**
- * Público — «Enviar a cocina» desde la mesa habilitada. `clave` identifica el
- * intento: repetirlo con la misma devuelve el mismo pedido, no crea otro.
+ * Público — «Enviar a cocina» lo de toda la mesa. `clave` identifica el intento:
+ * repetirlo con la misma devuelve el mismo pedido, no crea otro. `version` es la
+ * del carrito que se vio al confirmar: si cambió, 409 y no se envía.
  *
  * Con tiempo límite: sin él, una red a medias deja el botón en «Enviando…»
  * para siempre, y con la `clave` reintentar no cuesta nada.
  */
-export function pedirDesdeMesa(codigo, { clave, nombreCliente = "", comentario = "", items }) {
-  return cliente
-    .post(`/mesas/${codigo}/pedir/`, { clave, nombre_cliente: nombreCliente, comentario, items }, { timeout: 20000 })
-    .then((r) => r.data);
+export function pedirDesdeMesa(codigo, { clave, version }) {
+  return cliente.post(`/mesas/${codigo}/pedir/`, { clave, version }, { timeout: 20000 }).then((r) => r.data);
 }

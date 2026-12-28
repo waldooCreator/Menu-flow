@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { estadoLlamado, estadoPedidoDirecto, llamarMesero } from "../api/pedidos";
 import { conLimite } from "../lib/conLimite";
 import { useCarritoStore } from "./carrito";
+import { useCarritoMesaStore } from "./carritoMesa";
 
 /**
  * Lo que está pasando en la mesa del cliente (SPEC-028, B y C): en qué va su
@@ -25,7 +26,7 @@ const CADA_LLAMADO_MS = { pendiente: 4000, en_camino: 6000 };
 function esperaDirecto({ activo, habilitado, sabido }) {
   if (!sabido) return 4000; // no se alcanzó a preguntar: el carrito lo espera
   if (!activo) return 60_000; // por si encienden el modo con el cliente sentado
-  return habilitado ? 15_000 : 4000;
+  return habilitado ? 3000 : 4000; // habilitada: ahí llega lo que agregan los demás
 }
 
 let relojLlamado = null;
@@ -47,6 +48,9 @@ export const useMesaVivaStore = defineStore("mesaViva", {
     directo: { activo: false, habilitado: false, sabido: false },
     // Se preguntó y no hubo respuesta: el carrito deja de esperarla.
     directoSinRespuesta: false,
+    // Quiso entrar a una mesa y no tiene pase que sirva (SPEC-029): "visita"
+    // (se acabó, o abrió el enlace sin escanear) | "desconocida" | "llena".
+    sinPase: null,
   }),
 
   getters: {
@@ -90,6 +94,20 @@ export const useMesaVivaStore = defineStore("mesaViva", {
       this.consultarDirecto();
     },
 
+    /** El pase ya no sirve: cobraron, liberaron la mesa o se acabó el tiempo. */
+    terminar(motivo = "visita") {
+      version += 1;
+      vuelta += 1;
+      clearTimeout(relojLlamado);
+      clearTimeout(relojDirecto);
+      this.llamado = null;
+      this.errorLlamado = "";
+      this.directo = { activo: false, habilitado: false, sabido: false };
+      useCarritoMesaStore().olvidar();
+      useCarritoStore().terminarVisita();
+      this.sinPase = motivo;
+    },
+
     alVolver() {
       if (document.hidden) return;
       this.consultarLlamado();
@@ -117,6 +135,8 @@ export const useMesaVivaStore = defineStore("mesaViva", {
         if (status === 429) {
           const s = e.response.data?.reintentar_en;
           this.errorLlamado = `Ya avisamos hace un momento. Si nadie ha venido, inténtelo de nuevo en ${s ? `${s} segundos` : "unos segundos"}.`;
+        } else if (status === 403) {
+          this.terminar();
         } else if (status === 404) {
           this.errorLlamado = "No pudimos avisar desde esta mesa. Hágale una seña a alguien del equipo.";
         } else {
@@ -161,14 +181,19 @@ export const useMesaVivaStore = defineStore("mesaViva", {
       if (!encendido || !mesaCodigo || document.hidden) return;
       const esta = vuelta;
       try {
-        const { activo = false, habilitado = false } = await conLimite(estadoPedidoDirecto(mesaCodigo), ESPERA_CONSULTA_MS);
+        const deLaMesa = useCarritoMesaStore();
+        const { activo = false, habilitado = false, carrito = null } = await conLimite(
+          estadoPedidoDirecto(mesaCodigo, deLaMesa.datos?.version), ESPERA_CONSULTA_MS);
         if (esta !== vuelta) return; // la pregunta más nueva programa lo suyo
         this.directo = { activo: !!activo, habilitado: !!activo && !!habilitado, sabido: true };
+        deLaMesa.recibir(this.directo.habilitado, carrito);
       } catch (e) {
         if (esta !== vuelta) return;
-        // 404: la mesa ya no existe. Con la red caída se conserva lo sabido.
-        if (e.response?.status === 404) this.directo = { activo: false, habilitado: false, sabido: true };
-        else this.directoSinRespuesta = true;
+        // La mesa ya no existe, o el pase se venció. Con la red caída se
+        // conserva lo sabido.
+        if (e.response?.status === 404) return this.terminar("desconocida");
+        if (e.response?.data?.codigo === "visita_terminada") return this.terminar();
+        this.directoSinRespuesta = true;
       }
       clearTimeout(relojDirecto);
       if (encendido) relojDirecto = setTimeout(() => this.consultarDirecto(), esperaDirecto(this.directo));
@@ -177,6 +202,7 @@ export const useMesaVivaStore = defineStore("mesaViva", {
     /** El servidor rechazó el envío: la mesa se cerró. Se dice ya y se confirma. */
     darPorCerrada() {
       this.directo = { ...this.directo, habilitado: false };
+      useCarritoMesaStore().recibir(false);
       this.consultarDirecto();
     },
   },

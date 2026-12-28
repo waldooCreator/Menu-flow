@@ -29,6 +29,7 @@ from .novedades import (
     cambiar_observacion,
     quitar_item,
 )
+from .visita import liberar_a_mano, revertir_liberacion, visita_atendida
 
 
 class ValidarMesaView(APIView):
@@ -82,7 +83,7 @@ class SalonView(APIView):
 
         from .llamados import serializar_para_salon
         from .mesero_mesa import mesero_json
-        from .models import Llamado, Zona
+        from .models import Llamado, Visita, Zona
         from .pedido_directo import modo_encendido
 
         mesas = list(Mesa.objects.filter(activa=True).select_related("zona", "mesero"))
@@ -94,6 +95,12 @@ class SalonView(APIView):
             .select_related("destinatario").order_by("-creado")
         ):
             llamados[ll.mesa_id] = ll
+        # La visita en curso (SPEC-029): una mesa habilitada cuya visita se
+        # venció ya no recibe pedidos, y el salón tiene que decirlo.
+        con_visita = set(
+            Visita.objects.filter(cerrada_en__isnull=True, vence__gt=timezone.now())
+            .values_list("mesa_id", flat=True)
+        )
         # La cuenta abierta de cada mesa, para mostrar cuánto va sin entrar
         # (SPEC-013). Una sola consulta, no una por mesa.
         abiertas = {
@@ -132,7 +139,9 @@ class SalonView(APIView):
                 "llamado": serializar_para_salon(llamados[m.id]) if m.id in llamados else None,
                 # Quién la atiende y si el cliente puede pedir solo (SPEC-028).
                 "mesero": mesero_json(m.mesero),
-                "pedido_habilitado": m.pedido_habilitado,
+                "pedido_habilitado": m.pedido_habilitado and m.id in con_visita,
+                # Alguien escaneó: aunque la mesa esté libre hay algo que cerrar.
+                "visita_abierta": m.id in con_visita,
             }
 
         por_id = {m.id: mesa_json(m) for m in mesas}
@@ -179,7 +188,8 @@ class CambiarEstadoMesaView(APIView):
     Acepta cualquier estado válido y NO valida transiciones, a propósito: la
     regla de oro de SPEC-012 es que el mesero manda. Eso también es lo que
     hace trivial el "Revertir" de 5 segundos — es esta misma llamada con el
-    estado anterior.
+    estado anterior, y `revertir: true` para que además vuelva la visita con su
+    carrito (SPEC-029).
 
     Liberar una mesa con un pedido en cocina está permitido y **no toca el
     pedido**: son dos cosas independientes. El caso que lo justifica es el
@@ -189,10 +199,6 @@ class CambiarEstadoMesaView(APIView):
     permission_classes = [TienePermiso("servicio.salon.cambiar")]
 
     def post(self, request, codigo):
-        mesa = Mesa.objects.filter(codigo=codigo, activa=True).first()
-        if mesa is None:
-            return Response({"detalle": "Esa mesa no existe."}, status=404)
-
         estado = request.data.get("estado")
         validos = [c for c, _ in Mesa.ESTADOS]
         if estado not in validos:
@@ -201,7 +207,16 @@ class CambiarEstadoMesaView(APIView):
                 status=400,
             )
 
-        mesa.cambiar_estado(estado)
+        with transaction.atomic():
+            mesa = Mesa.objects.select_for_update().filter(codigo=codigo, activa=True).first()
+            if mesa is None:
+                return Response({"detalle": "Esa mesa no existe."}, status=404)
+            if estado == Mesa.LIBRE:
+                liberar_a_mano(mesa)
+            else:
+                mesa.cambiar_estado(estado)
+                if request.data.get("revertir") is True:
+                    revertir_liberacion(mesa)
 
         # Se avisa, no se impide: el mesero decide igual.
         pedidos_en_curso = mesa.pedidos.exclude(
@@ -495,6 +510,8 @@ class ConfirmarPedidoView(APIView):
                     es_domicilio=es_domicilio,
                     comentario=resuelto["comentario"],
                 )
+                if mesa is not None:
+                    visita_atendida(mesa)
         except IntegrityError:
             # Último respaldo para el domicilio simultáneo, que no tiene mesa
             # que bloquear: el `unique` de codigo_qr lo frena en la base. Sin
