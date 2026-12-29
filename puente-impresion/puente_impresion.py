@@ -20,6 +20,7 @@ Uso:  python puente_impresion.py            conectar (la primera vez) e imprimir
 import argparse
 import base64
 import getpass
+import hashlib
 import ipaddress
 import json
 import logging
@@ -126,12 +127,27 @@ class Configuracion:
             json.dump(datos, archivo, ensure_ascii=False, indent=1)
         os.replace(temporal, self.carpeta / nombre)
 
+    @property
+    def huella(self):
+        """
+        De la última clave que tuvo, aunque ya no la tenga. No sirve para entrar:
+        es para que MenúFlow reconozca a este computador al conectarlo otra vez,
+        en vez de ponerlo dos veces y dejar las impresoras en el de antes.
+        """
+        token = self.datos.get("token")
+        return hashlib.sha256(token.encode()).hexdigest() if token else self.datos.get("huella", "")
+
     def guardar(self, **cambios):
         self.datos.update(cambios)
         self._escribir("config.json", self.datos)
 
     def olvidar_token(self):
-        self.datos.pop("token", None)
+        self.datos["huella"] = self.huella
+        propio = self.datos.pop("token", None)
+        # Si mientras tanto conectaron este computador otra vez, la clave nueva
+        # la escribió otro: esa no se toca.
+        if self._leer("config.json", {}).get("token") not in (None, propio):
+            return
         self._escribir("config.json", self.datos)
 
     def ya_impreso(self, clave):
@@ -213,12 +229,30 @@ def direcciones_posibles(texto):
     return [f"http://{sitio}", f"https://{sitio}"]
 
 
+def certificados():
+    """
+    Las autoridades en las que se confía. Windows trae pocas y baja las demás
+    cuando el navegador las pide, no cuando las pide Python: en un computador
+    recién instalado MenúFlow abría en Chrome y aquí no. El programa de Windows
+    trae la lista completa (`certifi`); se suma a la del sistema, que puede
+    tener la del antivirus.
+    """
+    contexto = ssl.create_default_context()
+    try:
+        import certifi
+
+        contexto.load_verify_locations(certifi.where())
+    except (ImportError, OSError):
+        pass
+    return contexto
+
+
 class Servidor:
     def __init__(self, direccion, token=None):
         self.direccion = direccion.rstrip("/")
         self.token = token
         self._abrir = urllib.request.build_opener(
-            _SinRedirecciones, urllib.request.HTTPSHandler(context=ssl.create_default_context())).open
+            _SinRedirecciones, urllib.request.HTTPSHandler(context=certificados())).open
 
     def enviar(self, ruta, datos=None):
         cabeceras = {
@@ -244,7 +278,11 @@ class Servidor:
         except ValueError:
             raise SinServidor("Esa dirección respondió, pero no es MenúFlow") from None
         except (OSError, urllib.error.URLError) as e:
-            raise SinServidor(str(getattr(e, "reason", e))) from None
+            motivo = getattr(e, "reason", e)
+            if isinstance(motivo, ssl.SSLCertVerificationError):
+                raise SinServidor(
+                    "este computador no confía en su certificado: revise que la fecha y la hora estén bien") from None
+            raise SinServidor(str(motivo)) from None
 
     @staticmethod
     def _detalle(error):
@@ -680,6 +718,7 @@ class Puente:
         self.buscar = buscar
         self.servidor = Servidor(config.datos["servidor"], config.datos["token"])
         self.fin = threading.Event()
+        self.conectado = None  # lo muestra el ícono de Windows
         self._en_curso = set()
         self._candado = threading.Lock()
 
@@ -769,13 +808,13 @@ class Puente:
     def trabajar(self):
         """Hasta que lo cierren, o hasta que quiten este computador de Ajustes."""
         threading.Thread(target=self._saludar_siempre, daemon=True).start()
-        espera, conectado, rechazos = CADA_PREGUNTA, None, 0
+        espera, rechazos = CADA_PREGUNTA, 0
         while not self.fin.is_set():
             try:
                 trabajos = self.servidor.enviar("tomar/")
-                if conectado is not True:
+                if self.conectado is not True:
                     log.info("Conectado a %s. Listo para imprimir.", self.servidor.direccion)
-                conectado, rechazos, espera = True, 0, CADA_PREGUNTA
+                self.conectado, rechazos, espera = True, 0, CADA_PREGUNTA
                 por_impresora = {}
                 for trabajo in trabajos or []:
                     por_impresora.setdefault(trabajo["impresora"]["id"], []).append(trabajo)
@@ -791,9 +830,9 @@ class Puente:
                     self.fin.set()
                     return SALIDA_SIN_VINCULAR
             except (SinServidor, Rechazo) as e:
-                if conectado is not False:
+                if self.conectado is not False:
                     log.warning("Sin conexión con MenúFlow (%s). Se sigue intentando.", e)
-                conectado, espera = False, min(ESPERA_MAXIMA, espera * 2)
+                self.conectado, espera = False, min(ESPERA_MAXIMA, espera * 2)
             except Exception:
                 log.exception("Falla inesperada; se sigue intentando")
                 espera = min(ESPERA_MAXIMA, espera * 2)
@@ -828,6 +867,7 @@ def conectar(config, servidor, codigo, nombre):
     datos = {
         "codigo": codigo, "nombre": nombre,
         "sistema": f"{'macOS' if sys.platform == 'darwin' else platform.system()} {platform.release()}",
+        "anterior": config.huella,
     }
     problema = None
     for direccion in posibles:

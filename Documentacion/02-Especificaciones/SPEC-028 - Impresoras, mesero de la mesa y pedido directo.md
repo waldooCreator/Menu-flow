@@ -2,7 +2,7 @@
 tipo: spec
 id: SPEC-028
 estado: implementada
-actualizado: 2026-12-26
+actualizado: 2026-12-28
 tags: [impresoras, comandas, llamado, mesero, salon, pedido-directo, push]
 ---
 
@@ -177,8 +177,27 @@ Reimpresión: siempre marcada «Copia».
   `POST /api/puente/latido/ {impresoras_vistas}`; `POST /api/puente/tomar/` →
   `[{id, impresora: {...}, datos: base64}]`; `POST /api/puente/trabajos/<id>/resultado/
   {ok, error}`. Cabecera `Authorization: Puente <token>` (el token se guarda con hash).
+- `POST /api/puente/vincular/` acepta `anterior` (el token que ese computador tiene): se renueva el
+  mismo en vez de quedar dos veces. `GET /api/impresion/puentes/` agrega `vinculado_en`.
+- `GET /api/impresion/programa/?sistema=windows&codigo=482913` → el `.exe`; sin esos datos, el `.zip`.
 - Estación solo papel (`usa_pantalla: false`): su comanda no sale en el tablero ni bloquea
   entregar el pedido. **Si su impresión falla o no hay puente, vuelve a salir en pantalla.**
+
+## El programa de Windows en un solo archivo (2026-12-28)
+
+El autor pidió que en el restaurante baste con un doble clic, sin instalar Python.
+
+- Un `.exe` de 32 bits (sirve en Windows 10 y 11, también en cajas viejas). El archivo descargado lleva
+  en el **nombre** la dirección y el número: al abrirlo se conecta sin preguntar nada.
+- Se copia a la carpeta del usuario y se abre al iniciar sesión. No pide permiso de administrador.
+- Ícono junto al reloj: verde conectado, gris sin conexión. Desde ahí se abre MenúFlow o se quita.
+- Si el número venció sale una ventana que lo pide. Descargarlo otra vez actualiza el que había, sin
+  duplicar el computador ni perder sus impresoras.
+- Lo arma y lo prueba GitHub en un Windows de verdad (`.github/workflows/programa-windows.yml`), con
+  impresoras falsas y una impresora instalada en Windows. **Al desplegar hay que copiar el `.exe` a
+  `puente-impresion/`**; si falta, se entrega el `.zip` de siempre.
+- **Pendiente:** firma digital (paga). Sin ella Windows muestra un aviso la primera vez y algún antivirus
+  puede desconfiar. Falta probarlo con una impresora real.
 
 ## Sonido en cocina (2026-12-26)
 

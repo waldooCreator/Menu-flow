@@ -286,7 +286,9 @@ def vaciar(visita, pedido, pase, renglones):
     enviado = {}
     for r in renglones:
         enviado.setdefault(r.pase_id, []).append({"plato": r.plato_id, "cantidad": r.cantidad})
-    RenglonCarrito.objects.filter(pase__visita=visita).delete()
+    # Los que quitó otra persona se quedan: su dueño quizás no ha mirado el
+    # celular, y tiene que saber que eso no fue y poder pedirlo después.
+    renglones_de(visita).delete()
     # Uno por uno a propósito: son los de una mesa, y cada cual lleva lo suyo.
     PaseMesa.objects.filter(visita=visita).exclude(id__in=enviado).exclude(enviado=[]).update(enviado=[])
     for pase_id, suyo in enviado.items():

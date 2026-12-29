@@ -166,12 +166,33 @@ class PaseDeLaVisita(Base029):
         estado("libre")
         estado("ocupada")
         self.rechazado(c.ver(), 403, "visita_terminada")
-        Visita.objects.update(cerrada_en=timezone.now() - timedelta(minutes=2))
+        Visita.objects.update(cerrada_en=timezone.now() - timedelta(minutes=11))
         estado("ocupada", revertir=True)
         self.rechazado(c.ver(), 403, "visita_terminada")
         c.escanear()
         cerrar_cuenta(Cuenta.objects.get(estado=Cuenta.ABIERTA), self.cajero, self.efectivo.id)
         estado("ocupada", revertir=True)
+        self.rechazado(c.ver(), 403, "visita_terminada")
+
+    def test_deshacer_un_apartar_no_saca_a_nadie(self):
+        def estado(valor, **extra):
+            return self.api(self.mesero).post("/api/mesas/M1/estado/", {"estado": valor, **extra}, format="json")
+        self.habilitar()
+        c = Celular(self.m1)
+        c.agregar(self.uno())
+        estado("apartada")
+        self.assertEqual(estado("libre", revertir=True).json()["estado"], "libre")
+        self.assertEqual(len(c.ver().json()["carrito"]["renglones"]), 1)
+        self.assertTrue(self.salon()["pedido_habilitado"])
+
+    def test_liberada_y_despues_cobrada_no_se_reabre(self):
+        self.habilitar()
+        c = Celular(self.m1)
+        self.enviar(celular=c)
+        self.api(self.mesero).post("/api/mesas/M1/estado/", {"estado": "libre"})
+        cerrar_cuenta(Cuenta.objects.get(estado=Cuenta.ABIERTA), self.cajero, self.efectivo.id)
+        r = self.api(self.mesero).post("/api/mesas/M1/estado/", {"estado": "ocupada", "revertir": True}, format="json")
+        self.assertIs(r.json()["visita_revertida"], False)
         self.rechazado(c.ver(), 403, "visita_terminada")
 
     def test_vence_con_el_tiempo_y_la_mesa_deja_de_estar_habilitada(self):
@@ -367,6 +388,16 @@ class CarritoDeLaMesa(Base029):
         self.luis.agregar(self.uno())
         self.luis.enviar()
         self.assertEqual(self.ver(self.ana)["ultimo_envio"]["mio"], [], "en este no iba nada de Ana")
+
+    def test_lo_que_quitaron_se_sigue_sabiendo_despues_de_enviar(self):
+        self.ana.agregar(self.uno() + self.uno(self.jugo))
+        renglon = next(r for r in self.ver(self.luis)["renglones"] if r["plato"] == self.arroz.id)["id"]
+        self.luis.carrito("carrito/quitar", renglon=renglon)
+        self.assertEqual(self.luis.enviar().status_code, 201)
+        visto = self.ver(self.ana)
+        self.assertEqual([q["nombre"] for q in visto["quitados"]], [self.arroz.nombre])
+        self.assertEqual(visto["ultimo_envio"]["mio"], [{"plato": self.jugo.id, "cantidad": 1}])
+        self.assertEqual(len(self.ana.carrito("carrito/devolver", renglon=renglon).json()["renglones"]), 1)
 
     def test_el_comentario_de_quien_quedo_sin_platos_no_va(self):
         self.ana.agregar(self.uno(), comentario="Alérgica al maní")

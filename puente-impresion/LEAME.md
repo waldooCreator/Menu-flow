@@ -9,15 +9,24 @@ que esté en la misma red (wifi o cable) que las impresoras. Con uno basta.
 
 ## Instalarlo en Windows
 
-1. Instale **Python** desde <https://www.python.org/downloads/>. Siguiente,
-   siguiente, listo.
-2. Descomprima esta carpeta y haga doble clic en **instalar-windows.bat**.
-   Si Windows pregunta, toque «Más información» y «Ejecutar de todas formas».
-3. En MenúFlow entre a **Ajustes › Impresoras** y toque **Conectar un
-   computador**. Sale un número de seis cifras.
-4. Escriba ese número en la ventana negra.
+1. En ese computador entre a MenúFlow, **Ajustes › Impresoras**, y toque
+   **Conectar un computador**.
+2. Toque **Descargar para Windows** y dele doble clic al archivo.
 
-Queda listo y se abre solo cada vez que prenda el computador.
+Eso es todo: queda conectado y se abre solo cada vez que prenda el computador.
+Junto al reloj queda un ícono verde; gris quiere decir que no hay conexión. En
+Windows 11 suele quedar guardado en la flechita **^**.
+
+Si Windows muestra un aviso azul, toque «Más información» y «Ejecutar de todas
+formas». Si pide un número, es el que sale en esa misma pantalla.
+
+Para quitarlo: clic derecho en el ícono, **Quitar el programa de este
+computador**.
+
+### Si no se puede usar ese archivo
+
+Con Python (<https://www.python.org/downloads/>) instalado, descomprima esta
+carpeta, haga doble clic en **instalar-windows.bat** y escriba el número.
 
 ## Instalarlo en Linux
 

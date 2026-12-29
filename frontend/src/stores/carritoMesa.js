@@ -31,6 +31,15 @@ let enVuelo = null; // { platos: { [plato]: valor | undefined }, comentario? } �
 // palabra a medio escribir parecería un cambio que nunca acaba de subir.
 const valorDe = (r) => JSON.stringify([r.cantidad, r.observaciones, r.nota.trim()]);
 
+/** Qué decirle a quien no envió. Vacío: todo lo suyo fue tal cual y no tiene que hacer nada. */
+export function detalleDelEnvio({ sinIndicar, quitados, pendientes }) {
+  return [
+    sinIndicar.length && `A cocina no alcanzó a llegar esto: ${sinIndicar.join("; ")}. Dígaselo ya a su mesero.`,
+    quitados.length && `No fue en el pedido: ${quitados.join(", ")}.`,
+    pendientes.length && `No alcanzó a ir: ${pendientes.join(", ")}. Quedó en el carrito para otro pedido.`,
+  ].filter(Boolean);
+}
+
 export const useCarritoMesaStore = defineStore("carritoMesa", {
   state: () => ({
     // La mesa comparte carrito: el modo está encendido y la habilitaron.
@@ -43,8 +52,9 @@ export const useCarritoMesaStore = defineStore("carritoMesa", {
     error: "", // el servidor no aceptó un cambio
     imposibles: {}, // { [plato]: valor } — lo borraron de la carta: no se insiste
     envioVisto: null, // el último pedido de la mesa que esta página ya conoce
-    // Otra persona envió el de todos: { pedido, quien, iba, pendientes }. `iba`: si
-    // llevaba algo mío. `pendientes`: lo mío que no alcanzó a subir y no fue.
+    // Otra persona envió el de todos: { pedido, quien, iba, pendientes, sinIndicar,
+    // quitados }. `iba`: si llevaba algo mío. Lo demás es lo mío que NO fue como yo
+    // creía; lo cuenta `detalleDelEnvio`.
     avisoEnvio: null,
     avisosVistos: [], // «le quitaron X» que ya leyó
   }),
@@ -172,12 +182,33 @@ export const useCarritoMesaStore = defineStore("carritoMesa", {
       // Al entrar no se sabe nada de antes: lo que ya había pasado no es noticia,
       // salvo que esta página tuviera cosas suyas en el carrito y se recargara.
       const importa = nuevo && (!primera || Object.keys(this.base).length > 0);
+      const sinIndicar = importa ? this.indicacionesSinSubir(envio.mio) : [];
       if (importa) this.descontar(envio.mio);
       this.mezclarLoMio(datos);
-      if (importa) this.contarEnvio(envio);
+      if (importa) this.contarEnvio(envio, sinIndicar);
       if (envio) this.envioVisto = envio.pedido;
       useCarritoStore().guardar();
       this.programar();
+    },
+
+    /**
+     * De lo mío que se envió, lo que estaba escribiendo y no había subido: el plato
+     * fue, pero sin esa indicación. Puede ser una alergia.
+     */
+    indicacionesSinSubir(enviado) {
+      const carrito = useCarritoStore();
+      const faltan = [];
+      for (const { plato } of enviado) {
+        const item = carrito.items.find((i) => i.plato.id === plato);
+        const sabido = JSON.parse(this.base[plato] ?? "null");
+        const [, ...ahora] = item ? JSON.parse(valorDe(item)) : [];
+        if (item && JSON.stringify(ahora) !== JSON.stringify(sabido?.slice(1) ?? [[], ""])) {
+          faltan.push(`${item.plato.nombre}: ${[...item.observaciones, item.nota.trim()].filter(Boolean).join(", ") || "sin indicaciones"}`);
+        }
+      }
+      const comentario = carrito.comentario.trim();
+      if (enviado.length && comentario && comentario !== this.baseComentario) faltan.push(`«${comentario}»`);
+      return faltan;
     },
 
     /**
@@ -228,10 +259,19 @@ export const useCarritoMesaStore = defineStore("carritoMesa", {
       const escrito = carrito.comentario.trim();
       if (escrito === this.baseComentario && escrito === (enVuelo?.comentario ?? escrito)) carrito.comentario = comentario;
       this.baseComentario = comentario;
+
+      // Lo que el servidor ya tiene igual a lo que se le mandó deja de estar en
+      // camino, aunque la respuesta de esa subida se haya perdido.
+      if (enVuelo) {
+        for (const plato of Object.keys(enVuelo.platos)) {
+          if (base[plato] === enVuelo.platos[plato]) delete enVuelo.platos[plato];
+        }
+        if (enVuelo.comentario === comentario) delete enVuelo.comentario;
+      }
     },
 
     /** Alguien envió. A los demás hay que decirles que no lo hagan otra vez. */
-    contarEnvio(envio) {
+    contarEnvio(envio, sinIndicar) {
       const carrito = useCarritoStore();
       const mio = envio.comensal === this.yo;
       // El mío quedó sin respuesta. Si este es el mío, sí había llegado; si es de
@@ -243,6 +283,8 @@ export const useCarritoMesaStore = defineStore("carritoMesa", {
         quien: this.nombreDe(envio.comensal),
         iba: envio.mio.length > 0,
         pendientes: carrito.items.map((i) => `${i.cantidad} × ${i.plato.nombre}`),
+        sinIndicar,
+        quitados: this.meQuitaron.map((q) => `${q.nombre} (${this.nombreDe(q.por)} se lo quitó)`),
       };
     },
 

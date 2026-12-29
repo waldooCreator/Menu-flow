@@ -32,7 +32,7 @@ tags: [qr, mesa, seguridad, pedido-directo, carrito, cliente]
 - Escanear otra vez en la misma visita conserva el pase: no se pierde lo agregado.
 - Si se van sin pedir, la mesa sigue libre pero sus celulares siguen adentro: en Salón sale «Hay
   celulares conectados con el QR de esta mesa» con el botón «Ya se fueron».
-- «Deshacer» tras liberar por error (hasta 1 minuto) devuelve la visita con su carrito, el mesero y
+- «Deshacer» tras liberar por error (hasta 10 minutos) devuelve la visita con su carrito, el mesero y
   el permiso. Una visita cobrada no se reabre.
 - El tiempo cuenta otra vez cuando llega alguien nuevo a una mesa sin habilitar o cuando un mesero
   les toma un pedido. Regenerar el QR de una mesa saca a quienes entraron con el anterior.

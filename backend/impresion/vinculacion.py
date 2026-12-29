@@ -55,13 +55,15 @@ def _gastar(codigo):
         return False
 
 
-def vincular(codigo, nombre, sistema=""):
+def vincular(codigo, nombre, sistema="", anterior=""):
     """
     Devuelve el token. Es la única vez que existe completo de este lado.
 
     Reinstalar el programa en el mismo computador (mismo nombre, y el de antes
     apagado) renueva el que ya estaba en vez de crear otro: así conserva sus
-    impresoras y nadie tiene que volver a escogerlas.
+    impresoras y nadie tiene que volver a escogerlas. Con `anterior` (la huella
+    de la última clave que tuvo ese computador) se sabe que es el mismo sin
+    adivinar por el nombre, y aunque el programa de antes siga abierto.
     """
     codigo = "".join(c for c in str(codigo or "") if c.isdigit())
     if len(codigo) != 6 or not _gastar(codigo):
@@ -71,11 +73,13 @@ def vincular(codigo, nombre, sistema=""):
     sistema = " ".join(str(sistema or "").split())[:80]
 
     with transaction.atomic():
-        puente = next(
+        puente = next(iter(
+            Puente.objects.select_for_update().filter(token_hash=anterior)
+            if isinstance(anterior, str) and len(anterior) == 64 and anterior.isalnum() else ()), None) or next(
             (p for p in Puente.objects.select_for_update().filter(nombre=nombre) if not p.conectado),
             None) or Puente(nombre=nombre)
         puente.sistema = sistema
-        puente.visto_en = timezone.now()
+        puente.visto_en = puente.vinculado_en = timezone.now()
         token = puente.renovar_token()
         puente.save()
         # Las que quedaron sin computador porque se quitó el anterior. Solo si

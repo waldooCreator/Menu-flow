@@ -43,8 +43,9 @@ VIDA_GALLETA = timedelta(days=4)
 # Más celulares que estos en una misma visita no es una mesa: es alguien
 # pidiendo pases en bucle.
 MAX_PASES = 500
-# «Revertir» sale 5 segundos en el salón; aquí con holgura para la mala señal.
-TIEMPO_PARA_REVERTIR = timedelta(minutes=1)
+# «Deshacer» sale 5 segundos en el salón, pero espera mientras el mesero responde
+# qué hacer con el pedido que quedó en cocina.
+TIEMPO_PARA_REVERTIR = timedelta(minutes=10)
 # Lo que se pidió no hace falta en el carrito después de la visita.
 BORRAR_DESPUES_DE = timedelta(hours=24)
 
@@ -116,7 +117,8 @@ def liberar_a_mano(mesa):
 def revertir_liberacion(mesa):
     """
     «Revertir»: vuelven el mesero, el permiso y la visita, con su carrito y los
-    pases que ya tenían. Solo si se liberó a mano hace nada y nadie más llegó.
+    pases que ya tenían. Solo si se liberó a mano hace poco y nadie más llegó.
+    Devuelve si volvió.
     """
     ahora = timezone.now()
     ultima = mesa.visitas.order_by("-creada").first()
@@ -124,13 +126,14 @@ def revertir_liberacion(mesa):
         ultima is None or ultima.al_liberar is None or ultima.vence <= ahora
         or ultima.cerrada_en is None or ultima.cerrada_en < ahora - TIEMPO_PARA_REVERTIR
     ):
-        return
+        return False
     antes, ultima.cerrada_en, ultima.al_liberar = ultima.al_liberar, None, None
     ultima.save(update_fields=["cerrada_en", "al_liberar"])
     mesa.pedido_habilitado = antes["habilitada"]
     mesa.mesero = mesa.mesero or get_user_model().objects.filter(
         pk=antes["mesero"], is_active=True).first()
     mesa.save(update_fields=["pedido_habilitado", "mesero"])
+    return True
 
 
 def subir_version_por_plato(sender, instance, **kwargs):

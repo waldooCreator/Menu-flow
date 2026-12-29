@@ -7,6 +7,7 @@ La API de las impresoras (SPEC-028, A). Dos públicos distintos:
   trabajos de SUS impresoras y no sirve para nada más del sistema.
 """
 
+import re
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
@@ -14,7 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from django.conf import settings
 from django.db import transaction
-from django.http import HttpResponse
+from django.http import FileResponse, HttpResponse
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
@@ -196,6 +197,10 @@ def _entero(valor):
 ARCHIVOS_DEL_PROGRAMA = (
     "puente_impresion.py", "LEAME.md", "instalar-windows.bat", "instalar-linux.sh",
 )
+# El de Windows, en un solo archivo. No está en el repositorio: lo arma y lo
+# prueba GitHub (`.github/workflows/programa-windows.yml`) y se copia a la
+# misma carpeta al instalar MenúFlow.
+PROGRAMA_WINDOWS = "MenuFlow-Impresion.exe"
 
 
 class ProgramaView(APIView):
@@ -204,6 +209,10 @@ class ProgramaView(APIView):
 
     Lleva además `servidor.txt` con la dirección de este sitio: así el
     programa la propone y no hay que dictarla ni escribirla.
+
+    `?sistema=windows&codigo=482913` → un solo .exe, que lleva la dirección y
+    el número en el nombre: se le da doble clic y queda conectado. Sin ese
+    archivo en el servidor se entrega el .zip, que también sirve en Windows.
     """
 
     permission_classes = [TienePermiso(PERMISO)]
@@ -214,6 +223,14 @@ class ProgramaView(APIView):
             return _error(
                 "El programa de impresión no está en este servidor. "
                 "Pídaselo a quien le instaló MenúFlow.", 404)
+        if request.query_params.get("sistema") == "windows" and (carpeta / PROGRAMA_WINDOWS).is_file():
+            codigo = request.query_params.get("codigo", "")
+            # En un nombre de archivo Windows no deja usar los dos puntos del puerto.
+            sitio = request.get_host().replace(":", "~")
+            nombre = f"MenuFlow-Impresion_{codigo if re.fullmatch('[0-9]{6}', codigo) else ''}_{sitio}.exe"
+            return FileResponse(
+                (carpeta / PROGRAMA_WINDOWS).open("rb"), as_attachment=True, filename=nombre,
+                content_type="application/vnd.microsoft.portable-executable")
         archivo = BytesIO()
         with ZipFile(archivo, "w", ZIP_DEFLATED) as zip_:
             for nombre in ARCHIVOS_DEL_PROGRAMA:
@@ -308,7 +325,8 @@ class VincularView(APIView):
     def post(self, request):
         try:
             token = vincular(
-                request.data.get("codigo"), request.data.get("nombre"), request.data.get("sistema"))
+                request.data.get("codigo"), request.data.get("nombre"), request.data.get("sistema"),
+                request.data.get("anterior"))
         except CodigoInvalido as e:
             return _error(str(e), 400)
         return Response({"token": token}, status=201)

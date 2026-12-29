@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Impresoras falsas</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#dfe3df;color:#1a1d1a;font:16px/1.45 "Sofia Sans",system-ui,sans-serif}
+header{padding:22px 24px 6px}h1{margin:0;font-size:26px}header p{margin:4px 0 0;max-width:70ch}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:22px;padding:18px 24px 40px;align-items:start}
+.i{background:#2a2f2c;color:#fff;border-radius:18px;padding:16px 16px 10px;position:relative;z-index:1}
+.i h2{margin:0;font-size:22px;display:flex;justify-content:space-between;gap:10px;align-items:center}.i code{font-size:17px;background:#3d443f;padding:3px 9px;border-radius:8px;user-select:all}
+.b{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 6px}button{min-height:44px;border:0;border-radius:11px;padding:0 13px;font:600 15px inherit;cursor:pointer;background:#48504b;color:#fff}
+button[aria-pressed=true]{background:#8ce0a4;color:#0d2415}button.m[aria-pressed=true]{background:#ffb3a7;color:#4a0d04}
+.s{height:9px;background:#111;border-radius:9px;margin-top:10px}
+.p{background:#fff;margin:0 16px 14px;padding:16px 10px 20px;box-shadow:0 5px 14px #0003;container-type:inline-size;font:14px/1.35 ui-monospace,"DejaVu Sans Mono",monospace}
+.p.n{animation:sale .7s ease-out}@keyframes sale{from{transform:translateY(-40px);opacity:0}}
+.p small{display:block;font:13px system-ui;color:#5c635e;margin-bottom:8px}.r{white-space:pre;min-height:1.35em;width:48ch;font-size:min(14px,calc(100cqw / 29.2))}.r.c{text-align:center}
+.v{margin:16px;color:#4d544f}.pie{display:flex;justify-content:flex-end;margin:0 16px}.pie button{background:none;color:#22402f;text-decoration:underline}
+@media(prefers-reduced-motion:reduce){.p.n{animation:none}}
+</style></head><body>
+<header><h1>Impresoras falsas</h1><p>Aquí sale cada papel que MenúFlow manda a imprimir. En MenúFlow agréguelas a mano con la dirección de cada una.</p></header>
+<main id="m"></main>
+<script>
+const E=[['lista','Lista'],['sin_papel','Sin papel'],['tapa_abierta','Tapa abierta'],['apagada','Apagada']],vistos={};let antes='';
+const nodo=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
+const mandar=(impresora,estado)=>fetch('/estado',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({impresora,estado})}).then(ver);
+function papel(i,p){const d=nodo('div','p'+(vistos[i]!=null&&p.id>vistos[i]?' n':''));d.append(nodo('small','',`Papel ${p.id} · ${p.hora}`));
+ for(const r of p.renglones){const l=nodo('div','r'+(r[0]?.c?' c':''));for(const s of r){const e=nodo('span','',s.t);if(s.n)e.style.fontWeight=700;if(s.g===0x11)e.style.fontSize='2em';if(s.g===1){e.style.cssText+=';display:inline-block;transform:scaleY(1.5);margin:.3em 0'}l.append(e)}d.append(l)}return d}
+async function ver(){let t;try{t=await(await fetch('/estado')).text()}catch{return}if(t===antes)return;antes=t;const m=document.getElementById('m'),f=document.createDocumentFragment();
+ for(const i of JSON.parse(t)){const s=nodo('section'),c=nodo('div','i'),h=nodo('h2','',i.nombre);h.append(nodo('code','',i.direccion));c.append(h);const b=nodo('div','b');
+  for(const[v,n]of E){const x=nodo('button',v==='lista'?'':'m',n);x.setAttribute('aria-pressed',i.estado===v);x.onclick=()=>mandar(i.nombre,v);b.append(x)}
+  c.append(b,nodo('div','s'));s.append(c);if(!i.papeles.length)s.append(nodo('p','v','Todavía no ha salido ningún papel.'));
+  for(const p of i.papeles)s.append(papel(i.nombre,p));if(i.papeles.length){const q=nodo('div','pie'),x=nodo('button','','Botar estos papeles');x.onclick=()=>mandar(i.nombre,'borrar');q.append(x);s.append(q)}
+  vistos[i.nombre]=i.papeles[0]?.id??0;f.append(s)}m.replaceChildren(f)}
+ver();setInterval(ver,1000);
+</script></body></html>

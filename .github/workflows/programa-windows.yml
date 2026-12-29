@@ -1,0 +1,82 @@
+name: Programa de impresión para Windows
+# Arma el .exe que descarga el restaurante (SPEC-028, A6) y lo prueba en un
+# Windows de verdad, contra MenúFlow y unas impresoras falsas.
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["puente-impresion/**", "backend/impresion/**", "pruebas/programa-windows/**", "pruebas/impresoras-falsas/**", ".github/workflows/programa-windows.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  armar-y-probar:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+      DB_NAME: menuflow
+      DB_USER: postgres
+      DB_PASSWORD: root
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      PUENTE_IMPRESION_DIR: ${{ github.workspace }}\puente-impresion
+    steps:
+      - uses: actions/checkout@v4
+
+      # De 32 bits a propósito: así sirve también en los computadores viejos que
+      # se usan de caja, y en los de 64 corre igual.
+      - uses: actions/setup-python@v5
+        id: py32
+        with: { python-version: "3.12", architecture: x86 }
+      - name: Armar
+        run: |
+          & "${{ steps.py32.outputs.python-path }}" -m pip install --quiet pyinstaller==6.11.1 pystray==0.19.5 Pillow==11.0.0 certifi==2025.10.5
+          & "${{ steps.py32.outputs.python-path }}" puente-impresion\armar_windows.py armado
+          Copy-Item armado\MenuFlow-Impresion.exe puente-impresion\
+          Get-FileHash armado\MenuFlow-Impresion.exe | Format-List
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", architecture: x64 }
+      - name: MenúFlow, impresoras falsas y una impresora de Windows
+        run: |
+          python -m pip install --quiet -r backend\requirements.txt
+          Get-Service postgresql* | Set-Service -StartupType Manual -PassThru | Start-Service
+          $env:PGPASSWORD = "root"
+          & "$env:PGBIN\createdb.exe" -U postgres -h 127.0.0.1 menuflow
+          # El servidor es de Linux; aquí solo hace falta para que el programa tenga
+          # con quién hablar. Este módulo no existe en Windows y lo usan los modelos 3D.
+          New-Item -ItemType Directory -Force relleno | Out-Null
+          Set-Content relleno\fcntl.py "LOCK_EX, LOCK_SH, LOCK_NB, LOCK_UN = 2, 1, 4, 8`ndef flock(*_): pass`ndef lockf(*_): pass"
+          Add-Content $env:GITHUB_ENV "PYTHONPATH=$pwd\relleno"
+          $env:PYTHONPATH = "$pwd\relleno"
+          Push-Location backend
+          python manage.py migrate --verbosity 0
+          python manage.py shell -c "from django.contrib.auth.models import User; from nucleo.pruebas import con_rol; con_rol(User.objects.create_user('jefe', password='prueba-de-windows'), 'admin')"
+          Pop-Location
+          Start-Service Spooler
+          New-Item -ItemType Directory -Force C:\papeles | Out-Null
+          Add-PrinterDriver -Name "Generic / Text Only"
+          Add-PrinterPort -Name "C:\papeles\usb.prn"
+          Add-Printer -Name "Tiquetes USB" -DriverName "Generic / Text Only" -PortName "C:\papeles\usb.prn"
+          Get-Printer | Format-Table Name, DriverName, PortName
+
+      - name: Probar
+        shell: pwsh
+        run: |
+          $m = Start-Process python -ArgumentList "manage.py","runserver","--noreload","127.0.0.1:8001" -WorkingDirectory backend -PassThru -RedirectStandardError menuflow.log
+          $f = Start-Process python -ArgumentList "pruebas\impresoras-falsas\impresoras_falsas.py" -PassThru
+          for ($i = 0; $i -lt 40; $i++) { try { Invoke-WebRequest http://127.0.0.1:8001/api/configuracion/publica/ -UseBasicParsing | Out-Null; break } catch { Start-Sleep 1 } }
+          New-Item -ItemType Directory -Force fotos | Out-Null
+          python -u pruebas\programa-windows\probar.py armado\MenuFlow-Impresion.exe fotos 2>&1 | Tee-Object fotos\registro.txt
+          $salida = $LASTEXITCODE
+          if ($salida) { Get-Content menuflow.log -Tail 40 }
+          Stop-Process -Id $m.Id, $f.Id -Force -ErrorAction SilentlyContinue  # abiertos, dejaban la corrida sin terminar
+          exit $salida
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: fotos, path: fotos, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: MenuFlow-Impresion, path: armado/MenuFlow-Impresion.exe, if-no-files-found: error }

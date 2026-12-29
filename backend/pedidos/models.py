@@ -129,6 +129,9 @@ class Mesa(models.Model):
         self.pedido_habilitado = False
         self.save(update_fields=["mesero", "pedido_habilitado"])
         self.visitas.filter(cerrada_en__isnull=True).update(cerrada_en=timezone.now())
+        # Y ninguna de antes se puede reabrir con «Deshacer»: si la habían
+        # liberado por error y después se cobró, ya no hay a qué volver.
+        self.visitas.filter(al_liberar__isnull=False).update(al_liberar=None)
 
     def cerrar_llamados(self, por=None, **filtros):
         """

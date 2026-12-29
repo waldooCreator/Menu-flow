@@ -18,7 +18,7 @@
  */
 import { ref, computed, nextTick, onMounted, onUnmounted, useTemplateRef, watch } from "vue";
 import { MAX_OBSERVACION, useCarritoStore } from "../stores/carrito";
-import { useCarritoMesaStore } from "../stores/carritoMesa";
+import { detalleDelEnvio, useCarritoMesaStore } from "../stores/carritoMesa";
 import { useMesaVivaStore } from "../stores/mesaViva";
 import { firmarPedido } from "../api/pedidos";
 import { conLimite } from "../lib/conLimite";
@@ -592,9 +592,8 @@ const titulo = computed(() => {
           {{ enCocina.quien ? `${enCocina.quien} ya envió el pedido de todos` : "El pedido de la mesa ya está en cocina" }}
         </h3>
         <p v-if="enCocina.quien" class="mx-auto mt-2.5 max-w-80 text-[1rem] leading-snug text-(--texto-2)">
-          <template v-if="enCocina.pendientes.length">
-            Esto no alcanzó a ir: <strong class="font-semibold text-tinta">{{ enCocina.pendientes.join(", ") }}</strong>.
-            Quedó en el carrito para enviarlo en otro pedido.
+          <template v-if="detalleDelEnvio(enCocina).length">
+            <strong v-for="frase in detalleDelEnvio(enCocina)" :key="frase" class="mt-2 block font-semibold text-tinta first:mt-0">{{ frase }}</strong>
           </template>
           <template v-else>
             <template v-if="enCocina.iba">Lo suyo también va. </template><strong class="font-semibold text-tinta">Usted no tiene que enviar nada.</strong>

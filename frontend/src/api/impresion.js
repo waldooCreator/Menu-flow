@@ -91,17 +91,20 @@ export function imprimir(papel, id, extra = {}) {
 }
 
 /**
- * El programa que imprime, en un .zip. Se baja con la sesión puesta (un
- * enlace directo no la lleva) y se entrega como archivo.
+ * El programa que imprime. Para Windows es un solo .exe con el número puesto en
+ * el nombre: doble clic y queda. Para los demás, un .zip con instrucciones. Se
+ * baja con la sesión puesta (un enlace directo no la lleva).
  */
-export async function descargarPrograma() {
-  const { data } = await cliente.get("/impresion/programa/", { responseType: "blob" });
+export async function descargarPrograma({ windows = false, codigo = "" } = {}) {
+  const { data, headers } = await cliente.get("/impresion/programa/", {
+    responseType: "blob", params: windows ? { sistema: "windows", codigo } : {},
+  });
   const url = URL.createObjectURL(data);
   const enlace = document.createElement("a");
   enlace.href = url;
-  enlace.download = "menuflow-impresion.zip";
+  enlace.download = headers["content-disposition"]?.match(/filename="([^"]+)"/)?.[1] ?? "menuflow-impresion.zip";
   document.body.append(enlace);
   enlace.click();
   enlace.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

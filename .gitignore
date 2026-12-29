@@ -32,3 +32,7 @@ Thumbs.db
 # Copias del .env: llevan claves igual que el original
 .env.*
 !.env.example
+
+# El programa de Windows lo arma GitHub (.github/workflows/programa-windows.yml) y
+# se copia a esta carpeta al instalar MenúFlow
+puente-impresion/*.exe

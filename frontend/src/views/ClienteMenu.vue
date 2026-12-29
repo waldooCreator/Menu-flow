@@ -17,7 +17,7 @@ import { obtenerConfiguracionPublica } from "../api/configuracion";
 import { listarCategorias, listarPlatos, listarObservacionesRapidas } from "../api/menu";
 import { miVisita } from "../api/pedidos";
 import { useCarritoStore } from "../stores/carrito";
-import { useCarritoMesaStore } from "../stores/carritoMesa";
+import { detalleDelEnvio, useCarritoMesaStore } from "../stores/carritoMesa";
 import { useMesaVivaStore } from "../stores/mesaViva";
 import { aplicarTemaCliente, formatearMoneda } from "../lib/tema";
 import { useHeroParallax } from "../lib/useHeroParallax";
@@ -237,18 +237,19 @@ watch(() => carrito.ultimoPedido, (pedido) => {
 // que se cierre. Con el carrito abierto, los da el carrito.
 const hojaEncima = computed(() => !!platoAbierto.value || !!route.query.ver || avisoSinPase.value);
 
+let quitadosDichos = 0;
+
 // Otra persona envió el de todos.
 watch([() => deLaMesa.avisoEnvio, hojaEncima], ([aviso, tapado]) => {
   if (!aviso || tapado) return;
   explicado = false;
-  avisar(aviso.pendientes.length
-    ? `${aviso.quien} ya envió el pedido de todos, pero esto no alcanzó a ir: ${aviso.pendientes.join(", ")}. Quedó en «${nombrePedido.value}».`
-    : `${aviso.quien} ya envió el pedido de todos. Usted no tiene que enviar nada.`, 10000);
+  const detalle = detalleDelEnvio(aviso);
+  avisar(`${aviso.quien} ya envió el pedido de todos. ${detalle.join(" ") || "Usted no tiene que enviar nada."}`, detalle.length ? 20000 : 10000);
+  quitadosDichos = deLaMesa.meQuitaron.length; // ya va en este mismo aviso
   deLaMesa.avisoEnvio = null;
 });
 
 // Le quitaron algo: que no se entere al llegar la comida.
-let quitadosDichos = 0;
 watch([() => deLaMesa.meQuitaron.length, hojaEncima], ([cuantos, tapado]) => {
   if (carritoAbierto.value || cuantos < quitadosDichos) quitadosDichos = cuantos;
   if (tapado || cuantos <= quitadosDichos) return;

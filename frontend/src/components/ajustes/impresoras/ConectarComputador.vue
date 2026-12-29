@@ -4,6 +4,9 @@
  * número grande. No hay botón de «ya lo hice»: la pantalla pregunta cada
  * tres segundos y se da cuenta sola cuando el computador quedó conectado.
  *
+ * En Windows el programa descargado ya lleva el número puesto: basta con darle
+ * doble clic. El número a la vista queda por si lo pide.
+ *
  * El número vence a los 10 minutos; al vencer se ofrece otro, no un error.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
@@ -26,7 +29,7 @@ const ahora = ref(Date.now());
 const pidiendo = ref(true);
 const error = ref("");
 const nuevo = ref(null); // el computador que acaba de llegar
-const antes = new Map(props.conocidos.map((p) => [p.id, p.conectado]));
+const antes = new Map(props.conocidos.map((p) => [p.id, p]));
 
 const segundos = computed(() => Math.max(0, Math.ceil((vence.value - ahora.value) / 1000)));
 const vencido = computed(() => !!codigo.value && segundos.value === 0);
@@ -34,15 +37,23 @@ const reloj = computed(() => `${Math.floor(segundos.value / 60)}:${String(segund
 /** «482 913»: en dos grupos se dicta y se copia sin equivocarse. */
 const codigoPartido = computed(() => codigo.value.replace(/^(\d{3})(\d{3})$/, "$1 $2"));
 
+// Se escoge por el computador en el que está; el otro queda a un toque.
+const esWindows = /Windows/.test(navigator.userAgent);
+const descargado = ref(false);
+// Bajar un número que está por vencer obligaría a escribir otro a mano.
+const MINIMO_PARA_BAJAR = 5 * 60;
+
 const bajando = ref(false);
 const errorBajada = ref("");
 
-async function bajarPrograma() {
+async function bajarPrograma(windows) {
   if (bajando.value) return;
   bajando.value = true;
   errorBajada.value = "";
   try {
-    await descargarPrograma();
+    if (windows && !pidiendo.value && segundos.value < MINIMO_PARA_BAJAR) await pedir();
+    await descargarPrograma({ windows, codigo: codigo.value });
+    descargado.value = windows;
   } catch {
     // El error viene dentro de un archivo (responseType blob), no se puede leer.
     errorBajada.value = "No se pudo descargar. Intente de nuevo.";
@@ -75,8 +86,12 @@ async function mirar() {
   mirando = true;
   try {
     const puentes = await listarPuentes();
-    // Uno que no estaba, o uno que estaba sin conexión y volvió.
-    const llego = puentes.find((p) => !antes.has(p.id) || (p.conectado && antes.get(p.id) === false));
+    // Uno que no estaba, uno que estaba sin conexión y volvió, o el mismo de
+    // siempre al que le acaban de poner este número.
+    const llego = puentes.find((p) => {
+      const era = antes.get(p.id);
+      return !era || (p.conectado && !era.conectado) || p.vinculado_en !== era.vinculado_en;
+    });
     if (llego) {
       nuevo.value = llego;
       emit("conectado", puentes);
@@ -124,23 +139,30 @@ onBeforeUnmount(() => {
       <li class="flex gap-3.5 px-4 py-3.5 sm:px-5">
         <span class="paso" aria-hidden="true">1</span>
         <p class="min-w-0 flex-1 text-[15px] leading-snug">
-          <strong class="block">Vaya al computador del restaurante</strong>
+          <strong class="block">Abra esta pantalla en el computador del restaurante</strong>
           <span class="text-ajustes-texto-2">El que está cerca de las impresoras y se queda encendido.</span>
         </p>
       </li>
       <li class="flex gap-3.5 px-4 py-3.5 sm:px-5">
         <span class="paso" aria-hidden="true">2</span>
         <div class="min-w-0 flex-1 text-[15px] leading-snug">
-          <strong class="block">Abra el programa de impresión de MenúFlow</strong>
-          <p class="text-ajustes-texto-2">Si todavía no lo tiene, entre a esta misma pantalla desde ese computador y descárguelo. Adentro vienen las instrucciones.</p>
-          <button type="button" class="aj-boton-suave mt-2.5" :disabled="bajando" @click="bajarPrograma">{{ bajando ? "Descargando…" : "Descargar el programa" }}</button>
+          <strong class="block">Descargue el programa y dele doble clic</strong>
+          <p class="text-ajustes-texto-2">Queda conectado solo y se abre cada vez que encienda el computador.</p>
+          <div class="mt-2.5 flex flex-wrap items-center gap-x-2">
+            <button type="button" :class="esWindows ? 'aj-boton' : 'aj-boton-suave'" :disabled="bajando || pidiendo" @click="bajarPrograma(true)">{{ bajando ? "Descargando…" : "Descargar para Windows" }}</button>
+            <button type="button" class="aj-boton-claro px-2.5 text-[14px]" :disabled="bajando" @click="bajarPrograma(false)">Tengo Linux o Mac</button>
+          </div>
+          <p v-if="descargado" role="status" class="mt-2.5 rounded-[12px] bg-ajustes-chip px-3.5 py-2.5 text-[14px]">
+            Está en <strong>Descargas</strong>. Si Windows muestra un aviso azul, toque
+            <strong>«Más información»</strong> y luego <strong>«Ejecutar de todas formas»</strong>.
+          </p>
           <p v-if="errorBajada" role="alert" class="mt-2 text-[14px] font-semibold text-alerta">{{ errorBajada }}</p>
         </div>
       </li>
       <li class="flex gap-3.5 px-4 py-3.5 sm:px-5">
         <span class="paso" aria-hidden="true">3</span>
         <div class="min-w-0 flex-1">
-          <p class="text-[15px] leading-snug font-bold">Escriba allá este número</p>
+          <p class="text-[15px] leading-snug"><strong class="block">Si le pide un número, escriba este</strong><span class="text-ajustes-texto-2">Casi nunca hace falta: el programa ya lo trae.</span></p>
 
           <p v-if="pidiendo" class="mt-3 h-[4.5rem] animate-pulse rounded-[14px] bg-ajustes-chip" aria-label="Creando el número" />
           <template v-else-if="error">

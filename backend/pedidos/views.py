@@ -211,12 +211,18 @@ class CambiarEstadoMesaView(APIView):
             mesa = Mesa.objects.select_for_update().filter(codigo=codigo, activa=True).first()
             if mesa is None:
                 return Response({"detalle": "Esa mesa no existe."}, status=404)
-            if estado == Mesa.LIBRE:
+            revertir, volvio = request.data.get("revertir") is True, None
+            if estado == Mesa.LIBRE and revertir:
+                # Deshacen un «Apartar» en una mesa libre donde ya podían haber
+                # escaneado: vuelve el estado y nada más. Nadie se fue.
+                mesa.estado, mesa.estado_desde = Mesa.LIBRE, timezone.now()
+                mesa.save(update_fields=["estado", "estado_desde"])
+            elif estado == Mesa.LIBRE:
                 liberar_a_mano(mesa)
             else:
                 mesa.cambiar_estado(estado)
-                if request.data.get("revertir") is True:
-                    revertir_liberacion(mesa)
+                if revertir:
+                    volvio = revertir_liberacion(mesa)
 
         # Se avisa, no se impide: el mesero decide igual.
         pedidos_en_curso = mesa.pedidos.exclude(
@@ -229,6 +235,8 @@ class CambiarEstadoMesaView(APIView):
             "estado": mesa.estado,
             "estado_desde": mesa.estado_desde,
             "pedidos_en_curso": pedidos_en_curso,
+            # Al deshacer: si los celulares de la mesa siguen adentro.
+            "visita_revertida": volvio,
         })
 
 

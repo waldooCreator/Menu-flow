@@ -77,7 +77,7 @@ class PuenteSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Puente
-        fields = ["id", "nombre", "sistema", "visto_en", "conectado", "impresoras_vistas"]
+        fields = ["id", "nombre", "sistema", "visto_en", "vinculado_en", "conectado", "impresoras_vistas"]
 
 
 class TrabajoSerializer(serializers.ModelSerializer):

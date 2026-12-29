@@ -7,10 +7,12 @@ del local de verdad, contra una impresora falsa: vincular → comanda → bytes.
 """
 
 import base64
+import hashlib
 import io
 import json
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -48,8 +50,8 @@ from ventas.tiquetes import datos_tiquete
 PROGRAMA = Path(settings.BASE_DIR).parent / "puente-impresion" / "puente_impresion.py"
 
 
-def cargar_programa():
-    especificacion = util.spec_from_file_location("puente_impresion", PROGRAMA)
+def cargar_programa(archivo="puente_impresion.py"):
+    especificacion = util.spec_from_file_location(archivo[:-3], PROGRAMA.with_name(archivo))
     modulo = util.module_from_spec(especificacion)
     # Sin dejar un __pycache__ en la carpeta que se le entrega al restaurante.
     with mock.patch.object(sys, "dont_write_bytecode", True):
@@ -774,6 +776,33 @@ class AjustesTests(Base):
             self.assertEqual(r.status_code, 404)
             self.assertIn("no está en este servidor", r.json()["detalle"])
 
+    def test_el_de_windows_lleva_el_numero_y_la_direccion_en_el_nombre(self):
+        ruta = "/api/impresion/programa/?sistema=windows&codigo=012345"
+        with tempfile.TemporaryDirectory() as carpeta, override_settings(PUENTE_IMPRESION_DIR=carpeta):
+            for archivo in PROGRAMA.parent.glob("*.*"):
+                (Path(carpeta) / archivo.name).write_bytes(archivo.read_bytes())
+            (Path(carpeta) / "MenuFlow-Impresion.exe").unlink(missing_ok=True)
+            self.assertEqual(self.jefa.get(ruta)["Content-Type"], "application/zip", "sin el .exe, el de siempre")
+            (Path(carpeta) / "MenuFlow-Impresion.exe").write_bytes(b"MZ")
+            r = self.jefa.get(ruta, HTTP_HOST="testserver:8001")
+            self.assertEqual(b"".join(r.streaming_content), b"MZ")
+            self.assertIn('filename="MenuFlow-Impresion_012345_testserver~8001.exe"', r["Content-Disposition"])
+            r = self.jefa.get("/api/impresion/programa/?sistema=windows&codigo=../x")
+            self.assertIn('filename="MenuFlow-Impresion__testserver.exe"', r["Content-Disposition"])
+            b"".join(r.streaming_content)
+            # Lo que se escribe aquí es lo que el programa sabe leer.
+            with mock.patch.dict(sys.modules, puente_impresion=cargar_programa()):
+                leer = cargar_programa("puente_windows.py").leer_nombre
+            for nombre, esperado in (
+                ("MenuFlow-Impresion_012345_testserver~8001.exe", ("testserver:8001", "012345")),
+                ("MenuFlow-Impresion_012345_mi-sitio.com (2).exe", ("mi-sitio.com", "012345")),
+                ("MenuFlow-Impresion__mi-sitio.com.exe", ("mi-sitio.com", "")),
+                ("MenuFlow-Impresion_012345_mi-sitio.com - copia.exe", ("mi-sitio.com", "012345")),
+                ("programa.exe", ("", "")),
+            ):
+                self.assertEqual(leer(f"/Descargas/{nombre}"), esperado, nombre)
+            self.assertEqual(self.api(self.mesero).get(ruta).status_code, 403)
+
 
 # ==========================================================================
 # Conectar el computador
@@ -791,6 +820,24 @@ class VinculacionTests(Base):
 
     def otro(self, codigo):
         return f"{(int(codigo) + 1) % 10**6:06d}"
+
+    def test_conectar_otra_vez_el_mismo_computador_no_lo_duplica(self):
+        token = self.vincular(self.codigo()).json()["token"]
+        antes = Puente.objects.get()
+        self.assertIsNotNone(antes.vinculado_en)
+        # Sigue abierto (está «conectado»), y hasta le cambiaron el nombre.
+        r = APIClient().post("/api/puente/vincular/", {
+            "codigo": self.codigo(), "nombre": "OTRO",
+            "anterior": hashlib.sha256(token.encode()).hexdigest()}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        ahora = Puente.objects.get()
+        self.assertEqual((ahora.pk, ahora.nombre), (antes.pk, "PC Caja"))
+        self.assertGreater(ahora.vinculado_en, antes.vinculado_en)
+        self.assertNotEqual(r.json()["token"], token)
+        for malo in (token, "ñ" * 64, 5, {"a": 1}):
+            self.assertEqual(APIClient().post("/api/puente/vincular/", {
+                "codigo": self.codigo(), "nombre": f"PC {str(malo)[:9]}", "anterior": malo}, format="json").status_code, 201)
+        self.assertEqual(Puente.objects.count(), 5)
 
     def test_el_numero_sirve_una_vez_y_el_token_no_se_guarda(self):
         codigo = self.codigo()
@@ -867,7 +914,8 @@ class VinculacionTests(Base):
         self.assertEqual(fila["impresoras_vistas"], [
             {"cola": "POS-80", "nombre": "POS-80", "conexion": "sistema"},
             {"direccion": "192.168.1.50", "puerto": 9100, "nombre": "x" * 120, "conexion": "red"}])
-        self.assertEqual(set(fila), {"id", "nombre", "sistema", "visto_en", "conectado", "impresoras_vistas"})
+        self.assertEqual(set(fila), {
+            "id", "nombre", "sistema", "visto_en", "vinculado_en", "conectado", "impresoras_vistas"})
 
 
 # ==========================================================================
@@ -938,7 +986,10 @@ class ProgramaTests(SimpleTestCase):
         usados = {
             (n.names[0].name if isinstance(n, ast.Import) else n.module).split(".")[0]
             for n in ast.walk(arbol) if isinstance(n, (ast.Import, ast.ImportFrom))}
-        self.assertLessEqual(usados, set(sys.stdlib_module_names))
+        # `certifi` solo si está: lo trae el de Windows. Sin él funciona igual.
+        self.assertLessEqual(usados - {"certifi"}, set(sys.stdlib_module_names))
+        with mock.patch.dict(sys.modules, certifi=None):
+            self.assertEqual(self.programa.certificados().verify_mode, ssl.CERT_REQUIRED)
 
     def test_direcciones(self):
         d = self.programa.direcciones_posibles

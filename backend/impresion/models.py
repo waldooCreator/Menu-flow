@@ -45,6 +45,9 @@ class Puente(models.Model):
     # hacerse pasar por el computador del local.
     token_hash = models.CharField(max_length=64, unique=True)
     visto_en = models.DateTimeField(null=True, blank=True)
+    # La última vez que escribieron un número en él. Con esto Ajustes se da
+    # cuenta de que «ya quedó» aunque el computador ya estuviera en la lista.
+    vinculado_en = models.DateTimeField(null=True, blank=True)
     # Lo que encontró en su último saludo, para escoger de una lista en vez
     # de escribir nombres: [{cola|direccion, nombre, conexion}].
     impresoras_vistas = models.JSONField(default=list, blank=True)

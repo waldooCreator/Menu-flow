@@ -476,6 +476,8 @@ watch(pedidoHuerfano, (p) => {
   if (!p && revertir.value) temporizadorRevertir = setTimeout(() => (revertir.value = null), 5000);
 });
 
+let habiaVisita = false; // si la mesa que se acaba de liberar tenía celulares adentro
+
 async function aplicarReversion() {
   const r = revertir.value;
   if (!r) return;
@@ -492,6 +494,7 @@ async function aplicar(codigo, estado, { ofrecerDeshacer = true, antes = null, r
   const mesa = mesas.value.find((m) => m.codigo === codigo);
   codigoAbierto.value = null;
   if (!mesa) return false;
+  if (!revierte) habiaVisita = !!mesa.visita_abierta;
   const anterior = mesa.estado;
   const desde = mesa.estado_desde;
   // Tocar el estado en el que ya está no hace nada (ni ofrece deshacer), salvo
@@ -514,10 +517,13 @@ async function aplicar(codigo, estado, { ofrecerDeshacer = true, antes = null, r
     mesa.estado = actualizada?.estado ?? estado;
     mesa.estado_desde = actualizada?.estado_desde ?? mesa.estado_desde;
     // Liberar suelta al mesero y cierra el pedido desde la mesa (SPEC-028 C6).
-    if (estado === "libre") {
+    if (estado === "libre" && !revierte) {
       mesa.mesero = null;
       mesa.pedido_habilitado = false;
       mesa.visita_abierta = false;
+    }
+    if (actualizada?.visita_revertida === false && habiaVisita) {
+      avisar(`${mesa.nombre} volvió, pero los clientes deben escanear el QR otra vez y usted habilitarla.`);
     }
     if (soloCierra) avisar(`${mesa.nombre} quedó lista para los que siguen`, "bien");
     else if (ofrecerDeshacer) ofrecerRevertir(mesa, anterior);
